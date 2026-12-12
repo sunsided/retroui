@@ -30,8 +30,10 @@ reach everything by mouse or touch as well.
 
 A double click on the desktop opens the Task List.
 
-## Fonts
+## License
+
+[EUPL-1.2](LICENSE), except for the fonts.
 
 `assets/*.ttf` are traced from the bitmap fonts of the [Wine](https://www.winehq.org/) project with
-`tools/trace_fonts.py`. They are licensed under the LGPL 2.1 or later, see
-`assets/LICENSE-fonts.txt`. The icons were drawn for this project.
+`tools/trace_fonts.py`, and stay under its license, the
+[LGPL 2.1 or later](assets/LICENSE-fonts.txt). The icons were drawn for this project.

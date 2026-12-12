@@ -5,6 +5,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Markus Mayer"]
+license = "EUPL-1.2"
+repository = "https://github.com/sunsided/retroui"
 publish = false
 
 [dependencies]
