@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#c0c0c0" />
+    <title>Program Manager</title>
+    <link rel="icon" href="data:," />
+    <script>
+      // eframe sizes the canvas in true device pixels, but scales the UI by devicePixelRatio. Where
+      // a browser fakes the latter (device emulation, fingerprinting protection), everything would
+      // be drawn too large. Without this property, eframe uses the ratio for both.
+      delete window.ResizeObserverEntry?.prototype.devicePixelContentBoxSize;
+    </script>
+    <link data-trunk rel="rust" data-wasm-opt="s" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #c0c0c0; }
+      canvas { display: block; width: 100vw; height: 100dvh; outline: none; touch-action: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="desktop" tabindex="0"></canvas>
+  </body>
+</html>
