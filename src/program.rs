@@ -21,6 +21,9 @@ pub trait Program {
     /// Draws the client area, which is the maximum rectangle of `ui`, and handles input.
     fn ui(&mut self, ui: &mut Ui, shell: &mut Shell);
 
+    /// Receives the answer of a dialog this program opened with [`Shell::ask`].
+    fn on_reply(&mut self, _reply: Reply, _shell: &mut Shell) {}
+
     /// Decides what happens when the user closes the window.
     fn on_close(&mut self, _shell: &mut Shell) -> Closing {
         Closing::Close
@@ -46,7 +49,7 @@ pub enum Border {
     /// Thin line: has a fixed size and can be minimized.
     Fixed,
     /// Thick coloured line: has a fixed size, opens centred and cannot be minimized. At most one
-    /// dialog of the same title is open.
+    /// dialog of the same title is open, unless it belongs to another window.
     Dialog,
 }
 
@@ -72,6 +75,26 @@ impl Layout {
     }
 }
 
+/// The answer of a dialog to the program that opened it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// Cancelled, or closed after it only showed something.
+    Dismissed,
+    /// Yes or OK.
+    Yes,
+    /// No.
+    No,
+    /// The name of the chosen file.
+    File(String),
+    /// What the user typed.
+    Text {
+        /// The text.
+        text: String,
+        /// The state of the check box, or `false` if there is none.
+        checked: bool,
+    },
+}
+
 /// An open window as listed by the Task List.
 #[derive(Clone, Debug)]
 pub struct Task {
@@ -85,6 +108,17 @@ pub struct Task {
 pub enum Command {
     /// Open a window for the program.
     Launch(Box<dyn Program>),
+    /// Open a dialog that blocks its owner until it is answered.
+    Ask {
+        /// The window that is blocked and gets the answer.
+        owner: WindowId,
+        /// The dialog.
+        dialog: Box<dyn Program>,
+    },
+    /// Close the dialog and hand its answer to its owner.
+    Reply(WindowId, Reply),
+    /// Give a window with a fixed size another size of the client area.
+    Resize(WindowId, Vec2),
     /// Restore the window and bring it to the front.
     SwitchTo(WindowId),
     /// Ask the window to close, see [`Program::on_close`].
@@ -109,7 +143,7 @@ pub struct Shell<'a> {
     pub window: WindowId,
     /// Whether that window is the active one and may read the keyboard.
     pub active: bool,
-    /// All open top-level windows, in the order they were opened.
+    /// All open top-level windows but dialogs with an owner, in the order they were opened.
     pub tasks: &'a [Task],
     /// Requests to the desktop, in order.
     pub commands: Vec<Command>,
@@ -119,5 +153,18 @@ impl Shell<'_> {
     /// Asks the desktop to carry out `command` after this frame.
     pub fn send(&mut self, command: Command) {
         self.commands.push(command);
+    }
+
+    /// Opens a dialog that blocks this window. [`Program::on_reply`] gets its answer.
+    pub fn ask(&mut self, dialog: impl Program + 'static) {
+        self.send(Command::Ask {
+            owner: self.window,
+            dialog: Box::new(dialog),
+        });
+    }
+
+    /// Closes this dialog and answers the window that opened it.
+    pub fn reply(&mut self, reply: Reply) {
+        self.send(Command::Reply(self.window, reply));
     }
 }

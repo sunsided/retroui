@@ -2,20 +2,17 @@
 //!
 //! Opened by a double click on the desktop or by "Switch To..." in a control menu.
 
-use eframe::egui::{
-    Align2, Key, Modifiers, Rect, Sense, Ui, WidgetInfo, accesskit::Role, pos2, vec2,
-};
+use eframe::egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
 use crate::{
+    controls::{self, LINE},
     icons::Icon,
     menu,
-    program::{Border, Command, Layout, Program, Shell, Task},
+    program::{Border, Command, Layout, Program, Shell},
     theme,
     wm::WindowId,
 };
 
-/// Height of a line in the list.
-const LINE: f32 = 17.0;
 /// How many lines the list has room for.
 const LINES: u8 = 7;
 
@@ -42,49 +39,6 @@ enum Action {
 }
 
 impl TaskList {
-    /// Draws the list. Returns whether a line was double clicked.
-    fn list(&mut self, ui: &Ui, rect: Rect, tasks: &[&Task], selected: usize) -> bool {
-        theme::field(ui.painter(), rect);
-
-        // shortcut: the list does not scroll, the arrow keys move the visible part once more than
-        // `LINES` windows are open. Add a scroll bar when a program needs a list box as well.
-        let room = usize::from(LINES);
-        let first = (selected + 1).saturating_sub(room);
-        let mut line =
-            Rect::from_min_size(rect.min + vec2(1.0, 1.0), vec2(rect.width() - 2.0, LINE));
-        let mut activated = false;
-
-        for (index, task) in tasks.iter().enumerate().skip(first).take(room) {
-            let response = ui.interact(line, ui.scope_id().with(task.window), Sense::CLICK);
-            response.widget_info(|| {
-                WidgetInfo::selected(Role::ListItem, true, index == selected, &task.title)
-            });
-
-            let color = if index == selected {
-                theme::fill(ui.painter(), line, theme::NAVY);
-                theme::WHITE
-            } else {
-                theme::BLACK
-            };
-            ui.painter().with_clip_rect(line).text(
-                line.min + vec2(4.0, 0.0),
-                Align2::LEFT_TOP,
-                &task.title,
-                theme::system_font(),
-                color,
-            );
-
-            if response.clicked() {
-                self.selected = Some(task.window);
-            }
-
-            activated |= response.double_clicked();
-            line = line.translate(vec2(0.0, LINE));
-        }
-
-        activated
-    }
-
     /// Draws two rows of buttons and returns the one that was clicked.
     fn buttons(ui: &Ui, client: Rect) -> Option<Action> {
         let mut clicked = None;
@@ -118,23 +72,9 @@ impl TaskList {
         clicked
     }
 
-    /// Moves the highlight with the arrow keys. Returns the action of Enter and Escape.
-    fn keys(&mut self, ui: &Ui, tasks: &[&Task], selected: usize) -> Option<Action> {
+    /// The action of Enter and Escape.
+    fn keys(ui: &Ui) -> Option<Action> {
         let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-        let mut moved = selected;
-
-        if pressed(Key::ArrowDown) {
-            moved = (selected + 1).min(tasks.len().saturating_sub(1));
-        }
-
-        if pressed(Key::ArrowUp) {
-            moved = selected.saturating_sub(1);
-        }
-
-        if moved != selected {
-            self.selected = Some(tasks[moved].window);
-            ui.ctx().request_repaint();
-        }
 
         if pressed(Key::Enter) {
             Some(Action::SwitchTo)
@@ -177,20 +117,31 @@ impl Program for TaskList {
             client.min + vec2(10.0, 10.0),
             vec2(268.0, f32::from(LINES) * LINE + 2.0),
         );
-        let mut action = self
-            .list(ui, list, &tasks, selected)
+        let titles = tasks.iter().map(|task| task.title.as_str());
+        let picked = controls::list_box(ui, "tasks", list, titles, Some(selected));
+        let confirmed = picked.as_ref().is_some_and(|picked| picked.confirmed);
+        let mut chosen = picked.map(|picked| picked.index);
+        let mut action = confirmed
             .then_some(Action::SwitchTo)
             .or(Self::buttons(ui, client));
 
         if shell.active && !menu::is_open(ui.ctx()) {
-            action = action.or(self.keys(ui, &tasks, selected));
+            chosen = chosen.or(controls::step_selection(ui, Some(selected), tasks.len()));
+            action = action.or(Self::keys(ui));
+        }
+
+        if let Some(index) = chosen {
+            self.selected = Some(tasks[index].window);
+            ui.ctx().request_repaint();
         }
 
         let Some(action) = action else {
             return;
         };
 
-        let target = tasks.get(selected).map(|task| task.window);
+        let target = tasks
+            .get(chosen.unwrap_or(selected))
+            .map(|task| task.window);
         shell.send(Command::Dismiss(shell.window));
 
         match (action, target) {

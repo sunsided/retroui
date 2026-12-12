@@ -4,7 +4,7 @@ use eframe::egui::{Key, Modifiers, Sense, Ui};
 
 use crate::{
     menu,
-    program::{Border, Command, Program, Shell, Task},
+    program::{Border, Command, Program, Reply, Shell, Task},
     programs::{ProgramManager, TaskList},
     theme,
     wm::{Host, Manager, WindowId},
@@ -16,18 +16,33 @@ pub struct Desktop {
     windows: Manager<dyn Program>,
     /// The window of Program Manager, which is always there.
     program_manager: WindowId,
+    /// Set while the session ends and the programs are asked to close one after the other.
+    ending: Option<Ending>,
+}
+
+/// Progress of ending the session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ending {
+    /// The last window that was asked to close.
+    asked: Option<WindowId>,
 }
 
 impl Desktop {
     /// Starts a session with Program Manager.
     pub fn new() -> Self {
         let mut windows: Manager<dyn Program> = Manager::new();
-        let program_manager = windows.open(Box::new(ProgramManager::new()));
+        let program_manager = windows.open(Box::new(ProgramManager::new()), None);
 
         Self {
             windows,
             program_manager,
+            ending: None,
         }
+    }
+
+    /// Starts to end the session. Programs with unsaved changes still can prevent it.
+    pub fn end(&mut self) {
+        self.ending = self.ending.or(Some(Ending { asked: None }));
     }
 
     /// Draws everything. Returns `true` when the session has ended.
@@ -51,24 +66,62 @@ impl Desktop {
         self.handle_keys(ui, &mut shell);
         self.windows.show(ui, screen, Host::Desktop, &mut shell);
 
-        // Closing a window can send more commands, so this is no simple iteration.
-        let mut ended = false;
-        while !shell.commands.is_empty() {
+        if !shell.commands.is_empty() {
             ui.ctx().request_repaint();
-            for command in std::mem::take(&mut shell.commands) {
-                ended |= matches!(command, Command::Exit);
-                self.execute(command, &mut shell);
-            }
         }
 
-        ended
+        self.execute_all(&mut shell);
+
+        self.continue_ending(&mut shell)
     }
 
-    /// All open windows in the order they were opened.
+    /// Carries out all commands, including those that programs send in response.
+    fn execute_all(&mut self, shell: &mut Shell) {
+        while !shell.commands.is_empty() {
+            for command in std::mem::take(&mut shell.commands) {
+                self.execute(command, shell);
+            }
+        }
+    }
+
+    /// Asks the remaining programs to close. Returns `true` once Program Manager is alone.
+    ///
+    /// A program that opens a dialog is waited for. If it is still there afterwards, the user
+    /// has cancelled, and the session goes on.
+    fn continue_ending(&mut self, shell: &mut Shell) -> bool {
+        while let Some(ending) = self.ending {
+            let windows = self.windows.by_age();
+            let next = windows
+                .iter()
+                .find(|window| window.id != self.program_manager && window.owner.is_none());
+
+            let Some(id) = next.map(|window| window.id) else {
+                return true;
+            };
+
+            if self.windows.dialog_of(id).is_some() {
+                return false;
+            }
+
+            if ending.asked == Some(id) {
+                self.ending = None;
+                return false;
+            }
+
+            self.ending = Some(Ending { asked: Some(id) });
+            shell.send(Command::Close(id));
+            self.execute_all(shell);
+        }
+
+        false
+    }
+
+    /// The open windows without dialogs of other windows, in the order they were opened.
     fn tasks(&self) -> Vec<Task> {
         self.windows
             .by_age()
             .into_iter()
+            .filter(|window| window.owner.is_none())
             .map(|window| Task {
                 window: window.id,
                 title: window.program.title(),
@@ -95,18 +148,42 @@ impl Desktop {
         }
     }
 
-    /// Carries out a command. [`Command::Exit`] is up to the caller.
+    /// Carries out a command.
     fn execute(&mut self, command: Command, shell: &mut Shell) {
         match command {
             Command::Launch(program) => self.launch(program),
+            Command::Ask { owner, dialog } => {
+                self.windows.switch_to(owner);
+                if self.windows.dialog_of(owner).is_none() {
+                    self.windows.open(dialog, Some(owner));
+                }
+            }
+            Command::Reply(dialog, reply) => self.reply(dialog, reply, shell),
+            Command::Resize(window, client) => self.windows.resize(window, client),
             Command::SwitchTo(window) => self.windows.switch_to(window),
-            Command::Close(window) => self.windows.close(window, shell),
+            Command::Close(window) => {
+                shell.window = window;
+                self.windows.close(window, shell);
+            }
             Command::Dismiss(window) => self.windows.remove(window),
             Command::Minimize(window) => self.windows.minimize(window),
             Command::Cascade => self.windows.cascade(),
             Command::Tile => self.windows.tile(),
             Command::ShowTaskList => self.launch(Box::new(TaskList::default())),
-            Command::Exit => {}
+            Command::Exit => self.end(),
+        }
+    }
+
+    /// Closes a dialog and hands its answer to its owner.
+    fn reply(&mut self, dialog: WindowId, reply: Reply, shell: &mut Shell) {
+        let owner = self.windows.get_mut(dialog).and_then(|window| window.owner);
+        self.windows.remove(dialog);
+
+        if let Some(owner) = owner
+            && let Some(window) = self.windows.get_mut(owner)
+        {
+            shell.window = owner;
+            window.program.on_reply(reply, shell);
         }
     }
 
@@ -120,7 +197,7 @@ impl Desktop {
         if let Some(id) = open.map(|window| window.id) {
             self.windows.switch_to(id);
         } else {
-            self.windows.open(program);
+            self.windows.open(program, None);
         }
     }
 }

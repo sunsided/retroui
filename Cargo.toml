@@ -14,9 +14,12 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 # Local time; `js` reads the time zone from the browser.
 jiff = { version = "1", features = ["js"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+dirs = "7"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Storage", "Window"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe"] }

@@ -12,7 +12,7 @@ use super::MessageBox;
 use crate::{
     icons::Icon,
     menu::{self, Entry, Menu},
-    program::{Border, Command, Layout, Program, Shell},
+    program::{Border, Layout, Program, Shell},
     theme,
 };
 
@@ -76,7 +76,7 @@ impl Clock {
             Action::ToggleSeconds => self.seconds = !self.seconds,
             Action::ToggleDate => self.date = !self.date,
             Action::About => {
-                shell.send(Command::Launch(Box::new(MessageBox::about("Clock"))));
+                shell.ask(MessageBox::about("Clock"));
             }
         }
     }

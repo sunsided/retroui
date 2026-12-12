@@ -1,0 +1,134 @@
+//! Controls that several programs and dialogs share: text fields, lists and scroll bars.
+
+mod scroll;
+
+use eframe::egui::{
+    Align, Align2, Frame, Id, Key, Margin, Modifiers, Rect, Response, Sense, TextEdit, Ui,
+    WidgetInfo, accesskit::Role, text::CCursor, text_edit::TextEditState,
+    text_selection::CCursorRange, vec2,
+};
+
+use crate::theme;
+
+pub use scroll::{Bars, scroll_view};
+
+/// Height of a line in a list.
+pub const LINE: f32 = 17.0;
+
+/// A text field for one line. It takes the keyboard while `active`.
+///
+/// At first its text is selected, so that typing replaces it.
+pub fn text_field(ui: &mut Ui, id: Id, rect: Rect, text: &mut String, active: bool) -> Response {
+    theme::field(ui.painter(), rect);
+
+    if active {
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
+
+    if TextEditState::load(ui.ctx(), id).is_none() {
+        let mut state = TextEditState::default();
+        let end = CCursor::new(text.chars().count());
+        let all = CCursorRange::two(CCursor::new(0), end);
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), id);
+    }
+
+    ui.put(
+        rect.shrink(1.0),
+        TextEdit::singleline(text)
+            .id(id)
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(4, 2)))
+            .desired_width(rect.width() - 10.0),
+    )
+}
+
+/// What happened to a [`list_box`].
+pub struct Picked {
+    /// The line that was clicked.
+    pub index: usize,
+    /// Whether it was a double click, which also confirms the dialog.
+    pub confirmed: bool,
+}
+
+/// A white box with lines of text, one of which can be `selected`.
+pub fn list_box<'a>(
+    ui: &mut Ui,
+    salt: &str,
+    rect: Rect,
+    lines: impl ExactSizeIterator<Item = &'a str>,
+    selected: Option<usize>,
+) -> Option<Picked> {
+    theme::field(ui.painter(), rect);
+    let shown = ui.scope_id().with((salt, "shown"));
+    let mut picked = None;
+
+    scroll_view(
+        ui,
+        salt,
+        rect.shrink(1.0),
+        [Bars::Never, Bars::Auto],
+        |ui| {
+            let width = ui.available_width();
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+            for (index, text) in lines.enumerate() {
+                let (line, response) = ui.allocate_exact_size(vec2(width, LINE), Sense::CLICK);
+                let is_selected = selected == Some(index);
+                response
+                    .widget_info(|| WidgetInfo::selected(Role::ListItem, true, is_selected, text));
+                paint_line(ui, line, text, is_selected);
+
+                if response.clicked() {
+                    picked = Some(Picked {
+                        index,
+                        confirmed: response.double_clicked(),
+                    });
+                }
+
+                // Follow the selection, but let the user scroll away from it.
+                let last = ui.data(|data| data.get_temp::<usize>(shown));
+                if is_selected && last != Some(index) {
+                    ui.scroll_to_rect(line, None);
+                    ui.data_mut(|data| data.insert_temp(shown, index));
+                }
+            }
+        },
+    );
+
+    picked
+}
+
+/// Draws one line of a list.
+fn paint_line(ui: &Ui, rect: Rect, text: &str, selected: bool) {
+    let color = if selected {
+        theme::fill(ui.painter(), rect, theme::NAVY);
+        theme::WHITE
+    } else {
+        theme::BLACK
+    };
+
+    ui.painter_at(rect).text(
+        rect.min + vec2(4.0, 0.0),
+        Align2([Align::Min, Align::Min]),
+        text,
+        theme::system_font(),
+        color,
+    );
+}
+
+/// Moves a selection among `count` lines with the arrow keys. Returns the new line, if any.
+pub fn step_selection(ui: &Ui, selected: Option<usize>, count: usize) -> Option<usize> {
+    let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+    let down = pressed(Key::ArrowDown);
+    let up = pressed(Key::ArrowUp);
+
+    if count == 0 || !(down || up) {
+        return None;
+    }
+
+    Some(match selected {
+        Some(index) if down => (index + 1).min(count - 1),
+        Some(index) => index.saturating_sub(1),
+        None => 0,
+    })
+}

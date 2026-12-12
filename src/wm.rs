@@ -33,7 +33,7 @@ pub struct WindowId(u64);
 
 impl WindowId {
     /// Returns an identifier that was never used before.
-    fn next() -> Self {
+    pub fn next() -> Self {
         /// The next free number.
         static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -70,6 +70,8 @@ pub struct Window<P: Program + ?Sized> {
     pub id: WindowId,
     /// The program that draws the client area.
     pub program: Box<P>,
+    /// The window that waits for this dialog. It stays directly below and cannot be used.
+    pub owner: Option<WindowId>,
     /// Border style and size limits.
     layout: Layout,
     /// Where it belongs while [`Show::Normal`].
@@ -154,8 +156,8 @@ impl<P: Program + ?Sized> Manager<P> {
         }
     }
 
-    /// Opens a window in front of all others.
-    pub fn open(&mut self, program: Box<P>) -> WindowId {
+    /// Opens a window in front of all others, as a dialog of `owner` if there is one.
+    pub fn open(&mut self, program: Box<P>, owner: Option<WindowId>) -> WindowId {
         let layout = program.layout();
         let offset = f32::from(self.opened % 6 + 1) * CASCADE_STEP;
         let id = WindowId::next();
@@ -164,6 +166,7 @@ impl<P: Program + ?Sized> Manager<P> {
         self.windows.push(Window {
             id,
             program,
+            owner,
             layout,
             placement: Placement {
                 rect: Rect::from_min_size(
@@ -207,11 +210,47 @@ impl<P: Program + ?Sized> Manager<P> {
         self.windows.iter_mut().find(|window| window.id == id)
     }
 
-    /// Brings a window to the front without changing how it is shown.
+    /// The dialog that blocks a window, if any.
+    pub fn dialog_of(&self, owner: WindowId) -> Option<WindowId> {
+        let dialog = self.windows.iter().find(|w| w.owner == Some(owner));
+
+        dialog.map(|window| window.id)
+    }
+
+    /// The window at the bottom of a chain of dialogs.
+    fn root_of(&self, id: WindowId) -> WindowId {
+        let window = self.windows.iter().find(|window| window.id == id);
+
+        window
+            .and_then(|window| window.owner)
+            .map_or(id, |owner| self.root_of(owner))
+    }
+
+    /// Brings a window to the front without changing how it is shown, together with the windows
+    /// it waits for or that wait for it.
     fn raise(&mut self, id: WindowId) {
-        if let Some(position) = self.position(id) {
-            let window = self.windows.remove(position);
-            self.windows.push(window);
+        let mut next = Some(self.root_of(id));
+
+        while let Some(id) = next {
+            if let Some(position) = self.position(id) {
+                let window = self.windows.remove(position);
+                self.windows.push(window);
+            }
+
+            next = self.dialog_of(id);
+        }
+    }
+
+    /// Changes the size of the client area and keeps the corner where it is.
+    pub fn resize(&mut self, id: WindowId, client: Vec2) {
+        let area = self.area;
+
+        if let Some(window) = self.get_mut(id) {
+            let corner = window.rect(area).min;
+            window.layout.client = client;
+            window.layout.min_client = client;
+            let size = frame::outer_size(window.layout.border, client);
+            window.place(Rect::from_min_size(corner, size), area);
         }
     }
 
@@ -239,13 +278,15 @@ impl<P: Program + ?Sized> Manager<P> {
         }
     }
 
-    /// Shrinks a window to an icon and activates the next one. Dialogs cannot be minimized.
+    /// Shrinks a window to an icon and activates the next one. Does nothing to dialogs and to
+    /// windows that wait for one.
     pub fn minimize(&mut self, id: WindowId) {
         let Some(position) = self.position(id) else {
             return;
         };
 
         if self.windows[position].layout.border == Border::Dialog
+            || self.dialog_of(id).is_some()
             || self.windows[position].is_minimized()
         {
             return;
@@ -404,7 +445,7 @@ mod tests {
     fn manager<const N: usize>(borders: [Border; N]) -> (Manager<Dummy>, [WindowId; N]) {
         let mut manager = Manager::new();
         manager.area = AREA;
-        let ids = borders.map(|border| manager.open(Box::new(Dummy(border))));
+        let ids = borders.map(|border| manager.open(Box::new(Dummy(border)), None));
 
         (manager, ids)
     }
@@ -429,6 +470,26 @@ mod tests {
         manager.switch_to(second);
         assert_eq!(active(&manager), Some(second));
         assert_eq!(manager.get_mut(second).unwrap().show, Show::Maximized);
+    }
+
+    /// A window and its dialogs stay together, and cannot be minimized while they wait.
+    #[test]
+    fn dialogs_stay_above_their_owner() {
+        let (mut manager, [owner, other]) = manager([Border::Sizable; 2]);
+        let dialog = manager.open(Box::new(Dummy(Border::Dialog)), Some(owner));
+        let nested = manager.open(Box::new(Dummy(Border::Dialog)), Some(dialog));
+        let order = |manager: &Manager<Dummy>| manager.windows.iter().map(|w| w.id).collect();
+        let together: Vec<_> = vec![other, owner, dialog, nested];
+
+        for id in [owner, dialog, nested] {
+            manager.raise(other);
+            manager.raise(id);
+            let order: Vec<_> = order(&manager);
+            assert_eq!(order, together);
+        }
+
+        manager.minimize(owner);
+        assert_eq!(active(&manager), Some(nested));
     }
 
     /// Cycling visits every visible window.

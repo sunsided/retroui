@@ -128,19 +128,28 @@ impl<P: Program + ?Sized> Manager<P> {
         self.show_icons(ui, bounds, host, &mut operations);
 
         let active = self.active().map(|window| window.id);
-        for window in self.windows.iter_mut().filter(|w| !w.is_minimized()) {
+        let roots: Vec<_> = self.windows.iter().map(|w| self.root_of(w.id)).collect();
+        let blocked: Vec<_> = self.windows.iter().filter_map(|w| w.owner).collect();
+        for (window, root) in self
+            .windows
+            .iter_mut()
+            .zip(roots)
+            .filter(|(w, _)| !w.is_minimized())
+        {
             let mut frame = Frame {
                 rect: window.rect(bounds.size()).translate(bounds.min.to_vec2()),
                 bounds,
                 host,
                 active: shell.active && active == Some(window.id),
+                blocked: blocked.contains(&window.id),
+                root,
                 operations: &mut operations,
             };
             frame.show_window(ui, window, shell);
         }
 
         for (id, operation) in operations {
-            self.apply(id, operation, shell);
+            self.apply(id, operation, host, shell);
             ui.ctx().request_repaint();
         }
 
@@ -214,7 +223,12 @@ impl<P: Program + ?Sized> Manager<P> {
     }
 
     /// Carries out one operation.
-    fn apply(&mut self, id: WindowId, operation: Operation, shell: &mut Shell) {
+    fn apply(&mut self, id: WindowId, operation: Operation, host: Host, shell: &mut Shell) {
+        // The program may open a dialog, which then belongs to this window.
+        if host == Host::Desktop {
+            shell.window = id;
+        }
+
         match operation {
             Operation::Restore => {
                 if self.get_mut(id).is_some_and(|w| w.show == Show::Maximized) {
@@ -242,8 +256,14 @@ impl<P: Program + ?Sized> Manager<P> {
         }
     }
 
-    /// Asks the program of a window whether to close, and does what it answers.
+    /// Asks the program of a window whether to close, and does what it answers. A window that
+    /// waits for a dialog only shows that dialog.
     pub fn close(&mut self, id: WindowId, shell: &mut Shell) {
+        if self.dialog_of(id).is_some() {
+            self.raise(id);
+            return;
+        }
+
         let Some(window) = self.get_mut(id) else {
             return;
         };
@@ -313,6 +333,11 @@ fn dither_texture(ctx: &Context) -> TextureHandle {
     texture
 }
 
+/// The egui layer of a window on the desktop.
+fn window_layer(id: WindowId) -> LayerId {
+    LayerId::new(Order::Middle, Id::unique(("window", id)))
+}
+
 /// The entries of the control menu of a window.
 fn control_menu<P: Program + ?Sized>(window: &Window<P>, host: Host) -> Vec<Entry<Operation>> {
     let border = window.layout.border;
@@ -355,6 +380,10 @@ struct Frame<'a> {
     host: Host,
     /// Whether this is the active window.
     active: bool,
+    /// Whether the window waits for a dialog and ignores the user.
+    blocked: bool,
+    /// The window at the bottom of the chain of dialogs, or the window itself.
+    root: WindowId,
     /// Collects what the user did.
     operations: &'a mut Vec<(WindowId, Operation)>,
 }
@@ -367,7 +396,7 @@ impl Frame<'_> {
         window: &mut Window<P>,
         shell: &mut Shell,
     ) {
-        let id = Id::unique(("window", window.id));
+        let id = window_layer(window.id).id;
 
         if self.host == Host::Window {
             let mut ui = ui.new_child(UiBuilder::new().id_salt(id).max_rect(self.rect));
@@ -384,8 +413,12 @@ impl Frame<'_> {
             .default_size(self.rect.size())
             .fade_in(false);
 
+        if self.root != window.id {
+            ui.ctx().set_sublayer(window_layer(self.root), area.layer());
+        }
+
         if self.active {
-            ui.ctx().move_to_top(area.layer());
+            ui.ctx().move_to_top(window_layer(self.root));
         }
 
         area.show(ui.ctx(), |ui| {
@@ -418,12 +451,17 @@ impl Frame<'_> {
         let client = inner.with_min_y(inner.top() + CAPTION + 1.0);
         theme::fill(ui.painter(), client, theme::WHITE);
 
-        let mut ui = ui.new_child(UiBuilder::new().id_salt("client").max_rect(client));
-        ui.shrink_clip_rect(client);
+        let mut content = ui.new_child(UiBuilder::new().id_salt("client").max_rect(client));
+        content.shrink_clip_rect(client);
 
         let parent_active = std::mem::replace(&mut shell.active, self.active);
-        window.program.ui(&mut ui, shell);
+        window.program.ui(&mut content, shell);
         shell.active = parent_active;
+
+        if self.blocked {
+            let id = ui.scope_id().with("blocked");
+            ui.interact(self.rect, id, Sense::CLICK | Sense::DRAG);
+        }
     }
 
     /// Resizes by the border. Also keeps the pointer from reaching anything below the window.

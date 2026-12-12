@@ -15,7 +15,6 @@ from fontTools.ttLib import TTFont
 
 UNITS = 64  # Font units per bitmap pixel.
 FONTS = [("system.ttf", 16, "RetroSystem"), ("ms_sans_serif.ttf", 13, "RetroSans")]
-CODEPOINTS = [*range(0x20, 0x7F), *range(0xA0, 0x100)]
 
 
 def trace(rows, left, top):
@@ -63,11 +62,8 @@ def convert(source, ppem, family, target):
     line = font["EBLC"].strikes[index].bitmapSizeTable.hori
     cmap = font.getBestCmap()
 
-    glyphs, metrics, mapping = {".notdef": TTGlyphPen(None).glyph()}, {".notdef": (8 * UNITS, 0)}, {}
-    for code in CODEPOINTS:
-        name = cmap.get(code)
-        if name not in bitmaps:
-            continue
+    def load(name):
+        """Return rows, left, top and advance of a glyph."""
         bitmap = bitmaps[name]
         if "data" in vars(bitmap):  # fontTools decompiles lazily.
             bitmap.decompile()
@@ -77,7 +73,19 @@ def convert(source, ppem, family, target):
         left = getattr(m, "BearingX", getattr(m, "horiBearingX", 0))
         top = getattr(m, "BearingY", getattr(m, "horiBearingY", 0))
         advance = getattr(m, "Advance", getattr(m, "horiAdvance", 0))
-        rows = pixel_rows(bitmap, m.width, m.height)
+        return pixel_rows(bitmap, m.width, m.height), left, top, advance
+
+    # The system font has the same bar for a few characters that were never drawn.
+    oe, florin = load(cmap[0x152])[0], load(cmap[0x192])[0]
+    placeholder = oe if oe == florin else None
+
+    glyphs, metrics, mapping = {".notdef": TTGlyphPen(None).glyph()}, {".notdef": (8 * UNITS, 0)}, {}
+    for code, name in sorted(cmap.items()):
+        if code < 0x20 or name not in bitmaps:
+            continue
+        rows, left, top, advance = load(name)
+        if rows == placeholder:
+            continue
         glyphs[name], metrics[name], mapping[code] = trace(rows, left, top), (advance * UNITS, left * UNITS), name
 
     builder = FontBuilder(ppem * UNITS, isTTF=True)

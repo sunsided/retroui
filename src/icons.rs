@@ -1,39 +1,17 @@
-//! The 32×32 icons in the 16 VGA colours.
-//!
-//! Each icon is a text file with one hexadecimal palette index per pixel and `.` for
-//! transparency, so it can be edited and reviewed as text.
+//! The 32×32 icons of programs and windows, see [`sprite`] for their format.
 
 use eframe::egui::{
-    self, Align, Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Response, Sense,
-    TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
+    self, Align, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, WidgetInfo, pos2,
+    text::LayoutJob, vec2,
 };
 
-use crate::theme;
+use crate::{sprite, theme};
 
 /// Edge length of an icon, in pixels.
-pub const SIZE: usize = 32;
+#[cfg(test)]
+const SIZE: usize = 32;
 /// Grid cell of an icon with its label, as spaced by Program Manager.
 pub const CELL: Vec2 = vec2(76.0, 72.0);
-
-/// The VGA palette in the order of the hexadecimal digits in the icon files.
-const PALETTE: [Color32; 16] = [
-    Color32::from_rgb(0x00, 0x00, 0x00),
-    Color32::from_rgb(0x80, 0x00, 0x00),
-    Color32::from_rgb(0x00, 0x80, 0x00),
-    Color32::from_rgb(0x80, 0x80, 0x00),
-    Color32::from_rgb(0x00, 0x00, 0x80),
-    Color32::from_rgb(0x80, 0x00, 0x80),
-    Color32::from_rgb(0x00, 0x80, 0x80),
-    Color32::from_rgb(0xC0, 0xC0, 0xC0),
-    Color32::from_rgb(0x80, 0x80, 0x80),
-    Color32::from_rgb(0xFF, 0x00, 0x00),
-    Color32::from_rgb(0x00, 0xFF, 0x00),
-    Color32::from_rgb(0xFF, 0xFF, 0x00),
-    Color32::from_rgb(0x00, 0x00, 0xFF),
-    Color32::from_rgb(0xFF, 0x00, 0xFF),
-    Color32::from_rgb(0x00, 0xFF, 0xFF),
-    Color32::from_rgb(0xFF, 0xFF, 0xFF),
-];
 
 /// The built-in icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -46,8 +24,16 @@ pub enum Icon {
     Group,
     /// The blue "i" of message boxes.
     Information,
+    /// A naval mine.
+    Minesweeper,
+    /// A pad and a pencil.
+    Notepad,
+    /// A palette and a brush.
+    Paintbrush,
     /// A window full of icons.
     ProgramManager,
+    /// Two playing cards.
+    Solitaire,
     /// A list in a window.
     TaskList,
 }
@@ -60,49 +46,21 @@ impl Icon {
             Self::Clock => include_str!("../assets/icons/clock.txt"),
             Self::Group => include_str!("../assets/icons/group.txt"),
             Self::Information => include_str!("../assets/icons/information.txt"),
+            Self::Minesweeper => include_str!("../assets/icons/minesweeper.txt"),
+            Self::Notepad => include_str!("../assets/icons/notepad.txt"),
+            Self::Paintbrush => include_str!("../assets/icons/paintbrush.txt"),
             Self::ProgramManager => include_str!("../assets/icons/program_manager.txt"),
+            Self::Solitaire => include_str!("../assets/icons/solitaire.txt"),
             Self::TaskList => include_str!("../assets/icons/task_list.txt"),
         }
     }
 
-    /// Decodes the text into an image.
-    fn decode(self) -> ColorImage {
-        let pixels = self
-            .source()
-            .lines()
-            .flat_map(str::chars)
-            .map(|digit| {
-                digit
-                    .to_digit(16)
-                    .map_or(Color32::TRANSPARENT, |index| PALETTE[index as usize])
-            })
-            .collect();
-
-        ColorImage::new([SIZE, SIZE], pixels)
-    }
-
-    /// The texture of this icon, uploaded on first use.
-    fn texture(self, ctx: &Context) -> TextureHandle {
-        let id = Id::unique(("retro-icon", self));
-
-        if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(id)) {
-            return texture;
-        }
-
-        let texture = ctx.load_texture(format!("{self:?}"), self.decode(), TextureOptions::NEAREST);
-        ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
-
-        texture
-    }
-
     /// Draws the icon with its top left corner at `position`.
     pub fn paint(self, painter: &Painter, position: Pos2) {
-        painter.image(
-            self.texture(painter.ctx()).id(),
-            Rect::from_min_size(position, Vec2::splat(32.0)),
-            Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        let texture = sprite::texture(painter.ctx(), &format!("icon-{self:?}"), || {
+            sprite::decode(self.source())
+        });
+        sprite::paint_texture(painter, &texture, position);
     }
 }
 
@@ -151,7 +109,11 @@ mod tests {
             Icon::Clock,
             Icon::Group,
             Icon::Information,
+            Icon::Minesweeper,
+            Icon::Notepad,
+            Icon::Paintbrush,
             Icon::ProgramManager,
+            Icon::Solitaire,
             Icon::TaskList,
         ] {
             let lines: Vec<_> = icon.source().lines().collect();

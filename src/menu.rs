@@ -5,7 +5,7 @@
 //! Alt plus the underlined letter opens one, the arrows, Enter, Escape and letters drive it.
 
 use eframe::egui::{
-    self, Align2, Area, Color32, Context, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Ui,
+    self, Align2, Area, Color32, Context, Event, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Ui,
     WidgetInfo, pos2, vec2,
 };
 
@@ -207,7 +207,8 @@ fn label_width(ui: &Ui, label: &str) -> f32 {
 
 /// Draws a menu bar into `rect` and returns the action of the chosen entry.
 ///
-/// Only the bar of the active window reacts to the keyboard.
+/// Only the bar of the active window reacts. A press activates a window first, unless that waits
+/// for a dialog.
 pub fn bar<A: Copy>(ui: &Ui, rect: Rect, menus: &[Menu<A>], active: bool) -> Option<A> {
     let owner = ui.scope_id().with("menu-bar");
     theme::fill(ui.painter(), rect, theme::WHITE);
@@ -225,7 +226,7 @@ pub fn bar<A: Copy>(ui: &Ui, rect: Rect, menus: &[Menu<A>], active: bool) -> Opt
         let title = Rect::from_min_size(pos2(left, rect.top()), vec2(width, rect.height()));
         left += width;
 
-        bar_title(ui, owner, index, title, menu.title);
+        bar_title(ui, owner, index, title, menu.title, active);
 
         let anchor = (Align2::LEFT_TOP, title.left_bottom());
         chosen = chosen.or(popup(ui, owner, index, anchor, rect, &menu.entries));
@@ -265,13 +266,13 @@ fn bar_keys<A>(ui: &Ui, owner: Id, menus: &[Menu<A>]) {
 }
 
 /// Draws one title of the bar and opens its menu when pressed.
-fn bar_title(ui: &Ui, owner: Id, index: usize, rect: Rect, label: &str) {
+fn bar_title(ui: &Ui, owner: Id, index: usize, rect: Rect, label: &str, active: bool) {
     let response = ui.interact(rect, owner.with(index), Sense::CLICK);
     response.widget_info(|| {
         WidgetInfo::labeled(egui::accesskit::Role::MenuItem, true, parse_label(label).0)
     });
 
-    let hovered = ui.rect_contains_pointer(rect);
+    let hovered = active && ui.rect_contains_pointer(rect);
     let pressed = hovered && ui.input(|input| input.pointer.primary_pressed());
     // Assistive technology clicks without moving the pointer.
     let invoked = response.clicked() && !ui.input(|input| input.pointer.any_released());
@@ -363,6 +364,13 @@ fn set_state_quietly(ctx: &Context, open: Open) {
 
 /// Moves the highlight with the arrow keys. Returns the action chosen by Enter or a letter.
 fn popup_keys<A: Copy>(ui: &Ui, open: &mut Open, entries: &[Entry<A>]) -> Option<A> {
+    // Whatever is typed is meant for the menu, not for a text field behind it.
+    ui.input_mut(|input| {
+        input
+            .events
+            .retain(|event| !matches!(event, Event::Text(_)));
+    });
+
     let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
     let count = entries.len();
     let usable = |index: &usize| entries[*index].enabled;

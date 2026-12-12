@@ -56,6 +56,12 @@ impl eframe::App for App {
             return;
         };
 
+        // The close button of the real window must not lose unsaved changes either.
+        if ui.input(|input| input.viewport().close_requested()) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+            desktop.end();
+        }
+
         if desktop.show(ui) {
             self.session = None;
             ui.ctx().request_repaint();

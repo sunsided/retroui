@@ -7,15 +7,21 @@
 //!     desktop --> programs
 //!     programs -->|"groups: Manager&lt;Group&gt;"| wm
 //!     wm --> menu --> theme
-//!     programs --> icons --> theme
+//!     programs --> controls --> theme
+//!     programs --> icons --> sprite
+//!     programs --> storage
 //! ```
 
 mod app;
+mod controls;
 mod desktop;
 mod icons;
 mod menu;
 mod program;
 mod programs;
+mod random;
+mod sprite;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod theme;

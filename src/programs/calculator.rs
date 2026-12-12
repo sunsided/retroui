@@ -13,7 +13,7 @@ use super::MessageBox;
 use crate::{
     icons::Icon,
     menu::{self, Entry, Menu},
-    program::{Border, Command, Layout, Program, Shell},
+    program::{Border, Layout, Program, Shell},
     theme,
 };
 
@@ -251,8 +251,7 @@ impl Program for Calculator {
         match menu::bar(ui, bar, &menus, shell.active) {
             Some(Action::Copy) => self.copy(ui),
             Some(Action::About) => {
-                let about = MessageBox::about("Calculator");
-                shell.send(Command::Launch(Box::new(about)));
+                shell.ask(MessageBox::about("Calculator"));
             }
             None => {}
         }

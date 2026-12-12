@@ -68,6 +68,7 @@ pub fn install(ctx: &Context) {
         visuals.popup_shadow = Shadow::NONE;
         visuals.selection.bg_fill = NAVY;
         visuals.selection.stroke = Stroke::new(1.0, WHITE);
+        visuals.text_cursor.stroke = Stroke::new(1.0, BLACK);
 
         let widgets = &mut visuals.widgets;
         for state in [
@@ -87,7 +88,7 @@ pub fn install(ctx: &Context) {
     });
 }
 
-/// The two traced bitmap fonts, see `tools/trace_fonts.py`.
+/// The two traced bitmap fonts, see `tools/trace_fonts.py`, and GNU Unifont for other scripts.
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     let system = FontData::from_static(include_bytes!("../assets/RetroSystem.ttf"));
@@ -95,8 +96,15 @@ fn fonts() -> FontDefinitions {
     fonts.font_data.insert("system".into(), Arc::new(system));
     fonts.font_data.insert("sans".into(), Arc::new(sans));
 
+    // Everything the bitmap fonts do not have, see `assets/unifont`.
+    let unifont = FontData::from_static(include_bytes!("../assets/unifont/unifont.otf"));
+    let emoji = FontData::from_static(include_bytes!("../assets/unifont/emoji.otf"));
+    fonts.font_data.insert("unifont".into(), Arc::new(unifont));
+    fonts.font_data.insert("emoji".into(), Arc::new(emoji));
+
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
-        fonts.families.insert(family, vec!["system".into()]);
+        let names = ["system", "unifont", "emoji"].map(String::from);
+        fonts.families.insert(family, names.into());
     }
 
     fonts

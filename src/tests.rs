@@ -1,13 +1,18 @@
 //! Drives the whole desktop without a window, through the same input and accessibility tree as
 //! a user.
 
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, UiBuilder, Vec2, vec2};
 use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
 };
 
-use crate::app::App;
+use crate::{
+    app::App,
+    program::{Program, Shell},
+    storage, theme,
+    wm::WindowId,
+};
 
 /// A desktop of the given size, right after the start.
 fn desktop(size: Vec2) -> Harness<'static, App> {
@@ -20,8 +25,40 @@ fn desktop(size: Vec2) -> Harness<'static, App> {
     harness
 }
 
+/// A program that fills the whole screen and whose requests to the desktop are ignored.
+pub fn program<P: Program>(program: P) -> Harness<'static, P> {
+    let window = WindowId::next();
+    let size = program.layout().client;
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            move |ui, program: &mut P| {
+                // The fonts are there from the second frame on.
+                if ui.ctx().cumulative_pass_nr() == 0 {
+                    theme::install(ui.ctx());
+                    return;
+                }
+
+                let mut shell = Shell {
+                    window,
+                    active: true,
+                    tasks: &[],
+                    commands: Vec::new(),
+                };
+                let screen = ui.ctx().content_rect();
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(screen));
+                program.ui(&mut ui, &mut shell);
+            },
+            program,
+        );
+    harness.run_steps(3);
+
+    harness
+}
+
 /// Presses or releases the primary button.
-fn button(harness: &mut Harness<App>, position: Pos2, pressed: bool) {
+pub fn button<S>(harness: &mut Harness<S>, position: Pos2, pressed: bool) {
     harness.event(Event::PointerMoved(position));
     harness.event(Event::PointerButton {
         pos: position,
@@ -33,7 +70,7 @@ fn button(harness: &mut Harness<App>, position: Pos2, pressed: bool) {
 }
 
 /// Clicks `count` times in quick succession, long enough after any click before.
-fn click(harness: &mut Harness<App>, position: Pos2, count: usize) {
+pub fn click<S>(harness: &mut Harness<S>, position: Pos2, count: usize) {
     harness.run_steps(40);
 
     for _ in 0..count {
@@ -47,7 +84,7 @@ fn click(harness: &mut Harness<App>, position: Pos2, count: usize) {
 }
 
 /// Drags from one place to another.
-fn drag(harness: &mut Harness<App>, from: Pos2, to: Pos2) {
+pub fn drag<S>(harness: &mut Harness<S>, from: Pos2, to: Pos2) {
     button(harness, from, true);
     harness.event(Event::PointerMoved(from + (to - from) / 2.0));
     harness.run_steps(1);
@@ -58,18 +95,18 @@ fn drag(harness: &mut Harness<App>, from: Pos2, to: Pos2) {
 }
 
 /// Presses a key together with `modifiers`.
-fn press(harness: &mut Harness<App>, modifiers: Modifiers, key: Key) {
+pub fn press<S>(harness: &mut Harness<S>, modifiers: Modifiers, key: Key) {
     harness.key_press_modifiers(modifiers, key);
     harness.run_steps(3);
 }
 
 /// Where the only widget with this label is.
-fn find(harness: &Harness<App>, label: &str) -> Rect {
+pub fn find<S>(harness: &Harness<S>, label: &str) -> Rect {
     harness.get_by_label(label).rect()
 }
 
 /// Whether there is a widget with this label.
-fn exists(harness: &Harness<App>, label: &str) -> bool {
+pub fn exists<S>(harness: &Harness<S>, label: &str) -> bool {
     harness.query_all_by_label(label).count() > 0
 }
 
@@ -244,4 +281,197 @@ fn double_clicks_on_the_frame() {
     assert!(caption.bottom() < key.top());
     click(&mut harness, caption.left_center() + vec2(9.0, 0.0), 2);
     assert!(!exists(&harness, "sqrt"));
+}
+
+/// Types a text.
+fn type_text<S>(harness: &mut Harness<S>, text: &str) {
+    harness.event(Event::Text(text.into()));
+    harness.run_steps(3);
+}
+
+/// Whether a text field contains exactly this text.
+fn shows_text<S>(harness: &Harness<S>, text: &str) -> bool {
+    harness.query_all_by_value(text).count() > 0
+}
+
+/// Starts a program by a double click on its icon.
+fn launch(harness: &mut Harness<App>, name: &str) {
+    let icon = find(harness, name).center();
+    click(harness, icon, 2);
+}
+
+/// A text is saved under a new name, and survives every way to lose it: closing the window
+/// asks, cancelling keeps the window, and the file can be opened again.
+#[test]
+fn notepad_keeps_texts() {
+    let mut harness = desktop(vec2(1024.0, 768.0));
+    launch(&mut harness, "Notepad");
+    type_text(&mut harness, "Hello");
+    press(&mut harness, Modifiers::COMMAND, Key::S);
+    type_text(&mut harness, "flow");
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert!(exists(&harness, "Notepad - FLOW.TXT"));
+    assert_eq!(storage::read("flow.txt"), Ok(Some("Hello".into())));
+
+    // The cursor is still behind the text.
+    type_text(&mut harness, " there");
+    press(&mut harness, Modifiers::CTRL, Key::F4);
+    assert!(exists(&harness, "Yes"));
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(exists(&harness, "Notepad - FLOW.TXT"));
+
+    press(&mut harness, Modifiers::CTRL, Key::F4);
+    press(&mut harness, Modifiers::NONE, Key::Y);
+    assert!(!exists(&harness, "Notepad - FLOW.TXT"));
+    assert_eq!(storage::read("flow.txt"), Ok(Some("Hello there".into())));
+
+    launch(&mut harness, "Notepad");
+    press(&mut harness, Modifiers::ALT, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::O);
+    type_text(&mut harness, "flow");
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert!(exists(&harness, "Notepad - FLOW.TXT"));
+    assert!(shows_text(&harness, "Hello there"));
+}
+
+/// Choosing from menus and dialogs by letter does not type the letters into the text.
+#[test]
+fn letters_for_menus_are_not_typed() {
+    // Both events come in the same frame, as they do outside of tests.
+    let letter = |harness: &mut Harness<App>, key: Key| {
+        harness.input_mut().events.extend([
+            Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+            Event::Text(key.name().to_lowercase()),
+        ]);
+        harness.run_steps(3);
+    };
+    let mut harness = desktop(vec2(1024.0, 768.0));
+    launch(&mut harness, "Notepad");
+    type_text(&mut harness, "text");
+
+    press(&mut harness, Modifiers::ALT, Key::F);
+    letter(&mut harness, Key::A);
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(shows_text(&harness, "text"));
+
+    press(&mut harness, Modifiers::CTRL, Key::F4);
+    letter(&mut harness, Key::Y);
+    type_text(&mut harness, "letters");
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(storage::read("letters.txt"), Ok(Some("text".into())));
+}
+
+/// Names and texts may use any script, and all of it can be displayed.
+#[test]
+fn files_in_any_script() {
+    let name = "Größe, Ελλάδα и 日記 🙂";
+    let text = "żółć €5 – „Ω“ שלום 你好 🚀";
+    let mut harness = desktop(vec2(1024.0, 768.0));
+    launch(&mut harness, "Notepad");
+    type_text(&mut harness, text);
+    press(&mut harness, Modifiers::COMMAND, Key::S);
+    type_text(&mut harness, name);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+
+    assert!(exists(&harness, &format!("Notepad - {name}.txt")));
+    let file = storage::read(&format!("{name}.txt"));
+    assert_eq!(file, Ok(Some(text.into())));
+
+    let shown = format!("{name}{text}");
+    let font = theme::system_font();
+    assert!(
+        harness
+            .ctx
+            .fonts_mut(|fonts| fonts.has_glyphs(&font, &shown))
+    );
+}
+
+/// Saving over an existing file asks first.
+#[test]
+fn existing_files_are_not_replaced_silently() {
+    storage::write("kept.txt", "old").unwrap();
+    let mut harness = desktop(vec2(1024.0, 768.0));
+    launch(&mut harness, "Notepad");
+    type_text(&mut harness, "new");
+    press(&mut harness, Modifiers::COMMAND, Key::S);
+    type_text(&mut harness, "kept");
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        harness.query_all_by_label("OK").count(),
+        2,
+        "the question is above the dialog"
+    );
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert_eq!(storage::read("kept.txt"), Ok(Some("old".into())));
+
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(storage::read("kept.txt"), Ok(Some("new".into())));
+}
+
+/// The session does not end while a text is unsaved, unless the user gives it up.
+#[test]
+fn unsaved_changes_hold_the_exit() {
+    let mut harness = desktop(vec2(1024.0, 768.0));
+    launch(&mut harness, "Notepad");
+    type_text(&mut harness, "precious");
+
+    for (answer, stays) in [(Key::Escape, true), (Key::N, false)] {
+        press(&mut harness, Modifiers::CTRL, Key::F6);
+        press(&mut harness, Modifiers::ALT, Key::F);
+        press(&mut harness, Modifiers::NONE, Key::X);
+        press(&mut harness, Modifiers::NONE, Key::Enter);
+        assert!(exists(&harness, "Yes"));
+
+        press(&mut harness, Modifiers::NONE, answer);
+        assert_eq!(exists(&harness, "Program Manager"), stays);
+        assert_eq!(exists(&harness, "Notepad - (Untitled)"), stays);
+    }
+}
+
+/// The search selects what it finds, so that typing replaces it.
+#[test]
+fn notepad_finds_text() {
+    let mut harness = desktop(vec2(1024.0, 768.0));
+    launch(&mut harness, "Notepad");
+    type_text(&mut harness, "one two one two");
+    press(&mut harness, Modifiers::COMMAND, Key::Home);
+    press(&mut harness, Modifiers::COMMAND, Key::F);
+    type_text(&mut harness, "TWO");
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    press(&mut harness, Modifiers::NONE, Key::F3);
+    type_text(&mut harness, "three");
+    assert!(shows_text(&harness, "one two one three"));
+
+    press(&mut harness, Modifiers::NONE, Key::F3);
+    assert!(exists(&harness, "OK"), "nothing is left to find");
+}
+
+/// Every program starts and closes on a phone as well as on a large screen.
+#[test]
+fn all_programs_start() {
+    for size in [vec2(360.0, 640.0), vec2(1600.0, 1000.0)] {
+        for name in ["Notepad", "Paintbrush", "Minesweeper", "Solitaire"] {
+            let mut harness = desktop(size);
+            harness.get_by_label(name).scroll_to_me();
+            harness.run_steps(3);
+            launch(&mut harness, name);
+            assert!(
+                exists(&harness, "Game") || exists(&harness, "Edit"),
+                "{name}"
+            );
+
+            press(&mut harness, Modifiers::CTRL, Key::F4);
+            assert!(
+                !exists(&harness, "Game") && !exists(&harness, "Edit"),
+                "{name}"
+            );
+        }
+    }
 }

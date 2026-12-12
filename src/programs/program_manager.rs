@@ -1,12 +1,13 @@
 //! Program Manager: the shell, with program groups as windows inside of its own window.
 
-use eframe::egui::{Key, Modifiers, Rect, ScrollArea, Sense, Ui, pos2, vec2};
+use eframe::egui::{Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
-use super::{ACCESSORIES, Entry, MessageBox};
+use super::{ACCESSORIES, Entry, GAMES, MessageBox};
 use crate::{
+    controls::{self, Bars},
     icons::{self, Icon},
     menu::{self, Entry as MenuEntry, Menu},
-    program::{Border, Closing, Command, Layout, Program, Shell},
+    program::{Border, Closing, Command, Layout, Program, Reply, Shell},
     wm::{Host, Manager, WindowId},
 };
 
@@ -35,21 +36,28 @@ pub struct ProgramManager {
     groups: Manager<Group>,
     /// Whether starting a program minimizes this window.
     minimize_on_use: bool,
+    /// Whether the groups got their places, which needs the size of the window.
+    arranged: bool,
 }
 
 impl ProgramManager {
     /// Opens all groups.
     pub fn new() -> Self {
         let mut groups = Manager::new();
-        groups.open(Box::new(Group {
-            name: "Accessories",
-            entries: ACCESSORIES,
-            selected: 0,
-        }));
+
+        for (name, entries) in [("Games", GAMES), ("Accessories", ACCESSORIES)] {
+            let group = Group {
+                name,
+                entries,
+                selected: 0,
+            };
+            groups.open(Box::new(group), None);
+        }
 
         Self {
             groups,
             minimize_on_use: false,
+            arranged: false,
         }
     }
 
@@ -120,14 +128,12 @@ impl ProgramManager {
                     group.program.start_selected(shell);
                 }
             }
-            Action::Exit => shell.send(Command::Launch(Box::new(MessageBox::exit()))),
+            Action::Exit => shell.ask(MessageBox::exit()),
             Action::ToggleMinimizeOnUse => self.minimize_on_use = !self.minimize_on_use,
             Action::Cascade => self.groups.cascade(),
             Action::Tile => self.groups.tile(),
             Action::Switch(group) => self.groups.switch_to(group),
-            Action::About => shell.send(Command::Launch(Box::new(MessageBox::about(
-                "Program Manager",
-            )))),
+            Action::About => shell.ask(MessageBox::about("Program Manager")),
         }
     }
 }
@@ -168,18 +174,31 @@ impl Program for ProgramManager {
         ui.shrink_clip_rect(workspace);
         self.groups.show(ui, workspace, Host::Window, shell);
 
-        let started = shell.commands[before..].iter().any(
-            |command| matches!(command, Command::Launch(program) if program.layout().border != Border::Dialog),
-        );
+        if !self.arranged {
+            self.arranged = true;
+            self.groups.tile();
+            ui.ctx().request_repaint();
+        }
+
+        let started = shell.commands[before..]
+            .iter()
+            .any(|command| matches!(command, Command::Launch(_)));
 
         if started && self.minimize_on_use {
             shell.send(Command::Minimize(shell.window));
         }
     }
 
+    /// The only question with a choice is whether to end the session.
+    fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {
+        if reply == Reply::Yes {
+            shell.send(Command::Exit);
+        }
+    }
+
     /// Closing the shell ends the session, so ask first.
     fn on_close(&mut self, shell: &mut Shell) -> Closing {
-        shell.send(Command::Launch(Box::new(MessageBox::exit())));
+        shell.ask(MessageBox::exit());
 
         Closing::Keep
     }
@@ -240,7 +259,7 @@ impl Group {
                 let index = row * columns + column;
                 let cell = Rect::from_min_size(pos2(left, top), icons::CELL);
                 let id = ui.scope_id().with(entry.name);
-                let selected = index == self.selected;
+                let selected = shell.active && index == self.selected;
                 let response = icons::labelled(ui, id, cell, entry.icon, entry.name, selected);
 
                 if response.clicked() {
@@ -293,9 +312,11 @@ impl Program for Group {
             self.handle_keys(ui, columns, shell);
         }
 
-        ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| self.show_icons(ui, columns, shell));
+        let client = ui.max_rect();
+        let bars = [Bars::Never, Bars::Auto];
+        controls::scroll_view(ui, "icons", client, bars, |ui| {
+            self.show_icons(ui, columns, shell);
+        });
     }
 
     /// Groups never go away, they only shrink to an icon.
