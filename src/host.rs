@@ -14,23 +14,26 @@ use jiff::{Timestamp, ZonedDateTime};
 use retroui_app::{
     Area, Color, Cursor, Drag, Event, Frame, Host, Interaction, Key, LocalTime, Modifiers, Pointer,
     Role, Sense, TEXT_HEIGHT, View,
-    request::{self, Answer, Request},
+    request::{self, Answer, Operation, Request},
 };
 
-use crate::{controls, editor, menu, program::Service, sprite, storage, theme};
+use crate::{controls, editor, frame, icons, menu, program::Service, sprite, storage, theme};
 
 /// Longest side of an image. Graphics cards cannot show much larger ones.
 const MAX_IMAGE: usize = 2048;
 /// How many images a program may have.
 const MAX_IMAGES: usize = 1024;
+/// How deep windows inside of windows can be nested.
+const MAX_DEPTH: usize = 8;
 /// How many pixels all images of a program may have together.
 const MAX_PIXELS: usize = 16 << 20;
 
 /// The desktop, as seen by one program.
 #[derive(Default)]
 pub struct EguiHost {
-    /// The window, while it is drawn.
-    window: Option<Window>,
+    /// The window while it is drawn, and the windows inside of it that are being drawn. The last
+    /// one is drawn at the moment.
+    windows: Vec<Window>,
     /// The images of the program.
     images: HashMap<u64, TextureHandle>,
     /// The services that the program can find.
@@ -47,6 +50,8 @@ struct Window {
     active: bool,
     /// Whether a menu was open at the beginning of the frame, which then gets all keys.
     menu_was_open: bool,
+    /// For a window inside of another one that must not react: its whole rectangle.
+    blocked: Option<Rect>,
 }
 
 impl EguiHost {
@@ -69,10 +74,12 @@ impl EguiHost {
                 released: input.pointer.primary_released(),
             },
         });
-        self.window = Some(Window {
+        self.windows.clear();
+        self.windows.push(Window {
             bounds: ui.clip_rect(),
             active,
             menu_was_open: menu::is_open(ui.ctx()),
+            blocked: None,
             ui,
         });
 
@@ -81,12 +88,51 @@ impl EguiHost {
 
     /// Ends what [`EguiHost::begin`] began.
     pub fn end(&mut self) {
-        self.window = None;
+        self.windows.clear();
+    }
+
+    /// Shows the frame of a window inside of the current one, and draws into it from now on.
+    fn begin_window(&mut self, window: &request::Window<'_>) -> Answer {
+        let depth = self.windows.len();
+
+        match self.windows.last_mut() {
+            Some(outer) if depth < MAX_DEPTH => {
+                let (operations, inner) = outer.open(window);
+                self.windows.push(inner);
+
+                Answer::Operations(operations)
+            }
+            _ => Answer::Done,
+        }
+    }
+
+    /// Goes back to the surrounding window.
+    fn end_window(&mut self) -> Answer {
+        if self.windows.len() > 1
+            && let Some(inner) = self.windows.pop()
+            && let Some(rect) = inner.blocked
+        {
+            frame::block(&inner.ui, rect);
+        }
+
+        Answer::Done
+    }
+
+    /// Carries out the requests that show an icon. The program has to define it before.
+    fn icon(&self, request: &Request<'_>) -> Answer {
+        let (Request::Icon { image, .. } | Request::MinimizedWindow { image, .. }) = request else {
+            return Answer::Done;
+        };
+
+        match (self.windows.last(), self.images.get(image)) {
+            (Some(window), Some(texture)) => window.icon(request, texture),
+            _ => Answer::Flag(false),
+        }
     }
 
     /// Defines or replaces an image. Ignored if it is damaged or too large.
     fn define_image(&mut self, key: u64, width: usize, pixels: &[u8]) {
-        let Some(window) = &self.window else {
+        let Some(window) = self.windows.last() else {
             return;
         };
         let height = pixels.len().checked_div(width).unwrap_or(0);
@@ -149,15 +195,19 @@ impl Host for EguiHost {
                 Answer::Done
             }
             Request::Image { key, corners } => {
-                let (Some(window), Some(texture)) = (&self.window, self.images.get(&key)) else {
+                let (Some(window), Some(texture)) = (self.windows.last(), self.images.get(&key))
+                else {
                     return Answer::Flag(false);
                 };
                 window.images(texture, &corners);
                 Answer::Flag(true)
             }
+            Request::Window(window) => self.begin_window(&window),
+            Request::EndWindow => self.end_window(),
+            Request::Icon { .. } | Request::MinimizedWindow { .. } => self.icon(&request),
             request => self
-                .window
-                .as_mut()
+                .windows
+                .last_mut()
                 .map_or(Answer::Done, |window| window.call(request)),
         }
     }
@@ -167,6 +217,71 @@ impl Window {
     /// Distance from the corner of the screen to the corner of the client area.
     fn origin(&self) -> Vec2 {
         self.ui.max_rect().min.to_vec2()
+    }
+
+    /// Shows the frame of a window inside of this one.
+    fn open(&mut self, window: &request::Window<'_>) -> (Vec<Operation>, Self) {
+        let window = request::Window {
+            rect: self.place(window.rect),
+            caption: self.place(window.caption),
+            client: self.place(window.client),
+            active: window.active && self.active,
+            ..*window
+        };
+        let builder = UiBuilder::new()
+            .id_salt(("window", window.id))
+            .max_rect(window.rect);
+        let mut ui = self.ui.new_child(builder);
+        let bounds = self.ui.clip_rect();
+        let (operations, client) = frame::show_frame(&mut ui, &window, bounds, frame::Host::Window);
+
+        let inner = Self {
+            bounds: client.clip_rect(),
+            active: window.active,
+            menu_was_open: self.menu_was_open,
+            blocked: window.blocked.then_some(window.rect),
+            ui: client,
+        };
+
+        (operations, inner)
+    }
+
+    /// Shows an icon, or a minimized window.
+    fn icon(&self, request: &Request<'_>, texture: &TextureHandle) -> Answer {
+        match *request {
+            Request::Icon {
+                id,
+                rect,
+                label,
+                selected,
+                ..
+            } => {
+                let (id, cell) = (self.id(id), self.place(rect));
+                let response = icons::labelled(&self.ui, id, cell, texture, label, selected);
+                Answer::Interaction(self.interaction(&response))
+            }
+            Request::MinimizedWindow {
+                id,
+                rect,
+                title,
+                border,
+                ..
+            } => {
+                let (id, cell) = (self.ui.scope_id().with(("window", id)), self.place(rect));
+                let host = frame::Host::Window;
+                let operations = frame::show_icon(&self.ui, id, cell, texture, title, border, host);
+                Answer::Operations(operations)
+            }
+            _ => Answer::Done,
+        }
+    }
+
+    /// Where a button of the pointer went down in `rect`, unless something lies above.
+    fn pressed_at(&self, rect: Rect) -> Option<Pos2> {
+        let position = frame::pressed_at(&self.ui, self.place(rect))?;
+        let layer = self.ui.ctx().layer_id_at(position);
+
+        (layer == Some(self.ui.layer_id())).then(|| position - self.origin())
     }
 
     /// Carries out the requests that need a window.
@@ -231,19 +346,8 @@ impl Window {
                 })
             }
             Request::MenuBar(menus) => Answer::Chosen(self.menu_bar(&menus)),
-            Request::Pressed(modifiers, key) => Answer::Flag(
-                self.active
-                    && !self.menu_was_open
-                    && to_egui(key).is_some_and(|key| {
-                        let modifiers = egui::Modifiers {
-                            alt: modifiers.alt,
-                            shift: modifiers.shift,
-                            command: modifiers.command,
-                            ..egui::Modifiers::NONE
-                        };
-                        self.ui.input_mut(|input| input.consume_key(modifiers, key))
-                    }),
-            ),
+            Request::PressedAt(rect) => Answer::Position(self.pressed_at(rect)),
+            Request::Pressed(modifiers, key) => Answer::Flag(self.take_key(modifiers, key)),
             Request::Events if self.menu_was_open || !self.active => Answer::Events(Vec::new()),
             Request::Events => Answer::Events(
                 self.ui
@@ -271,6 +375,19 @@ impl Window {
                 Answer::Done
             }
         }
+    }
+
+    /// Takes a key from the input if it was pressed and belongs to this window.
+    fn take_key(&self, modifiers: Modifiers, key: Key) -> bool {
+        let modifiers = egui::Modifiers {
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            command: modifiers.command,
+            ..egui::Modifiers::NONE
+        };
+        let take = |key| self.ui.input_mut(|input| input.consume_key(modifiers, key));
+
+        self.active && !self.menu_was_open && to_egui(key).is_some_and(take)
     }
 
     /// Carries out the requests that only draw.
@@ -316,6 +433,9 @@ impl Window {
             } => theme::bevel(painter, rect.translate(origin), depth, pressed),
             Request::Outline(rect, color) => {
                 theme::outline(painter, rect.translate(origin), convert(color));
+            }
+            Request::DragOutline(rect) => {
+                frame::paint_drag_outline(painter, rect.translate(origin));
             }
             Request::Clip(rect) => {
                 let whole = self.ui.max_rect();
@@ -524,5 +644,51 @@ mod tests {
         for key in Key::NAMED.into_iter().chain(letters).chain(functions) {
             assert_eq!(to_egui(key).and_then(from_egui), Some(key), "{key:?}");
         }
+    }
+
+    /// Windows that are never ended, and ends without a window, do no harm.
+    #[test]
+    fn unbalanced_windows() {
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(50.0, 50.0));
+        let window = Request::Window(request::Window {
+            id: 1,
+            title: "Inner",
+            border: retroui_app::Border::Sizable,
+            maximized: false,
+            rect,
+            caption: rect,
+            client: rect.translate(egui::vec2(20.0, 20.0)),
+            active: true,
+            blocked: true,
+            hovered: None,
+            pressed: None,
+        });
+
+        egui_kittest::Harness::new_ui(|ui| {
+            if ui.ctx().cumulative_pass_nr() == 0 {
+                theme::install(ui.ctx());
+                return;
+            }
+
+            let mut host = EguiHost::default();
+            host.begin(ui, true);
+            let outer = host.windows[0].ui.clip_rect();
+
+            for depth in 2..20 {
+                host.call(window.clone());
+                assert_eq!(host.windows.len(), depth.min(MAX_DEPTH));
+
+                host.call(Request::Clip(None));
+                let clip = host.windows[host.windows.len() - 1].ui.clip_rect();
+                assert!(!clip.is_positive() || outer.contains_rect(clip));
+            }
+
+            for _ in 0..20 {
+                host.call(Request::EndWindow);
+            }
+            assert_eq!(host.windows.len(), 1);
+            host.end();
+        })
+        .run_steps(2);
     }
 }

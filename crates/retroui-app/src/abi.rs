@@ -92,6 +92,8 @@ pub enum Effect {
     Reply(Reply),
     /// Give this window another size of the client area.
     Resize(Vec2),
+    /// Shrink this window to an icon.
+    Minimize,
     /// Remove this window without asking.
     Close,
 }
@@ -192,6 +194,7 @@ impl Programs {
             system::Effect::Post { to, topic, data } => Effect::Post { to, topic, data },
             system::Effect::Reply(reply) => Effect::Reply(reply),
             system::Effect::Resize(size) => Effect::Resize(size),
+            system::Effect::Minimize => Effect::Minimize,
             system::Effect::Close => Effect::Close,
         }
     }
@@ -203,8 +206,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Area, Bars, Closing, Color, Edit, Key, Modifiers, Role, TextArea,
-        request::{Answer, Entry, Menu, Request},
+        Area, Bars, Border, Closing, Color, Edit, Key, Modifiers, Role, TextArea,
+        request::{self, Answer, Entry, Menu, Request},
     };
 
     /// Encodes and decodes a request, and compares how it looks.
@@ -272,6 +275,47 @@ mod tests {
                 name: "a.txt",
                 text: "b",
             },
+        ] {
+            assert_survives(&request);
+        }
+    }
+
+    /// So do those for windows inside of windows.
+    #[test]
+    fn windows_round_trip() {
+        let rect = Rect::from_min_size(pos2(1.5, -2.0), vec2(3.0, 4.0));
+
+        for request in [
+            Request::Icon {
+                id: 1,
+                rect,
+                image: 2,
+                label: "Clock",
+                selected: true,
+            },
+            Request::PressedAt(rect),
+            Request::MinimizedWindow {
+                id: 3,
+                rect,
+                image: 4,
+                title: "Games",
+                border: Border::Sizable,
+            },
+            Request::Window(request::Window {
+                id: 5,
+                title: "Games",
+                border: Border::Fixed,
+                maximized: true,
+                rect,
+                caption: rect,
+                client: rect,
+                active: true,
+                blocked: false,
+                hovered: Some((-1, 1)),
+                pressed: None,
+            }),
+            Request::EndWindow,
+            Request::DragOutline(rect),
         ] {
             assert_survives(&request);
         }

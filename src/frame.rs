@@ -1,33 +1,27 @@
 //! Draws window frames, title bars and minimized icons, and turns input into window operations.
 //!
 //! [`retroui_wm`] decides where everything is. This module is its frontend for egui and gives
-//! windows their look. It is used twice, like in the original: for the windows on the desktop,
-//! and for the program groups inside of Program Manager.
+//! windows their look. It is used twice, like in the original: [`show`] is for the windows on the
+//! desktop, and [`EguiHost`](crate::host::EguiHost) uses the rest for windows inside of windows,
+//! such as the groups of Program Manager.
 
 use eframe::egui::{
     Align2, Area, Color32, Context, CursorIcon, Id, LayerId, Order, Painter, Pos2, Rect, Sense,
-    TextureHandle, TextureOptions, TextureWrapMode, Ui, UiBuilder, Vec2, WidgetInfo,
-    accesskit::Role, epaint::ColorImage, pos2, vec2,
+    TextureHandle, TextureOptions, TextureWrapMode, Ui, UiBuilder, WidgetInfo, accesskit::Role,
+    epaint::ColorImage, pos2, vec2,
 };
 
-use retroui_wm::{Edge, Grip, Manager, Metrics, Show, Visible, Window, WindowId};
+use retroui_app::{
+    request::{self, Operation},
+    windows::METRICS,
+};
+use retroui_wm::{Edge, Grip, Manager, WindowId};
 
 use crate::{
     icons, menu,
     menu::Entry,
     program::{Border, Closing, Command, Program, Shell},
-    theme,
-};
-
-/// The sizes of window frames in Windows 3.11.
-const METRICS: Metrics = Metrics {
-    caption: 18.0,
-    caption_line: 1.0,
-    sizable_border: 4.0,
-    fixed_border: 1.0,
-    dialog_border: 5.0,
-    icon: icons::CELL,
-    magnet: 8.0,
+    sprite, theme,
 };
 
 /// Windows that contain programs.
@@ -49,32 +43,13 @@ pub fn open<P: Program + ?Sized>(
     windows.open(program, layout, owner)
 }
 
-/// What the windows of a manager live on.
+/// What a window lives on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Host {
     /// The desktop. Every window is an egui layer of its own.
     Desktop,
     /// The client area of another window. All windows share its layer.
     Window,
-}
-
-/// Something the user did to a window.
-#[derive(Clone, Copy)]
-enum Operation {
-    /// Show it at its own place, or as before it was minimized.
-    Restore,
-    /// Shrink it to an icon.
-    Minimize,
-    /// Fill the area, or go back to the own place.
-    ToggleMaximized,
-    /// Ask the program to close.
-    Close,
-    /// Open the Task List.
-    TaskList,
-    /// Show where it would land if released now, after the pointer moved this far.
-    Drag(Grip, Vec2),
-    /// Move it to where the outline is, and what shares the dragged border.
-    Drop,
 }
 
 /// The resize cursor for an edge.
@@ -87,122 +62,125 @@ const fn cursor(edge: Edge) -> CursorIcon {
     }
 }
 
-/// Draws all windows into `bounds` and applies what the user did to them.
-///
-/// `shell` is the view of the surrounding window or of the desktop. Only if that is active can
-/// one of these windows be active.
+/// Draws all windows on the desktop, which is at `bounds`, and applies what the user did to them.
 pub fn show<P: Program + ?Sized>(
     windows: &mut Windows<P>,
-    ui: &mut Ui,
+    ui: &Ui,
     bounds: Rect,
-    host: Host,
     shell: &mut Shell,
 ) {
+    let offset = bounds.min.to_vec2();
     windows.set_area(bounds.size());
-    raise_pressed(windows, ui, bounds, host);
+    raise_pressed(windows, ui, bounds);
 
     let mut operations = Vec::new();
-    show_icons(windows, ui, bounds, host, &mut operations);
+    for (window, cell) in windows.minimized() {
+        let id = Id::unique(("minimized", window.id()));
+        let program = &window.content;
+        let icon = sprite::texture(ui.ctx(), &program.icon());
+        let cell = cell.translate(offset);
+        let done = show_icon(
+            ui,
+            id,
+            cell,
+            &icon,
+            &program.title(),
+            window.border(),
+            Host::Desktop,
+        );
+        operations.extend(done.into_iter().map(|operation| (window.id(), operation)));
+    }
 
     for visible in windows.visible() {
-        let edge = hovered_edges(windows, ui, bounds, visible.id);
+        let (hovered, pressed) = ui.input(|input| {
+            let pointer = &input.pointer;
+            (pointer.hover_pos(), pointer.press_origin())
+        });
+        let edge = |position: Option<Pos2>| windows.edge_at(visible.id, position? - offset);
+        let (hovered, pressed) = (edge(hovered), edge(pressed));
+
         let Some(window) = windows.get_mut(visible.id) else {
             continue;
         };
-
-        let mut frame = Frame {
-            window: Visible {
-                active: shell.active && visible.active,
-                ..visible.translate(bounds.min.to_vec2())
-            },
-            bounds,
-            host,
-            edge,
-            operations: &mut operations,
+        let title = window.content.title();
+        let frame = request::Window {
+            hovered,
+            pressed,
+            ..request::Window::new(window, &title, &visible.translate(offset))
         };
-        frame.show_window(ui, window, shell);
+
+        shell.window = visible.id;
+        let done = show_on_layer(ui, visible.root, visible.id, &frame, bounds, |content| {
+            let parent_active = std::mem::replace(&mut shell.active, frame.active);
+            window.content.ui(content, shell);
+            shell.active = parent_active;
+        });
+        operations.extend(done.into_iter().map(|operation| (visible.id, operation)));
     }
 
     for (id, operation) in operations {
-        apply(windows, id, operation, host, shell);
+        apply(windows, id, operation, shell);
         ui.ctx().request_repaint();
     }
 
-    show_drag_outlines(windows, ui, bounds, host);
+    let layer = LayerId::new(Order::Foreground, Id::unique("drag-outline"));
+    let painter = ui.ctx().layer_painter(layer).with_clip_rect(bounds);
+    for outline in windows.outlines() {
+        paint_drag_outline(&painter, outline.translate(offset));
+    }
 }
 
-/// The edges of a window under the pointer, and where the button went down.
-fn hovered_edges<P: Program + ?Sized>(
-    windows: &Windows<P>,
-    ui: &Ui,
-    bounds: Rect,
-    id: WindowId,
-) -> Edges {
-    let edge = |position: Option<Pos2>| {
-        position.and_then(|position| windows.edge_at(id, position - bounds.min.to_vec2()))
-    };
-
-    ui.input(|input| Edges {
-        hovered: edge(input.pointer.hover_pos()),
-        pressed: edge(input.pointer.press_origin()),
-    })
-}
-
-/// Activates the window under the pointer when a button goes down.
-fn raise_pressed<P: Program + ?Sized>(windows: &mut Windows<P>, ui: &Ui, bounds: Rect, host: Host) {
+/// Where a button of the pointer goes down in `rect`.
+pub fn pressed_at(ui: &Ui, rect: Rect) -> Option<Pos2> {
     let pressed = ui.input(|input| {
         let pointer = &input.pointer;
         pointer.interact_pos().filter(|_| pointer.any_pressed())
     });
 
-    let Some(position) = pressed.filter(|position| bounds.contains(*position)) else {
+    pressed.filter(|position| rect.contains(*position))
+}
+
+/// Activates the window under the pointer when a button goes down, unless a menu lies above.
+fn raise_pressed<P: Program + ?Sized>(windows: &mut Windows<P>, ui: &Ui, bounds: Rect) {
+    let Some(position) = pressed_at(ui, bounds) else {
         return;
     };
-
     let layer = ui.ctx().layer_id_at(position);
-    let reachable = match host {
-        Host::Desktop => layer.is_none_or(|layer| layer.order != Order::Foreground),
-        Host::Window => layer == Some(ui.layer_id()),
-    };
 
-    if !reachable {
-        return;
-    }
-
-    if let Some(id) = windows.window_at(position - bounds.min.to_vec2()) {
+    if layer.is_none_or(|layer| layer.order != Order::Foreground)
+        && let Some(id) = windows.window_at(position - bounds.min.to_vec2())
+    {
         windows.raise(id);
     }
 }
 
-/// Draws the minimized windows. One click opens the control menu, two restore the window.
-fn show_icons<P: Program + ?Sized>(
-    windows: &Windows<P>,
+/// Draws a minimized window. One click opens the control menu, two restore the window.
+pub fn show_icon(
     ui: &Ui,
-    bounds: Rect,
+    id: Id,
+    cell: Rect,
+    icon: &TextureHandle,
+    title: &str,
+    border: Border,
     host: Host,
-    operations: &mut Vec<(WindowId, Operation)>,
-) {
-    for (window, cell) in windows.minimized() {
-        let cell = cell.translate(bounds.min.to_vec2());
-        let id = Id::unique(("minimized", window.id()));
-        let program = &window.content;
-        let selected = menu::is_open_for(ui.ctx(), id);
-        let response = icons::labelled(ui, id, cell, &program.icon(), &program.title(), selected);
+) -> Vec<Operation> {
+    let mut operations = Vec::new();
+    let selected = menu::is_open_for(ui.ctx(), id);
+    let response = icons::labelled(ui, id, cell, icon, title, selected);
 
-        if response.double_clicked() {
-            menu::close(ui.ctx());
-            operations.push((window.id(), Operation::Restore));
-        } else if response.clicked() {
-            menu::toggle(ui.ctx(), id, 0);
-        }
-
-        let entries = control_menu(window, host);
-        // Upwards, so that the second click of a double click still hits the icon.
-        let anchor = (Align2::LEFT_BOTTOM, cell.left_top());
-        if let Some(operation) = menu::popup(ui, id, 0, anchor, cell, &entries) {
-            operations.push((window.id(), operation));
-        }
+    if response.double_clicked() {
+        menu::close(ui.ctx());
+        operations.push(Operation::Restore);
+    } else if response.clicked() {
+        menu::toggle(ui.ctx(), id, 0);
     }
+
+    let entries = control_menu(border, false, true, host);
+    // Upwards, so that the second click of a double click still hits the icon.
+    let anchor = (Align2::LEFT_BOTTOM, cell.left_top());
+    operations.extend(menu::popup(ui, id, 0, anchor, cell, &entries));
+
+    operations
 }
 
 /// Carries out one operation.
@@ -210,25 +188,15 @@ fn apply<P: Program + ?Sized>(
     windows: &mut Windows<P>,
     id: WindowId,
     operation: Operation,
-    host: Host,
     shell: &mut Shell,
 ) {
     // The program may open a dialog, which then belongs to this window.
-    if host == Host::Desktop {
-        shell.window = id;
-    }
+    shell.window = id;
 
     match operation {
-        Operation::Restore => windows.restore(id),
-        Operation::Minimize => windows.minimize(id),
-        Operation::ToggleMaximized => {
-            windows.switch_to(id);
-            windows.toggle_maximized(id);
-        }
         Operation::Close => close(windows, id, shell),
         Operation::TaskList => shell.send(Command::ShowTaskList),
-        Operation::Drag(grip, delta) => windows.drag(id, grip, delta),
-        Operation::Drop => windows.drop_dragged(),
+        operation => operation.apply(windows, id),
     }
 }
 
@@ -251,28 +219,9 @@ pub fn close<P: Program + ?Sized>(windows: &mut Windows<P>, id: WindowId, shell:
     }
 }
 
-/// Draws the dithered outlines of the windows that are being moved or resized.
-fn show_drag_outlines<P: Program + ?Sized>(
-    windows: &Windows<P>,
-    ui: &Ui,
-    bounds: Rect,
-    host: Host,
-) {
-    let painter = match host {
-        Host::Desktop => ui
-            .ctx()
-            .layer_painter(LayerId::new(Order::Foreground, Id::unique("drag-outline"))),
-        Host::Window => ui.painter().clone(),
-    };
-    let painter = painter.with_clip_rect(bounds);
-
-    for rect in windows.outlines() {
-        paint_drag_outline(&painter, rect.translate(bounds.min.to_vec2()).round());
-    }
-}
-
 /// Draws one dithered outline, as thick as the border of a window.
-fn paint_drag_outline(painter: &Painter, rect: Rect) {
+pub fn paint_drag_outline(painter: &Painter, rect: Rect) {
+    let rect = rect.round();
     let width = METRICS.sizable_border;
     let inner = rect.shrink(width);
 
@@ -322,13 +271,12 @@ fn window_layer(id: WindowId) -> LayerId {
 }
 
 /// The entries of the control menu of a window.
-fn control_menu<P: Program + ?Sized>(
-    window: &Window<Box<P>>,
+fn control_menu(
+    border: Border,
+    maximized: bool,
+    minimized: bool,
     host: Host,
 ) -> Vec<Entry<'static, Operation>> {
-    let border = window.border();
-    let maximized = window.show() == Show::Maximized;
-    let minimized = window.is_minimized();
     let mut entries = Vec::new();
 
     if border != Border::Dialog {
@@ -356,124 +304,117 @@ fn control_menu<P: Program + ?Sized>(
     entries
 }
 
-/// The parts of a border that the pointer has to do with.
-#[derive(Clone, Copy)]
-struct Edges {
-    /// Below the pointer.
-    hovered: Option<Edge>,
-    /// Where the button went down, while it is held.
-    pressed: Option<Edge>,
+/// Draws a window on a layer of its own. `content` draws what is inside.
+fn show_on_layer(
+    ui: &Ui,
+    root: WindowId,
+    id: WindowId,
+    window: &request::Window<'_>,
+    bounds: Rect,
+    content: impl FnOnce(&mut Ui),
+) -> Vec<Operation> {
+    let area = Area::new(window_layer(id).id)
+        .order(Order::Middle)
+        .movable(false)
+        .constrain(false)
+        .sense(Sense::hover())
+        .fixed_pos(window.rect.min)
+        .default_size(window.rect.size())
+        .fade_in(false);
+
+    if root != id {
+        ui.ctx().set_sublayer(window_layer(root), area.layer());
+    }
+
+    if window.active {
+        ui.ctx().move_to_top(window_layer(root));
+    }
+
+    let response = area.show(ui.ctx(), |ui| {
+        ui.expand_to_include_rect(window.rect);
+        let (operations, mut client) = show_frame(ui, window, bounds, Host::Desktop);
+        content(&mut client);
+
+        if window.blocked {
+            block(ui, window.rect);
+        }
+
+        operations
+    });
+
+    response.inner
 }
 
-/// The context in which one window is drawn.
+/// Draws frame and title bar of a window, but nothing outside of `bounds`. Returns what the user
+/// did to them, and the empty client area.
+pub fn show_frame(
+    ui: &mut Ui,
+    window: &request::Window<'_>,
+    bounds: Rect,
+    host: Host,
+) -> (Vec<Operation>, Ui) {
+    ui.set_clip_rect(window.rect.intersect(bounds));
+    let mut frame = Frame {
+        window,
+        host,
+        operations: Vec::new(),
+    };
+    frame.handle_border(ui);
+
+    if !window.maximized {
+        frame.paint_border(ui.painter(), window.border);
+    }
+
+    frame.show_caption(ui, window.caption);
+    let operations = frame.operations;
+
+    theme::fill(ui.painter(), window.client, theme::WHITE);
+    let builder = UiBuilder::new().id_salt("client").max_rect(window.client);
+    let mut content = ui.new_child(builder);
+    content.shrink_clip_rect(window.client);
+
+    (operations, content)
+}
+
+/// Keeps the pointer away from everything that was drawn in a window.
+pub fn block(ui: &Ui, rect: Rect) {
+    let id = ui.scope_id().with("blocked");
+    ui.interact(rect, id, Sense::CLICK | Sense::DRAG);
+}
+
+/// A window while its frame is drawn.
 struct Frame<'a> {
     /// The window and its places on the screen.
-    window: Visible,
-    /// The area of the manager on the screen. Nothing is drawn outside of it.
-    bounds: Rect,
+    window: &'a request::Window<'a>,
     /// What the window lives on.
     host: Host,
-    /// Where the pointer touches the border.
-    edge: Edges,
     /// Collects what the user did.
-    operations: &'a mut Vec<(WindowId, Operation)>,
+    operations: Vec<Operation>,
 }
 
 impl Frame<'_> {
-    /// Draws a window, on a layer of its own if it is on the desktop.
-    fn show_window<P: Program + ?Sized>(
-        &mut self,
-        ui: &mut Ui,
-        window: &mut Window<Box<P>>,
-        shell: &mut Shell,
-    ) {
-        let id = window_layer(window.id()).id;
-
-        if self.host == Host::Window {
-            let mut ui = ui.new_child(UiBuilder::new().id_salt(id).max_rect(self.window.rect));
-            self.show_contents(&mut ui, window, shell);
-            return;
-        }
-
-        let area = Area::new(id)
-            .order(Order::Middle)
-            .movable(false)
-            .constrain(false)
-            .sense(Sense::hover())
-            .fixed_pos(self.window.rect.min)
-            .default_size(self.window.rect.size())
-            .fade_in(false);
-
-        if self.window.root != window.id() {
-            ui.ctx()
-                .set_sublayer(window_layer(self.window.root), area.layer());
-        }
-
-        if self.window.active {
-            ui.ctx().move_to_top(window_layer(self.window.root));
-        }
-
-        area.show(ui.ctx(), |ui| {
-            ui.expand_to_include_rect(self.window.rect);
-            shell.window = window.id();
-            self.show_contents(ui, window, shell);
-        });
-    }
-
-    /// Draws frame, title bar and client area, from bottom to top.
-    fn show_contents<P: Program + ?Sized>(
-        &mut self,
-        ui: &mut Ui,
-        window: &mut Window<Box<P>>,
-        shell: &mut Shell,
-    ) {
-        ui.set_clip_rect(self.window.rect.intersect(self.bounds));
-        self.handle_border(ui, window);
-
-        if window.show() != Show::Maximized {
-            self.paint_border(ui.painter(), window.border());
-        }
-
-        self.show_caption(ui, self.window.caption, window);
-
-        let client = self.window.client;
-        theme::fill(ui.painter(), client, theme::WHITE);
-
-        let mut content = ui.new_child(UiBuilder::new().id_salt("client").max_rect(client));
-        content.shrink_clip_rect(client);
-
-        let parent_active = std::mem::replace(&mut shell.active, self.window.active);
-        window.content.ui(&mut content, shell);
-        shell.active = parent_active;
-
-        if self.window.blocked {
-            let id = ui.scope_id().with("blocked");
-            ui.interact(self.window.rect, id, Sense::CLICK | Sense::DRAG);
-        }
-    }
-
     /// Resizes by the border. Also keeps the pointer from reaching anything below the window.
-    fn handle_border<P: Program + ?Sized>(&mut self, ui: &Ui, window: &Window<Box<P>>) {
+    fn handle_border(&mut self, ui: &Ui) {
         let response = ui.interact(
             self.window.rect,
             ui.scope_id().with("border"),
             Sense::CLICK | Sense::DRAG,
         );
 
-        if let Some(edge) = self.edge.hovered.filter(|_| response.hovered()) {
+        if let Some(edge) = self.window.hovered.filter(|_| response.hovered()) {
             ui.ctx().set_cursor_icon(cursor(edge));
         }
 
-        if let Some(edge) = self.edge.pressed
+        if let Some(edge) = self.window.pressed
             && let Some(delta) = response.total_drag_delta()
         {
-            let operation = Operation::Drag(Grip::Border(edge), delta);
-            self.operations.push((window.id(), operation));
+            self.operations
+                .push(Operation::Drag(Grip::Border(edge), delta));
             ui.ctx().set_cursor_icon(cursor(edge));
         }
 
         if response.drag_stopped() {
-            self.operations.push((window.id(), Operation::Drop));
+            self.operations.push(Operation::Drop);
         }
     }
 
@@ -503,9 +444,8 @@ impl Frame<'_> {
     }
 
     /// Draws the title bar with its boxes and handles clicks on it.
-    fn show_caption<P: Program + ?Sized>(&mut self, ui: &Ui, rect: Rect, window: &Window<Box<P>>) {
-        let title = window.content.title();
-        self.handle_caption(ui, rect, window, &title);
+    fn show_caption(&mut self, ui: &Ui, rect: Rect) {
+        self.handle_caption(ui, rect);
 
         let (background, text) = if self.window.active {
             (theme::NAVY, theme::WHITE)
@@ -515,8 +455,8 @@ impl Frame<'_> {
         theme::fill(ui.painter(), rect, background);
         theme::hline(ui.painter(), rect.left_bottom(), rect.width(), theme::BLACK);
 
-        self.show_control_box(ui, rect.with_max_x(rect.left() + METRICS.caption), window);
-        let buttons = self.show_caption_buttons(ui, rect, window);
+        self.show_control_box(ui, rect.with_max_x(rect.left() + METRICS.caption));
+        let buttons = self.show_caption_buttons(ui, rect);
 
         let label = rect
             .with_min_x(rect.left() + METRICS.caption + 1.0)
@@ -524,48 +464,35 @@ impl Frame<'_> {
         paint_title(
             &ui.painter().with_clip_rect(label.intersect(ui.clip_rect())),
             label,
-            title,
+            self.window.title.to_owned(),
             text,
         );
     }
 
     /// Moves the window by its title bar. A double click maximizes or restores it.
-    fn handle_caption<P: Program + ?Sized>(
-        &mut self,
-        ui: &Ui,
-        rect: Rect,
-        window: &Window<Box<P>>,
-        title: &str,
-    ) {
+    fn handle_caption(&mut self, ui: &Ui, rect: Rect) {
         let response = ui.interact(
             rect,
             ui.scope_id().with("caption"),
             Sense::CLICK | Sense::DRAG,
         );
-        response.widget_info(|| WidgetInfo::labeled(Role::TitleBar, true, title));
+        response.widget_info(|| WidgetInfo::labeled(Role::TitleBar, true, self.window.title));
 
-        if response.double_clicked() && window.border() == Border::Sizable {
-            self.operations
-                .push((window.id(), Operation::ToggleMaximized));
+        if response.double_clicked() && self.window.border == Border::Sizable {
+            self.operations.push(Operation::ToggleMaximized);
         }
 
         if let Some(delta) = response.total_drag_delta() {
-            let operation = Operation::Drag(Grip::Caption, delta);
-            self.operations.push((window.id(), operation));
+            self.operations.push(Operation::Drag(Grip::Caption, delta));
         }
 
         if response.drag_stopped() {
-            self.operations.push((window.id(), Operation::Drop));
+            self.operations.push(Operation::Drop);
         }
     }
 
     /// The box at the left: one click opens the control menu, two close the window.
-    fn show_control_box<P: Program + ?Sized>(
-        &mut self,
-        ui: &Ui,
-        rect: Rect,
-        window: &Window<Box<P>>,
-    ) {
+    fn show_control_box(&mut self, ui: &Ui, rect: Rect) {
         let painter = ui.painter();
         theme::fill(painter, rect, theme::FACE);
         theme::vline(painter, rect.right_top(), rect.height(), theme::BLACK);
@@ -588,32 +515,26 @@ impl Frame<'_> {
 
         if response.double_clicked() {
             menu::close(ui.ctx());
-            self.operations.push((window.id(), Operation::Close));
+            self.operations.push(Operation::Close);
         } else if response.clicked() {
             menu::toggle(ui.ctx(), id, 0);
         }
 
-        let entries = control_menu(window, self.host);
+        let entries = control_menu(self.window.border, self.window.maximized, false, self.host);
         let anchor = (Align2::LEFT_TOP, rect.left_bottom());
-        if let Some(operation) = menu::popup(ui, id, 0, anchor, rect, &entries) {
-            self.operations.push((window.id(), operation));
-        }
+        self.operations
+            .extend(menu::popup(ui, id, 0, anchor, rect, &entries));
     }
 
     /// Draws the minimize and maximize buttons and returns the width they take.
-    fn show_caption_buttons<P: Program + ?Sized>(
-        &mut self,
-        ui: &Ui,
-        rect: Rect,
-        window: &Window<Box<P>>,
-    ) -> f32 {
+    fn show_caption_buttons(&mut self, ui: &Ui, rect: Rect) -> f32 {
         let minimize = (Operation::Minimize, Arrow::Down, "Minimize");
-        let maximize = if window.show() == Show::Maximized {
+        let maximize = if self.window.maximized {
             (Operation::ToggleMaximized, Arrow::Both, "Restore")
         } else {
             (Operation::ToggleMaximized, Arrow::Up, "Maximize")
         };
-        let buttons: &[_] = match window.border() {
+        let buttons: &[_] = match self.window.border {
             Border::Sizable => &[maximize, minimize],
             Border::Fixed => &[minimize],
             Border::Dialog => &[],
@@ -637,7 +558,7 @@ impl Frame<'_> {
             arrow.paint(ui.painter(), button, pressed);
 
             if response.clicked() {
-                self.operations.push((window.id(), *operation));
+                self.operations.push(*operation);
             }
         }
 

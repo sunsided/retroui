@@ -83,6 +83,7 @@ pub type Edge = (i8, i8);
 
 /// Where the user holds a window while dragging.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Grip {
     /// The title bar, which moves the window.
     Caption,

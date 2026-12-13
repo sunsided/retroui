@@ -78,6 +78,30 @@ impl<'a> Ui<'a> {
         self.system
     }
 
+    /// Draws into a window with this client area from now on. Returns what [`Ui::leave`] needs.
+    pub(crate) fn enter(&mut self, client: Rect, active: bool) -> Frame {
+        let local = |position: Pos2| position - client.min.to_vec2();
+        let outer = self.frame;
+
+        self.frame = Frame {
+            size: client.size(),
+            active: active && outer.active,
+            pointer: Pointer {
+                position: outer.pointer.position.map(local),
+                origin: outer.pointer.origin.map(local),
+                ..outer.pointer
+            },
+            ..outer
+        };
+
+        outer
+    }
+
+    /// Goes back to the surrounding window.
+    pub(crate) const fn leave(&mut self, outer: Frame) {
+        self.frame = outer;
+    }
+
     /// The whole window without its frame. Its top left corner is at zero.
     #[must_use]
     pub fn client(&self) -> Rect {
@@ -129,7 +153,7 @@ impl Ui<'_> {
                     .entries
                     .iter()
                     .map(|entry| request::Entry {
-                        label: entry.label,
+                        label: &entry.label,
                         shortcut: entry.shortcut,
                         enabled: entry.enabled,
                         checked: entry.checked,
@@ -227,6 +251,31 @@ impl Ui<'_> {
         match self.call(request) {
             Answer::Picked(picked) => picked,
             _ => None,
+        }
+    }
+
+    /// Shows an icon above its label, usually [`ICON_CELL`](crate::windows::ICON_CELL) large. The
+    /// label is highlighted if it is `selected`.
+    pub fn icon(
+        &mut self,
+        id: impl Hash,
+        rect: Rect,
+        icon: &Image,
+        label: &str,
+        selected: bool,
+    ) -> Interaction {
+        let id = hash(id);
+        let answer = self.call_with_image(icon, |image| Request::Icon {
+            id,
+            rect,
+            image,
+            label,
+            selected,
+        });
+
+        match answer {
+            Answer::Interaction(interaction) => interaction,
+            _ => Interaction::default(),
         }
     }
 
@@ -405,21 +454,40 @@ impl Ui<'_> {
     /// called if no image was drawn under this name before.
     pub fn images(&mut self, name: impl Hash, corners: &[Pos2], pixels: impl FnOnce() -> Pixels) {
         let key = hash(name);
-        let mut draw = || {
-            let corners = Cow::Borrowed(corners);
-            matches!(
-                self.call(Request::Image { key, corners }),
-                Answer::Flag(true)
-            )
-        };
+        let corners = Cow::Borrowed(corners);
 
-        if !draw() {
+        self.call_defining(key, pixels, || Request::Image {
+            key,
+            corners: corners.clone(),
+        });
+    }
+
+    /// Sends a request that shows an image, whose key `request` gets.
+    pub(crate) fn call_with_image<'r>(
+        &mut self,
+        image: &Image,
+        request: impl Fn(u64) -> Request<'r>,
+    ) -> Answer {
+        let key = hash(image.key());
+
+        self.call_defining(key, || image.pixels(), || request(key))
+    }
+
+    /// Sends a request. If the host does not know the image in it, defines that and tries again.
+    fn call_defining<'r>(
+        &mut self,
+        key: u64,
+        pixels: impl FnOnce() -> Pixels,
+        request: impl Fn() -> Request<'r>,
+    ) -> Answer {
+        let answer = self.call(request());
+
+        if matches!(answer, Answer::Flag(false)) {
             self.define_image(key, &pixels());
-            self.call(Request::Image {
-                key,
-                corners: Cow::Borrowed(corners),
-            });
+            return self.call(request());
         }
+
+        answer
     }
 
     /// Replaces an image of [`Ui::images`] after its pixels have changed.

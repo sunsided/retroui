@@ -45,6 +45,8 @@ pub enum Effect {
     Reply(Reply),
     /// Give this window another size of the client area.
     Resize(Vec2),
+    /// Shrink this window to an icon.
+    Minimize,
     /// Remove this window without asking.
     Close,
 }
@@ -99,13 +101,17 @@ impl<'a> System<'a> {
         }));
     }
 
-    /// Shows the name of the program and the version of the desktop.
-    pub fn about(&mut self, program: &str) {
-        let version = match self.call(Request::Version) {
+    /// Name and version of the desktop, separated by a space.
+    pub fn version(&mut self) -> String {
+        match self.call(Request::Version) {
             Answer::Text(Some(version)) => version,
             _ => String::new(),
-        };
-        let lines = [program.into(), version];
+        }
+    }
+
+    /// Shows the name of the program and the version of the desktop.
+    pub fn about(&mut self, program: &str) {
+        let lines = [program.into(), self.version()];
 
         self.open(MessageBox::inform(format!("About {program}"), &lines));
     }
@@ -147,6 +153,11 @@ impl<'a> System<'a> {
     /// Gives the window another size of the client area.
     pub fn resize(&mut self, client: Vec2) {
         self.effects.push(Effect::Resize(client));
+    }
+
+    /// Shrinks the window to an icon.
+    pub fn minimize(&mut self) {
+        self.effects.push(Effect::Minimize);
     }
 
     /// Closes the window without calling [`Application::on_close`].

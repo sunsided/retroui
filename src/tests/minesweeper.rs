@@ -194,7 +194,7 @@ fn installed_module() {
     let mut harness = tests::desktop(vec2(1024.0, 768.0));
     assert!(tests::exists(&harness, "Applications"));
 
-    let start = crate::programs::applications().remove(0);
+    let start = crate::programs::all().remove(0).1;
     assert_eq!(start.name, "Minesweeper");
     assert_eq!(start.icon, minesweeper::ICON);
     harness.run_steps(1);

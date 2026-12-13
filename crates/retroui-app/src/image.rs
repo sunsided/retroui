@@ -144,6 +144,38 @@ impl Pixels {
         }
     }
 
+    /// A ball with a black outline, lit from the top left. `light` and `dark` are the indices of its
+    /// colours.
+    #[must_use]
+    pub fn ball(diameter: u8, light: u8, dark: u8) -> Self {
+        let size = i32::from(diameter);
+        // Twice the distance from the centre, which is a whole number then.
+        let square = |x: i32, y: i32, shift: i32| {
+            let (x, y) = (2 * x + 1 - size + shift, 2 * y + 1 - size + shift);
+            x * x + y * y
+        };
+        let pixel = |x, y| {
+            if square(x, y, 0) > size * size {
+                TRANSPARENT
+            } else if square(x, y, 0) > (size - 2) * (size - 2) {
+                0
+            } else if 25 * square(x, y, size * 3 / 8) < size * size && light != 0 {
+                15
+            } else if square(x, y, size / 4) > size * size {
+                dark
+            } else {
+                light
+            }
+        };
+
+        Self {
+            width: diameter.into(),
+            indices: (0..size)
+                .flat_map(|y| (0..size).map(move |x| pixel(x, y)))
+                .collect(),
+        }
+    }
+
     /// Number of rows.
     #[must_use]
     pub fn height(&self) -> usize {

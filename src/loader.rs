@@ -356,6 +356,7 @@ impl Loaded {
                 let size = check::size(size);
                 shell.send(Command::Resize(shell.window, size));
             }
+            Effect::Minimize => shell.send(Command::Minimize(shell.window)),
             Effect::Close => shell.send(Command::Dismiss(shell.window)),
         }
     }

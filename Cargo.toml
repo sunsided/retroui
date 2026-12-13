@@ -20,7 +20,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+mastermind = { path = "programs/mastermind" }
 minesweeper = { path = "programs/minesweeper" }
+# Also built as a module, see build.rs. This is the spare one.
+program-manager = { path = "programs/program-manager" }
+reversi = { path = "programs/reversi" }
 retroui-app = { path = "crates/retroui-app" }
 retroui-wm = { path = "crates/retroui-wm" }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland", "x11"] }

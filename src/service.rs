@@ -32,13 +32,16 @@ pub fn service() -> Service {
 
 /// An answer of the desktop to a program.
 pub fn answer(to: &Peer, topic: &str, text: &str) -> Command {
-    let message = Message {
+    Command::Post(to.window, message(topic, text))
+}
+
+/// A message from the desktop.
+pub fn message(topic: &str, text: &str) -> Message {
+    Message {
         from: peer(),
         topic: topic.into(),
         data: text.into(),
-    };
-
-    Command::Post(to.window, message)
+    }
 }
 
 /// The wish of a program to run another one.

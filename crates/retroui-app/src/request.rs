@@ -11,6 +11,8 @@ use std::borrow::Cow;
 use emath::{Align2, Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
+use retroui_wm::{Border, Edge, Grip};
+
 use crate::{Area, Color, Event, Interaction, Key, Modifiers, Peer};
 
 /// Something a program wants from its host. Carried out at once, in order.
@@ -150,6 +152,46 @@ pub enum Request<'a> {
     /// Show the menu bar. Answer: [`Answer::Chosen`].
     #[serde(borrow)]
     MenuBar(Vec<Menu<'a>>),
+    /// Show an icon above its label. Answer: [`Answer::Interaction`], or [`Answer::Flag`] if the
+    /// image has to be defined first.
+    Icon {
+        /// Identifies it.
+        id: u64,
+        /// Where it is, with its label.
+        rect: Rect,
+        /// Identifies the image.
+        image: u64,
+        /// Its text.
+        label: &'a str,
+        /// Whether the label is highlighted.
+        selected: bool,
+    },
+
+    /// Find out where a button of the pointer went down in a rectangle, unless something like a
+    /// menu lies above. Answer: [`Answer::Position`].
+    PressedAt(Rect),
+    /// Show a window that was shrunk to an icon, with its control menu. Answer:
+    /// [`Answer::Operations`], or [`Answer::Flag`] if the image has to be defined first.
+    MinimizedWindow {
+        /// Identifies it.
+        id: u64,
+        /// Where it is, with its label.
+        rect: Rect,
+        /// Identifies the image.
+        image: u64,
+        /// Its text.
+        title: &'a str,
+        /// Border of the window.
+        border: Border,
+    },
+    /// Show the frame of a window. Until [`Request::EndWindow`], everything is relative to its
+    /// client area and stays inside of it. Answer: [`Answer::Operations`].
+    #[serde(borrow)]
+    Window(Window<'a>),
+    /// Go back to the surrounding window. Answer: [`Answer::Done`].
+    EndWindow,
+    /// Draw the outline of a window that is being dragged. Answer: [`Answer::Done`].
+    DragOutline(Rect),
 
     /// Take a key from the input if it was pressed. Answer: [`Answer::Flag`].
     Pressed(Modifiers, Key),
@@ -212,6 +254,10 @@ pub enum Answer {
     Time(LocalTime),
     /// A random number.
     Seed(u64),
+    /// A place, if there is one.
+    Position(Option<Pos2>),
+    /// What the user did to a window.
+    Operations(Vec<Operation>),
     /// Windows.
     Peers(Vec<Peer>),
     /// Names of files, or the problem.
@@ -220,6 +266,52 @@ pub enum Answer {
     File(Result<Option<String>, String>),
     /// Whether a file was written, or the problem.
     Written(Result<(), String>),
+}
+
+/// The frame of a window inside of another one.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Window<'a> {
+    /// Identifies it.
+    pub id: u64,
+    /// Text of the title bar.
+    pub title: &'a str,
+    /// Border style.
+    pub border: Border,
+    /// Whether it fills the whole area, and then has no border.
+    pub maximized: bool,
+    /// The whole window.
+    pub rect: Rect,
+    /// The title bar.
+    pub caption: Rect,
+    /// The part for the contents.
+    pub client: Rect,
+    /// Whether it is the active one among its neighbours.
+    pub active: bool,
+    /// Whether it must not react to the user.
+    pub blocked: bool,
+    /// The part of the border under the pointer.
+    pub hovered: Option<Edge>,
+    /// The part of the border where the button went down, while it is held.
+    pub pressed: Option<Edge>,
+}
+
+/// Something the user did to the frame of a window.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Operation {
+    /// Show it at its own place, or as before it was minimized.
+    Restore,
+    /// Shrink it to an icon.
+    Minimize,
+    /// Fill the area, or go back to the own place.
+    ToggleMaximized,
+    /// Close it.
+    Close,
+    /// Open the Task List. Only for windows on the desktop.
+    TaskList,
+    /// Show where it would land if released now, after the pointer moved this far.
+    Drag(Grip, Vec2),
+    /// Move it to where the outline is, and what shares the dragged border.
+    Drop,
 }
 
 /// A title in the menu bar with its drop-down.

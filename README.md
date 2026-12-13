@@ -10,9 +10,12 @@ task test
 task check   # formatting, lints and docs
 ```
 
+The shell, Program Manager, is a WebAssembly module inside of retroui, so you also need that target
+for the native version: `rustup target add wasm32-unknown-unknown`.
+
 The commands behind these [tasks](https://taskfile.dev) are in `Taskfile.dist.yaml`.
 
-It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper and Solitaire.
+It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind and Solitaire.
 
 ## Files
 
@@ -62,6 +65,9 @@ happens. Rows and columns are one way to fill the window. The others are compone
 (`ui.button(rect, "OK")`), and drawing and reading the pointer directly (`ui.fill`, `ui.images`,
 `ui.area`), as Solitaire does. They can be mixed.
 
+A window can contain further windows, like the groups of Program Manager: `ui.windows` draws them
+and takes care of moving, resizing and minimizing (see `retroui_app::windows`).
+
 To make the program a part of retroui, list it in `ACCESSORIES` or `GAMES` (`src/programs.rs`).
 
 To load it from a file instead, export it from a crate of the type `cdylib` and build that for
@@ -76,8 +82,8 @@ when you drop it on the desktop, natively and in the browser. Natively, files in
 next to your saved files (on Linux `~/.local/share/retroui/apps`) also appear in the group
 "Applications" at the next start.
 
-A loaded program cannot reach anything but its window, messages, the clipboard, files with its own name such
-as `winmine.ini` for `winmine.wasm`, and files you choose in a dialog. If it crashes, hangs or uses
+A loaded program cannot reach anything but its window, messages, the clipboard, files with its own
+name such as `winmine.ini` for `winmine.wasm`, and files you choose in a dialog. If it crashes, hangs or uses
 too much memory, only its windows close. If it refuses to close, choose "End Task" in the Task List
 twice. Its own files are all whose names start with its name and a dot, so do not call a module
 `untitled.wasm`.
@@ -96,8 +102,14 @@ if let Some(peer) = system.find("ledger").first() {
 The receiver gets the sender along with the message and answers in the same way. Nothing waits for
 an answer. `on_disconnect` tells when the other window is gone.
 
-The desktop offers the service `shell`, which lists and runs programs. If a loaded program wants to
-run something, you are asked first. `modules/runner` is an example for that.
+The desktop offers the service `shell`, which lists and runs programs (see `retroui_app::SHELL`). If
+a loaded program wants to run something, you are asked first. `modules/runner` is an example for
+that.
+
+Program Manager uses the same service. It is an `Application` like any other
+(`programs/program-manager`), which `build.rs` compiles to a module and puts into retroui. Only its
+window may run programs without asking, and end the session. If the module ever crashes, the same
+program without WebAssembly takes over.
 
 ## Window manager
 

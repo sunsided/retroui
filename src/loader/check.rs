@@ -3,7 +3,7 @@
 use eframe::egui::{Pos2, Rect, Vec2, vec2};
 use retroui_app::{Image, Layout, MAX_MESSAGE, SHELL, request::Request};
 
-use crate::icons;
+use program_manager::GROUP;
 
 /// No position is further away from the corner of the window than this many pixels.
 const FAR: f32 = 1e6;
@@ -15,6 +15,8 @@ const MAX_SCALE: f32 = 32.0;
 const LINE_FUEL: u64 = 2000;
 /// What a corner of a polygon or the place of an image costs.
 const CORNER_FUEL: u64 = 200;
+/// What the frame of a window costs, or an icon.
+const FRAME_FUEL: u64 = 20_000;
 /// Longest title in characters.
 const MAX_TITLE: usize = 200;
 
@@ -44,7 +46,14 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::Button { rect: place, .. }
         | Request::CheckBox { rect: place, .. }
         | Request::TextField { rect: place, .. }
-        | Request::ListBox { rect: place, .. } => rect(*place),
+        | Request::ListBox { rect: place, .. }
+        | Request::Icon { rect: place, .. }
+        | Request::MinimizedWindow { rect: place, .. }
+        | Request::PressedAt(place)
+        | Request::DragOutline(place) => rect(*place),
+        Request::Window(window) => [window.rect, window.caption, window.client]
+            .into_iter()
+            .all(rect),
         Request::Area(area) => rect(area.rect),
         Request::TextArea(area) => rect(area.rect),
         Request::Line { ends, width, .. } => ends.iter().copied().all(position) && number(*width),
@@ -73,6 +82,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::MenuBar(_)
         | Request::Pressed(..)
         | Request::Events
+        | Request::EndWindow
         | Request::Copy(_)
         | Request::RepaintAfter(_)
         | Request::Time
@@ -96,6 +106,9 @@ pub fn fuel(request: &Request<'_>) -> u64 {
         ),
         Request::Polygon(corners, _) | Request::Image { corners, .. } => {
             (corners.len(), CORNER_FUEL)
+        }
+        Request::Window(_) | Request::MinimizedWindow { .. } | Request::Icon { .. } => {
+            (1, FRAME_FUEL)
         }
         _ => return 0,
     };
@@ -127,8 +140,10 @@ pub fn layout(layout: Layout) -> Layout {
     }
 }
 
-/// A title of sensible length.
-pub fn title(title: String) -> String {
+/// A title of sensible length in one line.
+pub fn title(mut title: String) -> String {
+    title.retain(|letter| !letter.is_control());
+
     match title.char_indices().nth(MAX_TITLE) {
         Some((end, _)) => title[..end].into(),
         None => title,
@@ -147,10 +162,10 @@ pub fn service(name: &str) -> bool {
 
 /// The icon if it has the right size, or else that of a window.
 pub fn icon(icon: Image) -> Image {
-    let is_square = icon.size() == icons::GROUP.size() && {
+    let is_square = icon.size() == GROUP.size() && {
         let pixels = icon.pixels();
         pixels.width == 32 && pixels.indices.len() == 32 * 32
     };
 
-    if is_square { icon } else { icons::GROUP }
+    if is_square { icon } else { GROUP }
 }

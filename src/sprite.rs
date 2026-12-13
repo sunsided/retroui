@@ -15,7 +15,7 @@ pub fn color(index: u8) -> Color32 {
 }
 
 /// The texture of an image, which is uploaded on first use.
-fn texture(ctx: &Context, image: &Image) -> TextureHandle {
+pub fn texture(ctx: &Context, image: &Image) -> TextureHandle {
     let id = Id::unique(("retro-sprite", image.key()));
 
     if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(id)) {
@@ -31,10 +31,8 @@ fn texture(ctx: &Context, image: &Image) -> TextureHandle {
     texture
 }
 
-/// Draws an image with its top left corner at `position`.
-pub fn paint(painter: &Painter, image: &Image, position: Pos2) {
-    let texture = texture(painter.ctx(), image);
-
+/// Draws a texture with its top left corner at `position`.
+pub fn paint(painter: &Painter, texture: &TextureHandle, position: Pos2) {
     painter.image(
         texture.id(),
         Rect::from_min_size(position, texture.resolution_vec2()),

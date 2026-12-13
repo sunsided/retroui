@@ -4,16 +4,18 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 use eframe::egui::{Key, Modifiers, Sense, Ui};
 
+use program_manager::ProgramManager;
 use retroui_app::{Message, Peer};
 use retroui_wm::{Window, WindowId};
 
 use crate::{
-    frame::{self, Host, Windows},
-    loader,
+    frame::{self, Windows},
+    hosted::Hosted,
+    loader::{self, Loaded},
     mail::Mail,
     menu,
     program::{Border, Command, Program, Reply, Service, Shell, Task},
-    programs::{self, ACCESSORIES, Entry, GAMES, ProgramManager, TaskList},
+    programs::{self, Entry, TaskList},
     service::{self, Question, Run},
     theme,
 };
@@ -30,8 +32,8 @@ pub struct Desktop {
     ended: Option<WindowId>,
     /// The messages between windows.
     mail: Mail,
-    /// All programs that can be started by name.
-    programs: Vec<Entry>,
+    /// All programs, each with the name of its group. Messages refer to them by their index.
+    programs: Vec<(&'static str, Entry)>,
     /// Modules that must not ask again whether they may run something.
     refused: BTreeSet<String>,
     /// Files that were dropped and wait to be started.
@@ -49,21 +51,20 @@ impl Desktop {
     /// Starts a session with Program Manager.
     pub fn new() -> Self {
         let mut windows: Windows<dyn Program> = frame::windows();
-        let applications = programs::applications();
-        let programs = [&applications, GAMES, ACCESSORIES].concat();
-        let manager = ProgramManager::new(applications);
-        let program_manager = frame::open(&mut windows, Box::new(manager), None);
-
-        Self {
+        let program_manager = frame::open(&mut windows, shell(), None);
+        let mut desktop = Self {
             windows,
             program_manager,
             ending: None,
             ended: None,
             mail: Mail::default(),
-            programs,
+            programs: programs::all(),
             refused: BTreeSet::new(),
             inbox: Inbox::default(),
-        }
+        };
+        desktop.post_programs(program_manager.number());
+
+        desktop
     }
 
     /// Starts to end the session. Programs with unsaved changes still can prevent it.
@@ -97,7 +98,7 @@ impl Desktop {
 
         self.deliver(&mut shell);
         self.handle_keys(ui, &mut shell);
-        frame::show(&mut self.windows, ui, screen, Host::Desktop, &mut shell);
+        frame::show(&mut self.windows, ui, screen, &mut shell);
 
         if !shell.commands.is_empty() {
             ui.ctx().request_repaint();
@@ -185,30 +186,69 @@ impl Desktop {
 
         match message.topic.as_str() {
             "programs" => {
-                let names: Vec<_> = self.programs.iter().map(|entry| &*entry.name).collect();
+                let names: Vec<_> = self
+                    .programs
+                    .iter()
+                    .map(|(_, entry)| &*entry.name)
+                    .collect();
                 shell.send(service::answer(
                     &message.from,
                     "programs",
                     &names.join("\n"),
                 ));
             }
+            "groups" => self.post_programs(message.from.window),
             "run" => {
-                let mut programs = self.programs.iter();
-                let entry = programs.find(|entry| entry.name.eq_ignore_ascii_case(text));
                 let from = message.from.clone();
 
-                shell.send(match entry.cloned() {
+                shell.send(match self.program(text) {
                     Some(entry) => self.run_for(Run { from, entry }),
                     None => service::answer(&from, "refused", text),
                 });
             }
+            "exit" if self.is_trusted(&message.from) => shell.send(Command::Exit),
             _ => {}
         }
     }
 
+    /// Sends all programs to a window, one message for each.
+    // shortcut: more than 256 programs do not fit into the queue, send them in several frames then
+    fn post_programs(&mut self, to: u64) {
+        for number in 0..self.programs.len() {
+            let (group, entry) = &self.programs[number];
+            let icon = String::from(entry.icon.clone());
+            let text = format!("{number}\n{group}\n{}\n{icon}", entry.name);
+
+            self.post(to, service::message("program", &text));
+        }
+    }
+
+    /// The program with this number or name.
+    fn program(&self, text: &str) -> Option<Entry> {
+        let by_number = text
+            .parse()
+            .ok()
+            .and_then(|number: usize| self.programs.get(number));
+        let has_name = |(_, entry): &&(_, Entry)| entry.name.eq_ignore_ascii_case(text);
+        let program = by_number.or_else(|| self.programs.iter().find(has_name));
+
+        program.map(|(_, entry)| entry.clone())
+    }
+
+    /// Whether a window may do everything without asking. The name of a module does not count, as
+    /// anyone can call a file like that.
+    fn is_trusted(&self, peer: &Peer) -> bool {
+        peer.module.is_none() || peer.window == self.program_manager.number()
+    }
+
     /// Runs a program for another one, after asking the user if that is a module.
     fn run_for(&self, run: Run) -> Command {
-        let Some(module) = &run.from.module else {
+        let Some(module) = run
+            .from
+            .module
+            .as_ref()
+            .filter(|_| !self.is_trusted(&run.from))
+        else {
             return Command::Decide(run, true);
         };
 
@@ -328,7 +368,7 @@ impl Desktop {
                 frame::close(&mut self.windows, window, shell);
             }
             Command::End(window) => self.end_task(window, shell),
-            Command::Dismiss(window) => self.windows.remove(window),
+            Command::Dismiss(window) => self.dismiss(window),
             Command::Minimize(window) => self.windows.minimize(window),
             Command::Cascade => self.windows.cascade(),
             Command::Tile => self.windows.tile(),
@@ -337,12 +377,27 @@ impl Desktop {
         }
     }
 
-    /// Asks a program to close. If it was asked before and cannot be trusted, it has to go.
+    /// Removes a window. Without a shell the user could not start anything, so the spare one takes
+    /// the place of a crashed one.
+    fn dismiss(&mut self, id: WindowId) {
+        self.windows.remove(id);
+
+        if id == self.program_manager {
+            self.program_manager = frame::open(&mut self.windows, spare_shell(), None);
+            self.post_programs(self.program_manager.number());
+        }
+    }
+
+    /// Asks a program to close. If it was asked before and cannot be trusted, it has to go. The
+    /// shell only asks whether to end the session, so it can stay.
     fn end_task(&mut self, id: WindowId, shell: &mut Shell) {
         let was_asked = self.ended.replace(id) == Some(id);
-        let window = self.windows.get_mut(id);
+        let is_trusted = self
+            .windows
+            .get(id)
+            .is_none_or(|window| self.is_trusted(&peer(window)));
 
-        if !was_asked || window.is_none_or(|window| window.content.module().is_none()) {
+        if !was_asked || is_trusted {
             self.execute(Command::Close(id), shell);
             return;
         }
@@ -388,6 +443,19 @@ impl Desktop {
     }
 }
 
+/// Program Manager as a module, which is the shell.
+fn shell() -> Box<dyn Program> {
+    match Loaded::start("progman.wasm", include_bytes!(env!("PROGMAN"))) {
+        Ok(module) => Box::new(module),
+        Err(_) => spare_shell(),
+    }
+}
+
+/// The same program as a part of retroui, in case that the module crashes.
+fn spare_shell() -> Box<dyn Program> {
+    Box::new(Hosted::start(|_| Box::new(ProgramManager::default())))
+}
+
 /// A window as a sender or receiver of messages.
 fn peer(window: &Window<Box<dyn Program>>) -> Peer {
     Peer {
@@ -426,7 +494,6 @@ mod tests {
     use retroui_app::{Application, Image, Layout, SHELL, System, Ui};
 
     use super::*;
-    use crate::hosted::Hosted;
 
     /// What a window got, for the test to look at.
     type Log = Rc<RefCell<Vec<String>>>;
@@ -440,7 +507,7 @@ mod tests {
         }
 
         fn icon(&self) -> Image {
-            crate::icons::GROUP
+            program_manager::GROUP
         }
 
         fn layout(&self) -> Layout {
@@ -590,6 +657,44 @@ mod tests {
         );
         assert_eq!(log[1..], ["started Clock 2", "refused cmd 2"]);
         assert!(fixture.desktop.windows.by_age().len() > 3);
+    }
+
+    /// The shell may do everything. A file with the same name may not.
+    #[test]
+    fn only_the_shell_is_trusted() {
+        let mut fixture = Fixture::new();
+        fixture.post(service::DESKTOP, "exit", "", Some("progman"));
+        assert!(fixture.desktop.ending.is_none());
+        fixture.post(service::DESKTOP, "run", "Clock", Some("progman"));
+        assert_eq!(fixture.count(service::TITLE), 1);
+
+        fixture.windows[0] = fixture.desktop.program_manager;
+        fixture.post(service::DESKTOP, "run", "Calculator", Some("progman"));
+        assert_eq!(fixture.count("Calculator"), 1);
+        fixture.post(service::DESKTOP, "exit", "", Some("progman"));
+        assert!(fixture.desktop.ending.is_some());
+    }
+
+    /// Program Manager is a module. If it goes, its spare takes over and can still run programs.
+    #[test]
+    fn there_is_always_a_shell() {
+        let mut fixture = Fixture::new();
+        let module = |fixture: &Fixture| {
+            let shell = fixture.desktop.windows.get(fixture.desktop.program_manager);
+            shell.expect("there is a shell").content.module()
+        };
+        assert_eq!(module(&fixture).as_deref(), Some("progman"));
+
+        for _ in 0..2 {
+            let shell = fixture.desktop.program_manager;
+            fixture.step(vec![Command::Dismiss(shell)]);
+            assert_eq!(module(&fixture), None);
+            assert_eq!(fixture.count("Program Manager"), 1);
+        }
+
+        fixture.windows[0] = fixture.desktop.program_manager;
+        fixture.post(service::DESKTOP, "run", "Calculator", None);
+        assert_eq!(fixture.count("Calculator"), 1);
     }
 
     /// The user decides about modules, and is not asked again after refusing.

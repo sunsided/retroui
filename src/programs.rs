@@ -4,14 +4,15 @@ mod calculator;
 mod clock;
 mod notepad;
 mod paintbrush;
-mod program_manager;
 mod solitaire;
 mod task_list;
 
 use std::borrow::Cow;
 
+use mastermind::Mastermind;
 use minesweeper::{Minesweeper, field::Level};
 use retroui_app::{Image, abi};
+use reversi::Reversi;
 
 use crate::{
     hosted::Hosted,
@@ -25,7 +26,6 @@ pub use calculator::Calculator;
 pub use clock::Clock;
 pub use notepad::Notepad;
 pub use paintbrush::Paintbrush;
-pub use program_manager::ProgramManager;
 pub use solitaire::Solitaire;
 pub use task_list::TaskList;
 
@@ -60,7 +60,7 @@ pub struct Entry {
 }
 
 /// The contents of the group "Accessories".
-pub const ACCESSORIES: &[Entry] = &[
+const ACCESSORIES: &[Entry] = &[
     Entry {
         name: Cow::Borrowed("Notepad"),
         icon: icons::NOTEPAD,
@@ -84,7 +84,7 @@ pub const ACCESSORIES: &[Entry] = &[
 ];
 
 /// The contents of the group "Games".
-pub const GAMES: &[Entry] = &[
+const GAMES: &[Entry] = &[
     Entry {
         name: Cow::Borrowed("Minesweeper"),
         icon: minesweeper::ICON,
@@ -95,10 +95,32 @@ pub const GAMES: &[Entry] = &[
         icon: icons::SOLITAIRE,
         start: Start::BuiltIn(|system| Box::new(Solitaire::new(system.seed()))),
     },
+    Entry {
+        name: Cow::Borrowed("Reversi"),
+        icon: reversi::ICON,
+        start: Start::BuiltIn(|system| Box::new(Reversi::new(system.seed()))),
+    },
+    Entry {
+        name: Cow::Borrowed("Mastermind"),
+        icon: mastermind::ICON,
+        start: Start::BuiltIn(|system| Box::new(Mastermind::new(system.seed()))),
+    },
 ];
 
+/// All programs, each with the name of its group.
+pub fn all() -> Vec<(&'static str, Entry)> {
+    let groups = [
+        ("Applications", applications()),
+        ("Games", GAMES.into()),
+        ("Accessories", ACCESSORIES.into()),
+    ];
+    let with_name = |(name, entries): (_, Vec<Entry>)| entries.into_iter().map(move |e| (name, e));
+
+    groups.into_iter().flat_map(with_name).collect()
+}
+
 /// The contents of the group "Applications": all modules in the folder of applications.
-pub fn applications() -> Vec<Entry> {
+fn applications() -> Vec<Entry> {
     storage::applications()
         .into_iter()
         .map(|file| {
@@ -108,7 +130,7 @@ pub fn applications() -> Vec<Entry> {
                 .ok();
             let (name, icon) = match program {
                 Some(program) => (program.title(), program.icon()),
-                None => (file.clone(), icons::GROUP),
+                None => (file.clone(), program_manager::GROUP),
             };
 
             Entry {

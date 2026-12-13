@@ -1,28 +1,22 @@
 //! The 32×32 icons of programs and windows, see [`Image`] for their format.
 
 use eframe::egui::{
-    self, Align, Id, Rect, Response, Sense, Ui, Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
+    self, Align, Id, Rect, Response, Sense, TextureHandle, Ui, WidgetInfo, pos2, text::LayoutJob,
+    vec2,
 };
 
 use retroui_app::Image;
 
 use crate::{sprite, theme};
 
-/// Grid cell of an icon with its label, as spaced by Program Manager.
-pub const CELL: Vec2 = vec2(76.0, 72.0);
-
 /// A pocket calculator.
 pub const CALCULATOR: Image = Image::new(include_str!("../assets/icons/calculator.txt"));
 /// A wall clock.
 pub const CLOCK: Image = Image::new(include_str!("../assets/icons/clock.txt"));
-/// A program group window.
-pub const GROUP: Image = Image::new(include_str!("../assets/icons/group.txt"));
 /// A pad and a pencil.
 pub const NOTEPAD: Image = Image::new(include_str!("../assets/icons/notepad.txt"));
 /// A palette and a brush.
 pub const PAINTBRUSH: Image = Image::new(include_str!("../assets/icons/paintbrush.txt"));
-/// A window full of icons.
-pub const PROGRAM_MANAGER: Image = Image::new(include_str!("../assets/icons/program_manager.txt"));
 /// Two playing cards.
 pub const SOLITAIRE: Image = Image::new(include_str!("../assets/icons/solitaire.txt"));
 /// A list in a window.
@@ -30,12 +24,12 @@ pub const TASK_LIST: Image = Image::new(include_str!("../assets/icons/task_list.
 
 /// An icon above its label, as in program groups and for minimized windows.
 ///
-/// `cell` is usually [`CELL`] large; the icon sits centred at its top.
+/// `cell` is usually [`ICON_CELL`](retroui_app::windows::ICON_CELL) large; the icon sits centred at its top.
 pub fn labelled(
     ui: &Ui,
     id: Id,
     cell: Rect,
-    icon: &Image,
+    icon: &TextureHandle,
     label: &str,
     selected: bool,
 ) -> Response {
@@ -78,11 +72,13 @@ mod tests {
         for icon in [
             CALCULATOR,
             CLOCK,
-            GROUP,
+            mastermind::ICON,
             minesweeper::ICON,
+            reversi::ICON,
             NOTEPAD,
             PAINTBRUSH,
-            PROGRAM_MANAGER,
+            program_manager::GROUP,
+            program_manager::ICON,
             SOLITAIRE,
             TASK_LIST,
             retroui_app::dialogs::INFORMATION,

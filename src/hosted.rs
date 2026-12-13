@@ -72,6 +72,7 @@ fn deliver(effects: Vec<Effect>, shell: &mut Shell) {
             Effect::Post { to, topic, data } => shell.post(None, &to, topic, data),
             Effect::Reply(reply) => shell.reply(reply),
             Effect::Resize(client) => shell.send(Command::Resize(shell.window, client)),
+            Effect::Minimize => shell.send(Command::Minimize(shell.window)),
             Effect::Close => shell.send(Command::Dismiss(shell.window)),
         }
     }

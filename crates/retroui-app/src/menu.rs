@@ -1,10 +1,12 @@
 //! Menus, as a program describes them.
 
+use std::borrow::Cow;
+
 /// One line of a drop-down menu.
 #[derive(Clone, Debug)]
 pub struct Entry<A> {
     /// Text with an `&` before its mnemonic letter.
-    pub(crate) label: &'static str,
+    pub(crate) label: Cow<'static, str>,
     /// Key combination shown at the right edge.
     pub(crate) shortcut: &'static str,
     /// Disabled entries are grey and do nothing.
@@ -17,9 +19,9 @@ pub struct Entry<A> {
 
 impl<A> Entry<A> {
     /// An enabled entry. The letter after `&` in the label is its key.
-    pub const fn new(label: &'static str, action: A) -> Self {
+    pub fn new(label: impl Into<Cow<'static, str>>, action: A) -> Self {
         Self {
-            label,
+            label: label.into(),
             shortcut: "",
             enabled: true,
             checked: false,
@@ -31,7 +33,7 @@ impl<A> Entry<A> {
     #[must_use]
     pub const fn separator() -> Self {
         Self {
-            label: "",
+            label: Cow::Borrowed(""),
             shortcut: "",
             enabled: false,
             checked: false,

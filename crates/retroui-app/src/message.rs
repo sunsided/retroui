@@ -29,10 +29,13 @@ use serde::{Deserialize, Serialize};
 /// | Topic | Data | Answer |
 /// | --- | --- | --- |
 /// | `programs` | | `programs` with the names of all programs, one per line |
-/// | `run` | the name of a program | `started` or `refused` with that name |
+/// | `groups` | | `program` for each program: its number, group and name, one per line, and then its icon, see [`Image`](crate::Image) |
+/// | `run` | the number or name of a program | `started` or `refused` with its name |
+/// | `exit` | | Ends the session. Only for programs that are a part of the desktop |
 ///
 /// Before it runs something for a program that was loaded from a file, it asks the user. Once
-/// the user refuses, it does not ask again for that program.
+/// the user refuses, it does not ask again for that program. Only the shell, which is Program
+/// Manager, may do everything. It also gets the answer to `groups` when it starts.
 pub const SHELL: &str = "shell";
 
 /// How many bytes topic and data of a message may have together.

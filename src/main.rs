@@ -4,13 +4,13 @@
 //! flowchart TD
 //!     main --> app --> desktop
 //!     desktop -->|"Windows&lt;dyn Program&gt;"| frame --> retroui_wm
-//!     desktop --> manager["Program Manager, Task List"]
-//!     manager -->|"groups: Windows&lt;Group&gt;"| frame
-//!     manager -->|starts| hosted
+//!     desktop -->|"shell: program_manager"| loader
+//!     desktop -->|starts| hosted
 //!     hosted --> programs --> retroui_app
 //!     hosted --> host -->|carries out requests| retroui_app
 //!     desktop --> mail["mail, service: messages"]
 //!     desktop --> loader -->|runs modules| host
+//!     host -->|windows inside of windows| frame
 //!     host --> controls --> theme
 //!     host --> menu --> theme
 //!     host --> storage
