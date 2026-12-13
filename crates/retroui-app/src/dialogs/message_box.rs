@@ -24,14 +24,20 @@ const MAX_COLUMNS: u8 = 36;
 const COLUMN: f32 = 8.0;
 
 /// The buttons of a [`MessageBox`]. The first one is also pressed by Enter.
-#[derive(Clone, Copy)]
-enum Buttons {
-    /// Nothing to decide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Buttons {
+    /// Nothing to decide. The answer is always [`Reply::Dismissed`].
     Ok,
-    /// Do it or do not.
+    /// Do it or do not: [`Reply::Yes`] or [`Reply::Dismissed`].
     OkCancel,
-    /// Two ways to go on, or stay.
+    /// Two ways to go on, or stay: [`Reply::Yes`], [`Reply::No`] or [`Reply::Dismissed`].
     YesNoCancel,
+    /// Two ways to go on. Closing the dialog still is [`Reply::Dismissed`].
+    YesNo,
+    /// After a problem: [`Reply::Dismissed`], [`Reply::Yes`] or [`Reply::No`].
+    AbortRetryIgnore,
+    /// After a problem: [`Reply::Yes`] or [`Reply::Dismissed`].
+    RetryCancel,
 }
 
 impl Buttons {
@@ -45,6 +51,13 @@ impl Buttons {
                 ("No", Reply::No),
                 ("Cancel", Reply::Dismissed),
             ],
+            Self::YesNo => &[("Yes", Reply::Yes), ("No", Reply::No)],
+            Self::AbortRetryIgnore => &[
+                ("Abort", Reply::Dismissed),
+                ("Retry", Reply::Yes),
+                ("Ignore", Reply::No),
+            ],
+            Self::RetryCancel => &[("Retry", Reply::Yes), ("Cancel", Reply::Dismissed)],
         }
     }
 }
@@ -70,31 +83,33 @@ impl MessageBox {
         }
     }
 
+    /// Asks a question with any buttons.
+    #[must_use]
+    pub fn ask(title: impl Into<String>, lines: &[String], buttons: Buttons) -> Self {
+        Self {
+            buttons,
+            ..Self::inform(title, lines)
+        }
+    }
+
     /// Asks a question that is answered by OK or Cancel.
     #[must_use]
     pub fn confirm(title: impl Into<String>, lines: &[String]) -> Self {
-        Self {
-            buttons: Buttons::OkCancel,
-            ..Self::inform(title, lines)
-        }
+        Self::ask(title, lines, Buttons::OkCancel)
     }
 
     /// Asks whether to save the changes to a document before they get lost.
     #[must_use]
     pub fn save_changes(program: &str, document: &str) -> Self {
-        Self {
-            buttons: Buttons::YesNoCancel,
-            ..Self::inform(
-                program,
-                &[
-                    format!("{document} has changed."),
-                    "Save the changes?".into(),
-                ],
-            )
-        }
+        let lines = [
+            format!("{document} has changed."),
+            "Save the changes?".into(),
+        ];
+
+        Self::ask(program, &lines, Buttons::YesNoCancel)
     }
 
-    /// Presses buttons by Enter, Escape or the first letter of Yes and No.
+    /// Presses buttons by Enter, Escape or the first letter of all others than OK and Cancel.
     fn keys(&self, ui: &mut Ui) -> Option<Reply> {
         let list = self.buttons.list();
 
@@ -107,7 +122,7 @@ impl MessageBox {
         }
 
         list.iter()
-            .filter(|(label, _)| matches!(*label, "Yes" | "No"))
+            .filter(|(label, _)| !matches!(*label, "OK" | "Cancel"))
             .find(|(label, _)| {
                 let letter = label.chars().next().unwrap_or_default();
                 ui.pressed(Modifiers::NONE, Key::Char(letter))

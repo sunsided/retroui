@@ -384,6 +384,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "basic-forms"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "retroui-app",
+ "retroui-basic",
+]
+
+[[package]]
+name = "basrun"
+version = "0.1.0"
+dependencies = [
+ "basic-forms",
+ "retroui-app",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2658,6 +2675,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 name = "retroui"
 version = "0.1.0"
 dependencies = [
+ "basic-forms",
  "calculator",
  "clock",
  "dirs",
@@ -2677,6 +2695,7 @@ dependencies = [
  "postcard",
  "program-manager",
  "retroui-app",
+ "retroui-basic",
  "retroui-cards",
  "retroui-wm",
  "reversi",

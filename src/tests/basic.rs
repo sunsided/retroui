@@ -1,0 +1,238 @@
+//! Compiled Visual Basic programs, from their source text to the window.
+
+use basic_forms::{decode, encode};
+use retroui_app::abi::attach;
+use retroui_basic::Project;
+
+use super::*;
+use crate::bundle;
+
+/// The message after a crash.
+const ERROR: &str = "Application Error - DEMO.WASM";
+
+/// Compiles a program to a module.
+pub fn compile(text: &str) -> Vec<u8> {
+    let project = Project::parse(text).unwrap_or_else(|problem| panic!("{problem}\n{text}"));
+    let image = project.compile();
+    let image = image.unwrap_or_else(|problem| panic!("{problem}\n{text}"));
+
+    attach(&runtime(), &encode(&image))
+}
+
+/// The module without a program.
+fn runtime() -> Vec<u8> {
+    let mut runtime = None;
+    bundle::load("basrun.wasm", |bytes| runtime = bytes.ok());
+
+    runtime.expect("the build script makes it")
+}
+
+/// Drops a compiled program on the desktop.
+fn run(text: &str) -> Harness<'static, App> {
+    let mut harness = desktop(vec2(1024.0, 768.0));
+    drop_file(&mut harness, "demo.wasm", &compile(text));
+
+    harness
+}
+
+/// Clicks what has this label.
+fn click_on(harness: &mut Harness<'static, App>, label: &str) {
+    let place = find(harness, label).center();
+    click(harness, place, 1);
+}
+
+/// A form with a button that has this code.
+fn with_button(code: &str) -> String {
+    format!(
+        "Begin Form Form1\nCaption = \"Demo\"\nWidth = 240\nHeight = 160\n\
+         Begin Label Label1\nCaption = \"Nothing\"\nLeft = 10\nTop = 10\nWidth = 200\nEnd\n\
+         Begin CommandButton Command1\nCaption = \"&Go\"\nLeft = 10\nTop = 60\nEnd\nEnd\n\
+         Sub Command1_Click ()\n{code}\nEnd Sub"
+    )
+}
+
+/// The classic first program: a button counts in a label, whose window closes.
+#[test]
+fn counter() {
+    let mut harness = run(&with_button(
+        "Static n\nn = n + 1\nLabel1 = \"Clicks:\" & n",
+    ));
+    assert!(exists(&harness, "Nothing"));
+
+    click_on(&mut harness, "Go");
+    click_on(&mut harness, "Go");
+    assert!(exists(&harness, "Clicks:2"));
+
+    press(&mut harness, Modifiers::CTRL, Key::F4);
+    assert!(!exists(&harness, "Demo"));
+    assert!(!exists(&harness, ERROR));
+}
+
+/// All controls change what the program sees, and the keyboard reaches both kinds of text fields.
+#[test]
+fn controls() {
+    let text = "Begin Form Form1\nCaption = \"Demo\"\nWidth = 300\nHeight = 260\n\
+                Begin TextBox Text1\nLeft = 10\nTop = 10\nEnd\n\
+                Begin TextBox Text2\nMultiLine = True\nLeft = 10\nTop = 40\nHeight = 60\nEnd\n\
+                Begin CheckBox Check1\nCaption = \"Upper\"\nLeft = 150\nTop = 10\nEnd\n\
+                Begin ListBox List1\nLeft = 150\nTop = 40\nEnd\n\
+                Begin Label Label1\nLeft = 10\nTop = 200\nWidth = 280\nEnd\nEnd\n\
+                Sub Form_Load ()\nList1.AddItem \"one\"\nList1.AddItem \"two\"\nEnd Sub\n\
+                Sub Text1_Change ()\nShowAll\nEnd Sub\n\
+                Sub Text2_Change ()\nShowAll\nEnd Sub\n\
+                Sub Check1_Click ()\nShowAll\nEnd Sub\n\
+                Sub List1_Click ()\nShowAll\nEnd Sub\n\
+                Sub ShowAll ()\nLabel1 = Text1 & \"|\" & Text2 & \"|\" & Check1 & \"|\" & List1\nEnd Sub";
+    let mut harness = run(text);
+
+    // The first field has the keyboard from the beginning.
+    harness.event(Event::Text("a".into()));
+    harness.run_steps(5);
+    assert!(exists(&harness, "a||0|"));
+
+    press(&mut harness, Modifiers::NONE, Key::Tab);
+    harness.event(Event::Text("b".into()));
+    harness.run_steps(5);
+    assert!(exists(&harness, "a|b|0|"));
+
+    click_on(&mut harness, "Upper");
+    click_on(&mut harness, "two");
+    assert!(exists(&harness, "a|b|1|two"));
+
+    // Shift and the tabulator lead out of the editor again.
+    press(&mut harness, Modifiers::SHIFT, Key::Tab);
+}
+
+/// Dialogs wait for the user, and answer with the numbers of Visual Basic.
+#[test]
+fn dialogs() {
+    let code = "Label1 = \"Button\" & MsgBox(\"Sure?\", 4)\nLabel1 = InputBox$(\"Name?\", \"Who\", \"me\")";
+    let mut harness = run(&with_button(code));
+
+    click_on(&mut harness, "Go");
+    assert!(exists(&harness, "Sure?"));
+    click_on(&mut harness, "No");
+    assert!(exists(&harness, "Button7"));
+    assert!(exists(&harness, "Who"));
+    click_on(&mut harness, "OK");
+    assert!(exists(&harness, "me"));
+    assert!(!exists(&harness, "Who"));
+}
+
+/// Errors are shown with their line, and then the program is over.
+#[test]
+fn errors() {
+    let mut harness = run(&with_button("a = 0\na = 1 / a"));
+    click_on(&mut harness, "Go");
+    assert!(exists(
+        &harness,
+        "Run-time error 11: Division by zero (Line 19)"
+    ));
+
+    click_on(&mut harness, "OK");
+    assert!(!exists(&harness, "Demo"));
+    assert!(!exists(&harness, ERROR));
+}
+
+/// Timers run, `Form_Unload` too, and the size of the form is that of the window.
+#[test]
+fn form_events() {
+    let text = "Begin Form Form1\nCaption = \"Demo\"\n\
+                Begin Label Label1\nEnd\n\
+                Begin Timer Timer1\nInterval = 100\nEnd\nEnd\n\
+                Sub Timer1_Timer ()\nLabel1 = Label1 & \"x\"\nIf Label1 = \"xxx\" Then Timer1 = 0: Width = 400\nEnd Sub\n\
+                Sub Form_Resize ()\nLabel1 = \"size\" & Width\nEnd Sub\n\
+                Sub Form_Unload ()\nMsgBox \"Bye\"\nEnd Sub";
+    let mut harness = run(text);
+    let before = find(&harness, "Demo").width();
+
+    harness.run_steps(60);
+    assert!(exists(&harness, "size400"));
+    assert_eq!(find(&harness, "Demo").width(), before + 80.0);
+
+    press(&mut harness, Modifiers::CTRL, Key::F4);
+    assert!(exists(&harness, "Bye"));
+    click_on(&mut harness, "OK");
+    assert!(!exists(&harness, "Demo"));
+    assert!(!exists(&harness, ERROR));
+}
+
+/// A program that never ends still draws its window, which closes, whatever it does in its loop.
+#[test]
+fn endless_loops_do_no_harm() {
+    for body in [
+        "",
+        "n = n + 1",
+        "a$ = Space$(60000): b$ = a$ + \"x\"",
+        "a$ = UCase$(Space$(60000))",
+        "Label1 = Label1 & \"x\"",
+        "ReDim a(250000)",
+        "Text$ = Str$(Sqr(2)): n = Val(Text$)",
+        "Help n",
+        "DoEvents",
+        "If InStr(Space$(60000) & \"x\", Space$(30000) & \"y\") Then n = 1",
+        "t$ = Format$(1234.5678, \"#,##0.00\")",
+    ] {
+        let code =
+            format!("On Error Resume Next\nDo\n{body}\nLoop\nEnd Sub\nSub Help (n)\nn = n + 1");
+        let mut harness = run(&with_button(&code));
+        click_on(&mut harness, "Go");
+        harness.run_steps(3);
+        assert!(!exists(&harness, ERROR), "{body}");
+        assert!(exists(&harness, "Demo"), "{body}");
+
+        press(&mut harness, Modifiers::CTRL, Key::F4);
+        assert!(!exists(&harness, "Demo"), "{body}");
+        assert!(!exists(&harness, ERROR), "{body}");
+    }
+}
+
+/// The largest contents that a form can have are still drawn in time, while the program is busy.
+#[test]
+fn full_forms_are_drawn() {
+    let text = "Begin Form Form1\nCaption = \"Demo\"\nWidth = 400\nHeight = 300\n\
+                Begin ListBox List1\nEnd\n\
+                Begin ListBox List2\nLeft = 150\nEnd\n\
+                Begin TextBox Text1\nMultiLine = -1\nTop = 100\nHeight = 80\nEnd\n\
+                Begin Label Label1\nTop = 200\nWidth = 300\nHeight = 80\nEnd\nEnd\n\
+                Sub Form_Load ()\nOn Error GoTo Full\n\
+                Text1 = Space$(60000)\nLabel1 = String$(60000, \"x\")\n\
+                Do: List1.AddItem \"\": List2.AddItem \"\": Loop\n\
+                Full: Caption = \"Full\"\nDo: Loop\nEnd Sub";
+    let mut harness = run(text);
+    harness.run_steps(10);
+
+    assert!(!exists(&harness, ERROR));
+    assert!(exists(&harness, "Full"));
+}
+
+/// Without a program, or with a damaged one, the module says so.
+#[test]
+fn damaged_programs() {
+    let whole = compile("Begin Form Form1\nEnd");
+    let image = encode(
+        &Project::parse("Begin Form F\nEnd")
+            .unwrap()
+            .compile()
+            .unwrap(),
+    );
+    assert!(decode(&image).is_some());
+    assert!(decode(&image[..image.len() - 1]).is_none());
+    assert!(decode(&[0]).is_none());
+
+    let runtime = runtime();
+    for module in [
+        runtime.clone(),
+        attach(&runtime, b""),
+        attach(&runtime, b"\x01nonsense"),
+        attach(&runtime, &vec![1; 2 << 20]),
+    ] {
+        assert_ne!(module, whole);
+        let mut harness = desktop(vec2(1024.0, 768.0));
+        drop_file(&mut harness, "demo.wasm", &module);
+        assert!(exists(&harness, "Visual Basic"));
+        assert!(!exists(&harness, ERROR));
+        press(&mut harness, Modifiers::CTRL, Key::F4);
+        assert!(!exists(&harness, "Visual Basic"));
+    }
+}

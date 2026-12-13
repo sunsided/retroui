@@ -1,6 +1,6 @@
 //! `Debug.Print`.
 
-use super::{Machine, Outside};
+use super::{FUNCTION_COST, Machine, Outside};
 use crate::{Fault, MAX_TEXT, Value, image::Op, value::text};
 
 /// Width of the columns that a comma leads to.
@@ -36,10 +36,12 @@ impl Line {
 
 impl Machine {
     /// Carries out an operation that prints.
+    #[inline(never)]
     pub(super) fn print(&mut self, op: Op, outside: &mut dyn Outside) -> Result<(), Fault> {
         match op {
             Op::Print => {
                 let value = self.pop();
+                self.charge(FUNCTION_COST);
                 self.charge_text(&value);
                 self.line.add(&shown(&value));
             }

@@ -41,6 +41,7 @@ web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", 
 
 [dev-dependencies]
 # The programs are modules, see build.rs. Tests look into them.
+basic-forms = { path = "programs/basic-forms" }
 calculator = { path = "programs/calculator" }
 clock = { path = "programs/clock" }
 dungeon = { path = "programs/dungeon" }
@@ -60,6 +61,7 @@ solitaire = { path = "programs/solitaire" }
 task-list = { path = "programs/task-list" }
 tiles = { path = "programs/tiles" }
 walls = { path = "programs/walls" }
+retroui-basic = { path = "crates/retroui-basic" }
 serde = "1"
 wat = "1"
 egui_kittest = { version = "0.38", features = ["eframe"] }

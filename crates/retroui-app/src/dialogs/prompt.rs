@@ -11,7 +11,7 @@ use crate::{
 /// The dialog. It answers with [`Reply::Text`].
 pub struct Prompt {
     /// Title of the window.
-    title: &'static str,
+    title: String,
     /// Explains above the text field what to type.
     message: String,
     /// What was typed so far.
@@ -23,9 +23,13 @@ pub struct Prompt {
 impl Prompt {
     /// Asks for a text and suggests `text`.
     #[must_use]
-    pub fn new(title: &'static str, message: impl Into<String>, text: impl Into<String>) -> Self {
+    pub fn new(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Self {
         Self {
-            title,
+            title: title.into(),
             message: message.into(),
             text: text.into(),
             check: None,
@@ -34,7 +38,7 @@ impl Prompt {
 
     /// Adds a check box.
     #[must_use]
-    pub const fn check_box(mut self, label: &'static str, checked: bool) -> Self {
+    pub fn check_box(mut self, label: &'static str, checked: bool) -> Self {
         self.check = Some((label, checked));
         self
     }
@@ -55,7 +59,7 @@ enum Message {
 
 impl Application for Prompt {
     fn title(&self) -> String {
-        self.title.into()
+        self.title.clone()
     }
 
     fn icon(&self) -> Image {

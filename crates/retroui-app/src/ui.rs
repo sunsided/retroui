@@ -179,7 +179,12 @@ impl Ui<'_> {
 
     /// Shows a push button with coloured text. Its label identifies it.
     pub fn colored_button(&mut self, rect: Rect, label: &str, color: Color) -> bool {
-        let id = hash(label);
+        self.named_button(label, rect, label, color)
+    }
+
+    /// Shows a push button that keeps its identity if its label changes, or others have the same.
+    pub fn named_button(&mut self, id: impl Hash, rect: Rect, label: &str, color: Color) -> bool {
+        let id = hash(id);
 
         self.interaction(Request::Button {
             id,
@@ -192,8 +197,19 @@ impl Ui<'_> {
 
     /// Shows a check box and changes `checked` when it is clicked. Its label identifies it.
     pub fn check_box(&mut self, rect: Rect, label: &str, checked: &mut bool) -> bool {
+        self.named_check_box(label, rect, label, checked)
+    }
+
+    /// Shows a check box that keeps its identity if its label changes, or others have the same.
+    pub fn named_check_box(
+        &mut self,
+        id: impl Hash,
+        rect: Rect,
+        label: &str,
+        checked: &mut bool,
+    ) -> bool {
         let request = Request::CheckBox {
-            id: hash(label),
+            id: hash(id),
             rect,
             label,
             checked: *checked,
@@ -228,6 +244,15 @@ impl Ui<'_> {
     /// Shows a text editor. Returns the new text if it was changed, and the selected characters.
     pub fn text_area(&mut self, area: TextArea<'_>) -> (Option<String>, [usize; 2]) {
         match self.request(Request::TextArea(area)) {
+            Answer::TextArea { text, selection } => (text, selection),
+            _ => (None, [0, 0]),
+        }
+    }
+
+    /// The same for a window with other controls. The editor has the keyboard only while the user
+    /// works with it, and the tabulator leads away from it.
+    pub fn shared_text_area(&mut self, area: TextArea<'_>) -> (Option<String>, [usize; 2]) {
+        match self.request(Request::SharedTextArea(area)) {
             Answer::TextArea { text, selection } => (text, selection),
             _ => (None, [0, 0]),
         }

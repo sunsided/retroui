@@ -234,6 +234,12 @@ pub enum Request<'a> {
     },
     /// Delete a file. Answer: [`Answer::Written`].
     RemoveFile(&'a str),
+    /// Get the data that was added to the module, see [`RESOURCE`](crate::abi::RESOURCE). Answer:
+    /// [`Answer::Resource`].
+    Resource,
+    /// The same as [`Request::TextArea`], except that the tabulator leads to other controls, and the
+    /// editor does not take the keyboard from them.
+    SharedTextArea(TextArea<'a>),
 }
 
 /// What a [`Request`] results in.
@@ -282,6 +288,8 @@ pub enum Answer {
     File(Result<Option<String>, String>),
     /// Whether a file was written or deleted, or the problem.
     Written(Result<(), String>),
+    /// The data of the module if it has some.
+    Resource(Option<Vec<u8>>),
 }
 
 /// The frame of a window inside of another one.

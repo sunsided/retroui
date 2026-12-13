@@ -257,7 +257,7 @@ fn arrays() {
     );
     fails("Dim a(3)\na(4) = 1", Fault::SUBSCRIPT, 3);
     fails("Dim a()\na(0) = 1", Fault::SUBSCRIPT, 3);
-    fails("n& = 2000000\nReDim a(n&)", Fault::OUT_OF_MEMORY, 3);
+    fails("n& = 300000\nReDim a(n&)", Fault::OUT_OF_MEMORY, 3);
     fails(
         "ReDim a(-2147483647 To 2147483647)",
         Fault::OUT_OF_MEMORY,

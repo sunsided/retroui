@@ -61,7 +61,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
             .into_iter()
             .all(rect),
         Request::Area(area) => rect(area.rect),
-        Request::TextArea(area) => rect(area.rect),
+        Request::TextArea(area) | Request::SharedTextArea(area) => rect(area.rect),
         Request::Line { ends, width, .. } => ends.iter().copied().all(position) && number(*width),
         Request::Polygon(corners, _) | Request::Image { corners, .. } => {
             corners.iter().copied().all(position)
@@ -101,7 +101,8 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::ListFiles(_)
         | Request::ReadFile(_)
         | Request::WriteFile { .. }
-        | Request::RemoveFile(_) => true,
+        | Request::RemoveFile(_)
+        | Request::Resource => true,
     }
 }
 
@@ -124,7 +125,8 @@ pub fn fuel(request: &Request<'_>) -> u64 {
         Request::ListFiles(_)
         | Request::ReadFile(_)
         | Request::WriteFile { .. }
-        | Request::RemoveFile(_) => (1, FILE_FUEL),
+        | Request::RemoveFile(_)
+        | Request::Resource => (1, FILE_FUEL),
         _ => return 0,
     };
 

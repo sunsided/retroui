@@ -7,8 +7,12 @@ use crate::{
     value::{self, double},
 };
 
+/// Longest pattern of `Format$` in bytes.
+const MAX_PATTERN: usize = 255;
+
 impl Machine {
     /// Computes a function. The compiler has checked number and types of the arguments.
+    #[inline(never)]
     pub(super) fn function(
         &mut self,
         function: Function,
@@ -184,6 +188,9 @@ fn number_text(
                 Some(pattern) => pattern.to_text()?,
                 None => "".into(),
             };
+            if pattern.len() > MAX_PATTERN {
+                return Err(Fault::ILLEGAL_CALL);
+            }
             if pattern.is_empty() {
                 value::text(first).to_string()
             } else {

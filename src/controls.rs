@@ -52,24 +52,32 @@ pub fn takes_clicks_only(ui: &Ui, active: bool) -> bool {
 }
 
 /// Gives the keyboard to a text field, unless the user has moved on to something else in its window.
-fn take_keyboard(ui: &Ui, id: Id, active: bool) {
+///
+/// When the window becomes active, the field gets it that had it last, or else the first one.
+pub fn take_keyboard(ui: &Ui, id: Id, active: bool) {
     if !active {
         ui.memory_mut(|memory| memory.surrender_focus(id));
         return;
     }
 
     let now = ui.ctx().cumulative_pass_nr();
-    let last = ui.data_mut(|data| {
+    let (is_new, favourite) = ui.data_mut(|data| {
         let last = data.get_temp_mut_or(id.with("active"), 0);
-        std::mem::replace(last, now)
+        let is_new = std::mem::replace(last, now) + 1 < now;
+        let favourite = *data.get_temp_mut_or(ui.scope_id().with("keyboard"), id);
+
+        (is_new, favourite)
     });
-    let is_new = last + 1 < now;
 
     ui.memory_mut(|memory| {
-        if is_new || memory.focused().is_none() {
+        if (is_new && favourite == id) || memory.focused().is_none() {
             memory.request_focus(id);
         }
     });
+
+    if ui.memory(|memory| memory.has_focus(id)) {
+        ui.data_mut(|data| data.insert_temp(ui.scope_id().with("keyboard"), id));
+    }
 }
 
 /// A white box with lines of text, one of which can be `selected`.

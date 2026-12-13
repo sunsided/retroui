@@ -51,11 +51,54 @@ use crate::{
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 /// The oldest version that the desktop still understands. Since then, new kinds of messages were
 /// only added at the end.
 pub const OLDEST: u32 = 8;
+
+/// The name of a custom section with data that belongs to a module, see [`System::resource`]. Tools
+/// can add it to a finished module with [`attach`], so that the same code becomes many programs.
+pub const RESOURCE: &str = "retroui.resource";
+
+/// Adds data to a module, which must not have any yet.
+///
+/// ```
+/// use retroui_app::abi::attach;
+///
+/// let empty = b"\0asm\x01\0\0\0";
+/// let module = attach(empty, b"data");
+/// assert_eq!(&module[8..10], [0, 21]);
+/// assert_eq!(&module[10..], b"\x10retroui.resourcedata");
+/// ```
+#[must_use]
+pub fn attach(module: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut contents = Vec::new();
+    push_length(&mut contents, RESOURCE.len());
+    contents.extend(RESOURCE.as_bytes());
+    contents.extend(data);
+
+    // Custom sections have the number 0 and can be anywhere.
+    let mut module = module.to_vec();
+    module.push(0);
+    push_length(&mut module, contents.len());
+    module.extend(contents);
+
+    module
+}
+
+/// Adds a length as WebAssembly encodes it: seven bits per byte, the lowest first.
+fn push_length(bytes: &mut Vec<u8>, mut length: usize) {
+    loop {
+        let [low, ..] = length.to_le_bytes();
+        length >>= 7;
+        if length == 0 {
+            bytes.push(low);
+            return;
+        }
+        bytes.push(low | 0x80);
+    }
+}
 
 /// The number of the main program, which always starts first.
 pub const MAIN: u32 = 1;

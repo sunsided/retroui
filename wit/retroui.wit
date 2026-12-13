@@ -1,4 +1,4 @@
-/// What programs and the desktop say to each other, in version 8 of the interface.
+/// What programs and the desktop say to each other, in version 9 of the interface.
 ///
 /// This describes the types, so that programs can be written in other languages than Rust. Modules
 /// are no components: they have the exports and imports that are described in
@@ -428,6 +428,10 @@ interface host {
     write-file(written-file),
     /// Delete a file: `written`.
     remove-file(string),
+    /// Get the contents of the custom section `retroui.resource` of the module: `resource`.
+    %resource,
+    /// The same as `text-area`, but for a window with other controls: `text-area`.
+    shared-text-area(text-area),
   }
 
   /// The answers.
@@ -458,6 +462,8 @@ interface host {
     file(result<option<string>, string>),
     /// Nothing, or the problem.
     written(result<_, string>),
+    /// The contents of the section, if there is one.
+    %resource(option<list<u8>>),
   }
 
   /// A line.

@@ -7,7 +7,7 @@ use eframe::egui::{
 use retroui_app::{Bars, Edit, TextArea};
 
 use crate::{
-    controls::{scroll_view, takes_clicks_only},
+    controls::{scroll_view, take_keyboard, takes_clicks_only},
     menu, theme,
 };
 
@@ -21,6 +21,42 @@ pub fn show(
     rect: Rect,
     active: bool,
     area: TextArea<'_>,
+) -> (Option<String>, [usize; 2]) {
+    let has_keyboard = active && !menu::is_open(ui.ctx());
+
+    // Keep the focus, so that menus act on the selection.
+    if has_keyboard {
+        ui.memory_mut(|memory| memory.request_focus(id));
+    } else if !active {
+        // Answering a dialog by letter must not type into the text behind it.
+        ui.memory_mut(|memory| memory.surrender_focus(id));
+    }
+
+    edit(ui, id, rect, active, area, true)
+}
+
+/// The same for a window with other controls, which can have the keyboard instead.
+pub fn show_shared(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    active: bool,
+    area: TextArea<'_>,
+) -> (Option<String>, [usize; 2]) {
+    take_keyboard(ui, id, active);
+
+    edit(ui, id, rect, active, area, false)
+}
+
+/// Draws the text and lets the user change it. `keeps_tabs` tells whether the tabulator is a part of
+/// the text.
+fn edit(
+    ui: &mut Ui,
+    id: Id,
+    rect: Rect,
+    active: bool,
+    area: TextArea<'_>,
+    keeps_tabs: bool,
 ) -> (Option<String>, [usize; 2]) {
     let has_keyboard = active && !menu::is_open(ui.ctx());
     theme::fill(ui.painter(), rect, theme::WHITE);
@@ -37,17 +73,9 @@ pub fn show(
         select(ui, id, range);
     }
 
-    // Keep the focus, so that menus act on the selection.
-    if has_keyboard {
-        ui.memory_mut(|memory| memory.request_focus(id));
-    } else if !active {
-        // Answering a dialog by letter must not type into the text behind it.
-        ui.memory_mut(|memory| memory.surrender_focus(id));
-    }
-
     let mut text = area.text.to_owned();
     let horizontal = if area.wrap { Bars::Never } else { Bars::Always };
-    let changed = scroll_view(ui, "scroll", rect, [horizontal, Bars::Always], |ui| {
+    let changed = scroll_view(ui, ("scroll", id), rect, [horizontal, Bars::Always], |ui| {
         let view = ui.available_size();
         let width = if area.wrap { view.x } else { f32::INFINITY };
         let output = TextEdit::multiline(&mut text)
@@ -55,7 +83,7 @@ pub fn show(
             .frame(Frame::NONE.inner_margin(Margin::symmetric(4, 2)))
             .min_size(view)
             .desired_width(width)
-            .lock_focus(true)
+            .lock_focus(keeps_tabs)
             .interactive(has_keyboard || takes_clicks_only(ui, active))
             .show(ui);
 

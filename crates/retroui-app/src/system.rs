@@ -348,6 +348,15 @@ impl<'a> System<'a> {
         }
     }
 
+    /// The data that was added to the module with [`attach`](crate::abi::attach). `None` if there is
+    /// none, it is larger than 1 MiB, or the program is no module. It is there from the start.
+    pub fn resource(&mut self) -> Option<Vec<u8>> {
+        match self.request(Request::Resource) {
+            Answer::Resource(data) => data,
+            _ => None,
+        }
+    }
+
     /// All files with the given extension, sorted by name.
     ///
     /// Programs that are loaded from a file only see, read and write files that are named like

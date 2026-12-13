@@ -355,17 +355,16 @@ fn components() -> Vec<Request<'static>> {
         area.cursor = cursor;
         Request::Area(area)
     };
-    let editing = |edit| {
-        Request::TextArea(TextArea {
-            id: 1,
-            rect: rect(),
-            text: "a\nb",
-            wrap: true,
-            replaced: false,
-            edit: Some(edit),
-            select: Some([1, 200]),
-        })
+    let area_with = |edit| TextArea {
+        id: 1,
+        rect: rect(),
+        text: "a\nb",
+        wrap: true,
+        replaced: false,
+        edit,
+        select: Some([1, 200]),
     };
+    let editing = |edit| Request::TextArea(area_with(Some(edit)));
     let entry = Entry {
         label: "E&xit",
         shortcut: "",
@@ -373,6 +372,7 @@ fn components() -> Vec<Request<'static>> {
         checked: false,
     };
     let mut requests = vec![
+        Request::SharedTextArea(area_with(None)),
         sensing(Sense::Nothing, Cursor::Arrow),
         sensing(Sense::Click, Cursor::Crosshair),
         sensing(Sense::ClickAndDrag, Cursor::Arrow),
@@ -504,6 +504,7 @@ fn services() -> Vec<Request<'static>> {
             text: "b",
         },
         Request::RemoveFile("a.txt"),
+        Request::Resource,
     ];
     requests.extend(Key::NAMED.map(Request::Held));
 
@@ -584,6 +585,8 @@ fn answers() -> Vec<Answer> {
         Answer::File(Err("damaged".into())),
         Answer::Written(Ok(())),
         Answer::Written(Err("full".into())),
+        Answer::Resource(Some(vec![1, 200])),
+        Answer::Resource(None),
     ]
 }
 

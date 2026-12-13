@@ -1,6 +1,7 @@
 //! Drives the whole desktop without a window, through the same input and accessibility tree as
 //! a user.
 
+mod basic;
 mod dialogs;
 mod games;
 mod menus;

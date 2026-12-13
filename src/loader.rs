@@ -30,7 +30,7 @@ use eframe::egui;
 use retroui_app::{
     CallId, Closing, Host as _, Image, Invocation, Layout, MAX_EFFECTS, Message, Peer, Reply,
     Response, System,
-    abi::{Call, Effect, OLDEST, Outcome, VERSION, Window},
+    abi::{Call, Effect, OLDEST, Outcome, RESOURCE, VERSION, Window},
     dialogs::{FileDialog, MessageBox},
     files::file_name,
     request::{Answer, Request},
@@ -68,6 +68,8 @@ const BYTE_FUEL: u64 = 64;
 const MAX_FILES: usize = 1 << 20;
 /// What each of them takes at least, so that there cannot be too many.
 const FILE_SIZE: usize = 4 << 10;
+/// Most data that can be added to a module, in bytes. More is ignored.
+const MAX_RESOURCE: usize = 1 << 20;
 /// How much memory a module may use, in bytes.
 const MEMORY: usize = 64 << 20;
 
@@ -106,6 +108,8 @@ struct State {
     limits: StoreLimits,
     /// Who has provided it.
     origin: Origin,
+    /// The data that was added to the module.
+    resource: Option<Vec<u8>>,
     /// The contents of the file, for workers.
     code: Arc<[u8]>,
     /// Whether this is a worker. Its requests are not answered.
@@ -186,6 +190,7 @@ impl State {
                 Err(problem) => Answer::Written(Err(problem)),
             },
             Request::Fork => self.fork(),
+            Request::Resource => Answer::Resource(self.resource.clone()),
             Request::ListFiles(_) => match self.host.call(request) {
                 Answer::Files(Ok(mut files)) => {
                     files.retain(|file| self.may_use(file));
@@ -235,6 +240,11 @@ impl Instance {
             host: EguiHost::default(),
             limits,
             origin,
+            resource: module
+                .custom_sections()
+                .find(|section| section.name() == RESOURCE)
+                .map(|section| section.data().to_vec())
+                .filter(|data| data.len() <= MAX_RESOURCE),
             code,
             is_worker,
             forks: None,

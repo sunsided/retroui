@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Most values that all arrays can have together.
-const MAX_ELEMENTS: usize = 1 << 20;
+const MAX_ELEMENTS: usize = 1 << 18;
 /// Most values that all variables can have together.
 const MAX_CELLS: usize = 1 << 18;
 
@@ -128,6 +128,11 @@ fn count(bounds: &[(i32, i32)], width: usize) -> Result<usize, Fault> {
 
 /// The first values of `count` variables, whose types repeat.
 fn initial(kinds: &[Kind], count: usize) -> Vec<Value> {
+    // This is much faster, and almost always the case.
+    if let [kind] = kinds {
+        return vec![kind.initial(); count];
+    }
+
     let values: Vec<_> = kinds.iter().map(|kind| kind.initial()).collect();
 
     values.into_iter().cycle().take(count).collect()
@@ -220,42 +225,39 @@ impl Reference {
 }
 
 impl Machine {
-    /// Carries out an operation that uses the memory.
+    /// Pushes the value of a variable.
+    #[inline(never)]
+    pub(super) fn load(&mut self, root: Root) -> Result<(), Fault> {
+        let value = self.memory.get(self.resolve(root))?.clone();
+        self.values.push(value);
+
+        Ok(())
+    }
+
+    /// Changes a variable to the last value.
+    #[inline(never)]
+    pub(super) fn store(&mut self, root: Root) -> Result<(), Fault> {
+        let value = self.pop();
+
+        self.memory.set(self.resolve(root), value)
+    }
+
+    /// Carries out an operation that uses a place in the memory.
+    #[inline(never)]
     pub(super) fn access(&mut self, op: Op) -> Result<(), Fault> {
         match op {
-            Op::Load(root) => {
-                let value = self.memory.get(self.resolve(root))?.clone();
-                self.values.push(value);
-            }
-            Op::Store(root) => {
-                let value = self.pop();
-                self.memory.set(self.resolve(root), value)?;
-            }
             Op::Refer(root) => self.references.push(self.resolve(root)),
             Op::ReferArray(root) => self.references.push(Reference::Element {
                 array: self.array(root),
                 cell: 0,
             }),
-            Op::Element { array, dimensions } => {
-                let array = self.array(array);
-                let first = self.values.len() - usize::from(dimensions);
-                let cell = self.memory.arrays[array].find(&self.values[first..])?;
-                self.values.truncate(first);
-                self.references.push(Reference::Element { array, cell });
-            }
+            Op::Element { array, dimensions } => self.find_element(array, dimensions)?,
             Op::Offset(offset) => {
                 let reference = self.pop_reference().offset(offset as usize);
                 self.references.push(reference);
             }
-            Op::Fetch => {
-                let reference = self.pop_reference();
-                let value = self.memory.get(reference)?.clone();
-                self.values.push(value);
-            }
-            Op::Assign => {
-                let (reference, value) = (self.pop_reference(), self.pop());
-                self.memory.set(reference, value)?;
-            }
+            Op::Fetch => self.fetch()?,
+            Op::Assign => self.assign()?,
             Op::Copy(count) => self.copy(count as usize)?,
             _ => self.access_array(op)?,
         }
@@ -263,7 +265,38 @@ impl Machine {
         Ok(())
     }
 
+    /// Takes the indices of an element and pushes a reference to it.
+    #[inline(never)]
+    fn find_element(&mut self, array: Root, dimensions: u8) -> Result<(), Fault> {
+        let array = self.array(array);
+        let first = self.values.len() - usize::from(dimensions);
+        let cell = self.memory.arrays[array].find(&self.values[first..])?;
+        self.values.truncate(first);
+        self.references.push(Reference::Element { array, cell });
+
+        Ok(())
+    }
+
+    /// Takes a reference and pushes the value there.
+    #[inline(never)]
+    fn fetch(&mut self) -> Result<(), Fault> {
+        let reference = self.pop_reference();
+        let value = self.memory.get(reference)?.clone();
+        self.values.push(value);
+
+        Ok(())
+    }
+
+    /// Takes a reference and a value, and stores it there.
+    #[inline(never)]
+    fn assign(&mut self) -> Result<(), Fault> {
+        let (reference, value) = (self.pop_reference(), self.pop());
+
+        self.memory.set(reference, value)
+    }
+
     /// Carries out an operation that uses a whole array.
+    #[inline(never)]
     fn access_array(&mut self, op: Op) -> Result<(), Fault> {
         match op {
             Op::Dimension {
@@ -326,6 +359,7 @@ impl Machine {
     }
 
     /// Copies a record.
+    #[inline(never)]
     fn copy(&mut self, count: usize) -> Result<(), Fault> {
         let (source, target) = (self.pop_reference(), self.pop_reference());
 

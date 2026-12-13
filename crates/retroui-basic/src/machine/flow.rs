@@ -73,6 +73,7 @@ impl Machine {
     }
 
     /// Remembers the statement that begins. Returns why to pause in front of it, if so.
+    #[inline(never)]
     pub(super) fn begin_statement(&mut self, line: u32) -> Option<Pause> {
         let statement = self.next - 1;
         let depth = self.frames.len();
@@ -90,24 +91,21 @@ impl Machine {
             .then_some(Pause::Break(place))
     }
 
-    /// Carries out an operation that changes what comes next.
+    /// Takes a value and goes on somewhere else if it is `wanted`.
+    #[inline(never)]
+    pub(super) fn jump_if(&mut self, goal: u32, wanted: bool) -> Result<(), Fault> {
+        if self.pop().is_true()? == wanted {
+            self.next = goal as usize;
+        }
+
+        Ok(())
+    }
+
+    /// Carries out any other operation that changes what comes next.
+    #[inline(never)]
     pub(super) fn flow(&mut self, op: Op) -> Result<(), Fault> {
         match op {
-            Op::Jump(goal) => self.next = goal as usize,
-            Op::JumpIf(goal) => {
-                if self.pop().is_true()? {
-                    self.next = goal as usize;
-                }
-            }
-            Op::JumpUnless(goal) => {
-                if !self.pop().is_true()? {
-                    self.next = goal as usize;
-                }
-            }
-            Op::Within => {
-                let is_within = self.is_within()?;
-                self.values.push(Value::flag(is_within));
-            }
+            Op::Within => self.check_counter()?,
             Op::Branch { count, is_sub } => self.branch(count, is_sub)?,
             Op::Call(procedure) => self.call(procedure as usize)?,
             Op::Return => self.leave_with_result(),
@@ -115,42 +113,57 @@ impl Machine {
                 self.go_sub(self.next)?;
                 self.next = goal as usize;
             }
-            Op::ReturnSub => {
-                if self.returns.len() <= self.frame().returns {
-                    return Err(Fault::RETURN_WITHOUT_GOSUB);
-                }
-                self.next = self.returns.pop().ok_or(Fault::RETURN_WITHOUT_GOSUB)?;
-            }
+            Op::ReturnSub => self.return_sub()?,
             Op::OnError(handling) => self.frame_mut().handling = handling,
             Op::Resume(handling) => self.resume(handling)?,
-            Op::Raise => {
-                let number = i16::try_from(self.pop_long()?).map_err(|_| Fault::OVERFLOW)?;
-                let is_valid = number > 0;
-                return Err(if is_valid {
-                    Fault(number)
-                } else {
-                    Fault::ILLEGAL_CALL
-                });
-            }
-            _ => unreachable!("Machine::step handles all others"),
+            Op::Raise => return Err(self.raise()?),
+            _ => unreachable!("there are no other operations"),
         }
 
         Ok(())
     }
 
-    /// Whether a counter has not passed its last value yet.
-    fn is_within(&mut self) -> Result<bool, Fault> {
+    /// Takes a counter, its last value and the step. Pushes whether the last one is not passed yet.
+    #[inline(never)]
+    fn check_counter(&mut self) -> Result<(), Fault> {
         let (step, limit, counter) = (self.pop(), self.pop(), self.pop());
         let (limit, counter) = (limit.to_double()?, counter.to_double()?);
 
-        Ok(if step.to_double()? < 0.0 {
+        let is_within = if step.to_double()? < 0.0 {
             counter >= limit
         } else {
             counter <= limit
-        })
+        };
+        self.values.push(Value::flag(is_within));
+
+        Ok(())
+    }
+
+    /// Goes back behind the last `GoSub` of this procedure.
+    #[inline(never)]
+    fn return_sub(&mut self) -> Result<(), Fault> {
+        if self.returns.len() <= self.frame().returns {
+            return Err(Fault::RETURN_WITHOUT_GOSUB);
+        }
+        self.next = self.returns.pop().ok_or(Fault::RETURN_WITHOUT_GOSUB)?;
+
+        Ok(())
+    }
+
+    /// The error with the number that was the last value.
+    #[inline(never)]
+    fn raise(&mut self) -> Result<Fault, Fault> {
+        let number = i16::try_from(self.pop_long()?).map_err(|_| Fault::OVERFLOW)?;
+
+        if number > 0 {
+            Ok(Fault(number))
+        } else {
+            Err(Fault::ILLEGAL_CALL)
+        }
     }
 
     /// Goes on with one of the next `count` jumps, or behind them.
+    #[inline(never)]
     fn branch(&mut self, count: u32, is_sub: bool) -> Result<(), Fault> {
         let index = self.pop_long()?;
         let behind = self.next + count as usize;
@@ -172,6 +185,7 @@ impl Machine {
     }
 
     /// Remembers where the next `Return` leads to.
+    #[inline(never)]
     fn go_sub(&mut self, next: usize) -> Result<(), Fault> {
         if self.returns.len() >= MAX_RETURNS {
             return Err(Fault::STACK);
@@ -182,6 +196,7 @@ impl Machine {
     }
 
     /// Calls a procedure. Its arguments are the last values and references.
+    #[inline(never)]
     fn call(&mut self, index: usize) -> Result<(), Fault> {
         let image = self.image.clone();
         let procedure = &image.procedures[index];
@@ -258,6 +273,7 @@ impl Machine {
     }
 
     /// Makes room for the variables of a procedure and goes on there.
+    #[inline(never)]
     fn enter(
         &mut self,
         frame: Frame,
@@ -288,6 +304,7 @@ impl Machine {
     }
 
     /// Goes back to the caller with the result, if there is one.
+    #[inline(never)]
     fn leave_with_result(&mut self) {
         let frame = *self.frame();
         let result = self.image.procedures[frame.procedure].result;
@@ -314,6 +331,7 @@ impl Machine {
     }
 
     /// Goes on after an error was handled.
+    #[inline(never)]
     fn resume(&mut self, handling: Handling) -> Result<(), Fault> {
         let failed = self.frame_mut().failed.take().ok_or(Fault::RESUME)?;
         self.fault = Fault(0);
@@ -337,6 +355,7 @@ impl Machine {
 
     /// Lets the program handle an error: in the current procedure, or else in the innermost caller
     /// that does. If there is none, the program stops, and everything stays as it is.
+    #[inline(never)]
     pub(super) fn handle(&mut self, fault: Fault) {
         self.fault = fault;
 

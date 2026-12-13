@@ -30,8 +30,8 @@ use std::{
 };
 
 use crate::{
-    Fault, Value,
-    image::{Image, Op, Passing},
+    Binary, Fault, Kind, Unary, Value,
+    image::{Function, Image, Op, Passing},
     object::{Class, Event, Object},
 };
 
@@ -42,6 +42,9 @@ use random::Random;
 use trace::Trace;
 
 pub use trace::{Place, Step};
+
+/// What a call of a function costs in addition. Those that turn numbers into texts take long.
+const FUNCTION_COST: usize = 10;
 
 /// What a machine needs from its surroundings.
 pub trait Outside {
@@ -213,6 +216,12 @@ impl Machine {
         self.stopped.is_none() && (depth == 0 || self.yielding == Some(depth))
     }
 
+    /// Whether there is nothing to do: no procedure is running, and no event waits for one.
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.frames.is_empty() && self.events.is_empty()
+    }
+
     /// Starts a procedure that [`Machine::find`] has found. It runs with the next
     /// [`Machine::run`], and before what was interrupted by `DoEvents`.
     ///
@@ -319,6 +328,10 @@ impl Machine {
     }
 
     /// Carries out the next operation. Returns why to pause, if so.
+    ///
+    /// As a module, the machine runs in an interpreter that counts every instruction, and for a `match`
+    /// it counts those of all arms, whichever is taken. So this one, and those it calls, only choose
+    /// between functions that must not become a part of them.
     fn step(&mut self, outside: &mut dyn Outside) -> Result<Option<Pause>, Fault> {
         let op = self.image.code[self.next];
         self.next += 1;
@@ -326,53 +339,43 @@ impl Machine {
 
         match op {
             Op::Line(line) => return Ok(self.begin_statement(line)),
-            Op::Constant(index) => {
-                let value = self.image.constants[index as usize].clone();
-                self.values.push(value);
-            }
-            Op::Convert(kind) => {
-                let value = self.pop().convert(kind)?;
-                self.values.push(value);
-            }
-            Op::Unary(operator) => {
-                let value = operator.apply(&self.pop())?;
-                self.values.push(value);
-            }
-            Op::Binary(operator) => {
-                let (right, left) = (self.pop(), self.pop());
-                self.charge_text(&left);
-                self.charge_text(&right);
-                self.values.push(operator.apply(&left, &right)?);
-            }
+            Op::Constant(index) => self.push_constant(index),
+            Op::Load(root) => self.load(root)?,
+            Op::Store(root) => self.store(root)?,
+            Op::Binary(operator) => self.combine(operator)?,
+            Op::Jump(goal) => self.next = goal as usize,
+            Op::JumpIf(goal) => self.jump_if(goal, true)?,
+            Op::JumpUnless(goal) => self.jump_if(goal, false)?,
+            Op::Function(..)
+            | Op::Message
+            | Op::Input
+            | Op::DoEvents
+            | Op::Stop
+            | Op::End
+            | Op::Print
+            | Op::PrintColumn
+            | Op::PrintSpace { .. }
+            | Op::PrintEnd => return self.interact(op, outside),
+            _ => self.compute(op)?,
+        }
+
+        Ok(None)
+    }
+
+    /// Carries out an operation that only changes the machine itself.
+    #[inline(never)]
+    fn compute(&mut self, op: Op) -> Result<(), Fault> {
+        match op {
+            Op::Convert(kind) => self.change_kind(kind),
+            Op::Unary(operator) => self.change(operator),
             Op::Drop => {
                 self.pop();
-            }
-            Op::Function(function, count) => {
-                let arguments = self.take(count.into());
-                let value = self.function(function, &arguments, outside)?;
-                self.charge_text(&value);
-                self.values.push(value);
-            }
-            Op::Message | Op::Input => return self.ask(op).map(Some),
-            Op::DoEvents => {
-                let forms = self.objects.iter();
-                let forms = forms.filter(|object| object.class == Class::Form).count();
-                self.values
-                    .push(Value::Integer(i16::try_from(forms).unwrap_or(i16::MAX)));
-                self.yielding = Some(self.frames.len());
-                return Ok(Some(Pause::DoEvents));
-            }
-            Op::Stop => return Ok(Some(Pause::Break(self.current_place()))),
-            Op::End => self.stopped = Some(Pause::Ended),
-            Op::Print | Op::PrintColumn | Op::PrintSpace { .. } | Op::PrintEnd => {
-                self.print(op, outside)?;
+                Ok(())
             }
             Op::Get(..) | Op::Set(..) | Op::GetLine(_) | Op::SetLine(_) | Op::Method(..) => {
-                self.use_object(op)?;
+                self.use_object(op)
             }
-            Op::Load(_)
-            | Op::Store(_)
-            | Op::Refer(_)
+            Op::Refer(_)
             | Op::ReferArray(_)
             | Op::Element { .. }
             | Op::Offset(_)
@@ -381,11 +384,89 @@ impl Machine {
             | Op::Copy(_)
             | Op::Dimension { .. }
             | Op::Erase(_)
-            | Op::Bound { .. } => self.access(op)?,
-            _ => self.flow(op)?,
+            | Op::Bound { .. } => self.access(op),
+            _ => self.flow(op),
+        }
+    }
+
+    /// Carries out an operation that may need something from outside, or a pause.
+    #[inline(never)]
+    fn interact(&mut self, op: Op, outside: &mut dyn Outside) -> Result<Option<Pause>, Fault> {
+        match op {
+            Op::Function(function, count) => self.call_function(function, count, outside)?,
+            Op::Message | Op::Input => return self.ask(op).map(Some),
+            Op::DoEvents => return Ok(Some(self.yield_to_events())),
+            Op::Stop => return Ok(Some(Pause::Break(self.current_place()))),
+            Op::End => self.stopped = Some(Pause::Ended),
+            _ => self.print(op, outside)?,
         }
 
         Ok(None)
+    }
+
+    /// Pushes a fixed value.
+    #[inline(never)]
+    fn push_constant(&mut self, index: u32) {
+        let value = self.image.constants[index as usize].clone();
+        self.values.push(value);
+    }
+
+    /// Changes the type of the last value.
+    #[inline(never)]
+    fn change_kind(&mut self, kind: Kind) -> Result<(), Fault> {
+        let value = self.pop().convert(kind)?;
+        self.values.push(value);
+
+        Ok(())
+    }
+
+    /// Applies an operator to the last value.
+    #[inline(never)]
+    fn change(&mut self, operator: Unary) -> Result<(), Fault> {
+        let value = operator.apply(&self.pop())?;
+        self.values.push(value);
+
+        Ok(())
+    }
+
+    /// Applies an operator to the last two values.
+    #[inline(never)]
+    fn combine(&mut self, operator: Binary) -> Result<(), Fault> {
+        let (right, left) = (self.pop(), self.pop());
+        self.charge_text(&left);
+        self.charge_text(&right);
+        self.values.push(operator.apply(&left, &right)?);
+
+        Ok(())
+    }
+
+    /// Calls a function of the language with the last values.
+    #[inline(never)]
+    fn call_function(
+        &mut self,
+        function: Function,
+        count: u8,
+        outside: &mut dyn Outside,
+    ) -> Result<(), Fault> {
+        self.charge(FUNCTION_COST);
+        let arguments = self.take(count.into());
+        let value = self.function(function, &arguments, outside)?;
+        self.charge_text(&value);
+        self.values.push(value);
+
+        Ok(())
+    }
+
+    /// Lets events happen, and pushes the number of forms.
+    #[inline(never)]
+    fn yield_to_events(&mut self) -> Pause {
+        let forms = self.objects.iter();
+        let forms = forms.filter(|object| object.class == Class::Form).count();
+        let forms = Value::Integer(i16::try_from(forms).unwrap_or(i16::MAX));
+        self.values.push(forms);
+        self.yielding = Some(self.frames.len());
+
+        Pause::DoEvents
     }
 
     /// Takes the last value.
@@ -411,7 +492,7 @@ impl Machine {
     /// Makes work with long texts more expensive.
     fn charge_text(&mut self, value: &Value) {
         if let Value::Text(text) = value {
-            self.charge(text.len() / 16);
+            self.charge(text.len() / 8);
         }
     }
 
@@ -423,6 +504,7 @@ impl Machine {
     }
 
     /// Takes the arguments of a dialog and waits for its answer.
+    #[inline(never)]
     fn ask(&mut self, op: Op) -> Result<Pause, Fault> {
         let arguments = self.take(3);
 

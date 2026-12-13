@@ -107,6 +107,7 @@ impl Machine {
     }
 
     /// Starts the procedure for the next event. Returns whether there was one.
+    #[inline(never)]
     pub(super) fn begin_event(&mut self) -> bool {
         let Some((object, event)) = self.events.pop_front() else {
             return false;
@@ -125,6 +126,7 @@ impl Machine {
     }
 
     /// Carries out an operation that uses an object.
+    #[inline(never)]
     pub(super) fn use_object(&mut self, op: Op) -> Result<(), Fault> {
         match op {
             Op::Get(object, property) => {
