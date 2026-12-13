@@ -69,6 +69,7 @@ mod random;
 pub mod request;
 pub mod shell;
 mod system;
+pub mod tasks;
 mod ui;
 pub mod windows;
 

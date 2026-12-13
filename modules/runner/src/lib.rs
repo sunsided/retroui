@@ -1,12 +1,14 @@
 //! Runner: lets the desktop start other programs.
 //!
-//! An example for [`System::call`] and [`Application::on_response`]. Build it
+//! An example for [`Tasks`], which call the desktop and wait for its answers. Build it
 //! with `task module:build` and drop `runner.wasm` on the desktop.
 
 use retroui_app::{
-    Application, Border, CallId, Image, Key, Layout, Modifiers, Peer, Picked, Response, System, Ui,
+    Application, Border, CallError, Image, Key, Layout, Modifiers, Peer, Picked, Response, System,
+    Ui,
     elements::{button, column, label, list_box, row, space},
     shell::{self, Program},
+    tasks::{Link, Tasks},
     vec2,
 };
 
@@ -21,15 +23,35 @@ enum Action {
     Close,
 }
 
+/// What a task ends with.
+enum Done {
+    /// The programs of the desktop.
+    Listed(Result<Vec<Program>, CallError>),
+    /// Whether the program with this name was started.
+    Started(String, Result<Peer, CallError>),
+}
+
+/// All programs of the desktop, which lists them in several parts.
+async fn list(link: Link) -> Result<Vec<Program>, CallError> {
+    let mut programs: Vec<Program> = Vec::new();
+
+    loop {
+        let first = programs.last().map_or(0, |last| last.id + 1);
+        let page = link.call(&Peer::DESKTOP, shell::PROGRAMS, first).await?;
+        if page.is_empty() {
+            return Ok(programs);
+        }
+        programs.extend(page);
+    }
+}
+
 /// The program.
 #[derive(Default)]
 pub struct Runner {
     /// All programs of the desktop.
     programs: Vec<Program>,
-    /// The call that returns more of them.
-    listing: Option<CallId>,
-    /// The call that has started a program, with its name.
-    starting: Option<(CallId, String)>,
+    /// What the desktop is asked for at the moment.
+    tasks: Tasks<Done>,
     /// Index of the highlighted program.
     selected: usize,
     /// What happened last.
@@ -37,25 +59,28 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// Asks for the programs that are still missing.
-    fn ask_programs(&mut self, system: &mut System) {
-        let first = self.programs.last().map_or(0, |last| last.id + 1);
-
-        self.listing = system.call(&Peer::DESKTOP, shell::PROGRAMS, &first).ok();
-    }
-
     /// Asks the desktop to start the highlighted program.
     fn run(&mut self, system: &mut System) {
-        let Some(program) = self.programs.get(self.selected) else {
+        let Some(Program { id, name, .. }) = self.programs.get(self.selected).cloned() else {
             return;
         };
+        self.status = "Waiting...".into();
 
-        match system.call(&Peer::DESKTOP, shell::RUN, &program.id) {
-            Ok(id) => {
-                self.starting = Some((id, program.name.clone()));
-                self.status = "Waiting...".into();
+        let done = self.tasks.spawn(system, async move |link| {
+            Done::Started(name, link.call(&Peer::DESKTOP, shell::RUN, id).await)
+        });
+        self.finish(done);
+    }
+
+    /// Shows the result of a task, if it is done.
+    fn finish(&mut self, done: Option<Done>) {
+        match done {
+            Some(Done::Listed(Ok(programs))) => self.programs = programs,
+            Some(Done::Started(name, Ok(_))) => self.status = format!("{name} was started."),
+            Some(Done::Listed(Err(problem)) | Done::Started(_, Err(problem))) => {
+                self.status = problem.to_string();
             }
-            Err(problem) => self.status = problem.to_string(),
+            None => {}
         }
     }
 }
@@ -74,7 +99,10 @@ impl Application for Runner {
     }
 
     fn on_start(&mut self, system: &mut System) {
-        self.ask_programs(system);
+        let done = self
+            .tasks
+            .spawn(system, async |link| Done::Listed(list(link).await));
+        self.finish(done);
     }
 
     fn ui(&mut self, ui: &mut Ui) {
@@ -113,19 +141,8 @@ impl Application for Runner {
     }
 
     fn on_response(&mut self, response: Response, system: &mut System) {
-        if Some(response.id) == self.listing {
-            let programs = response.result(shell::PROGRAMS).unwrap_or_default();
-
-            if !programs.is_empty() {
-                self.programs.extend(programs);
-                self.ask_programs(system);
-            }
-        } else if let Some((_, name)) = self.starting.take_if(|(id, _)| *id == response.id) {
-            self.status = match response.result(shell::RUN) {
-                Ok(_) => format!("{name} was started."),
-                Err(problem) => problem.to_string(),
-            };
-        }
+        let done = self.tasks.on_response(&response, system);
+        self.finish(done);
     }
 }
 
