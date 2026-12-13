@@ -144,11 +144,11 @@ impl Ui<'_> {
 
     /// Shows the menu bar at the top. Returns the part of the window below it, and the action of
     /// the entry that was chosen.
-    pub fn menu_bar<A: Clone>(&mut self, menus: &[Menu<A>]) -> (Rect, Option<A>) {
+    pub fn menu_bar<A: Clone, T: AsRef<str>>(&mut self, menus: &[Menu<A, T>]) -> (Rect, Option<A>) {
         let list = menus
             .iter()
             .map(|menu| request::Menu {
-                title: menu.title,
+                title: menu.title.as_ref(),
                 entries: menu
                     .entries
                     .iter()

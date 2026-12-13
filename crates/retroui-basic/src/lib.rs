@@ -33,7 +33,7 @@
 //! assert_eq!(screen.0, " 42 \n");
 //! ```
 //!
-//! What differs from Visual Basic: files are not there yet, all sizes are in pixels, records contain no arrays,
+//! What differs from Visual Basic: files are not there yet, all sizes are in pixels, menus have no menus inside of them, records contain no arrays,
 //! strings have no fixed length, and there is neither `Variant` nor a type for money or dates.
 
 #![forbid(unsafe_code)]

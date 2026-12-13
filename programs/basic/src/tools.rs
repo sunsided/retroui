@@ -12,13 +12,18 @@ const POINTER: &str = "Pointer";
 
 /// How many lines the toolbox has.
 pub fn tool_count() -> usize {
-    1 + Class::controls().count()
+    1 + tools().count()
+}
+
+/// The kinds of controls that can be drawn.
+fn tools() -> impl Iterator<Item = Class> {
+    Class::controls().filter(|class| class.has_place())
 }
 
 /// Draws the kinds of controls. The chosen one is drawn on the form next, and a double click puts it
 /// there at once.
 pub fn show_toolbox(editor: &mut Editor, ui: &mut Ui) {
-    let classes: Vec<_> = Class::controls().collect();
+    let classes: Vec<_> = tools().collect();
     let names = classes.iter().map(|class| class.name());
     let lines = std::iter::once(POINTER).chain(names).collect();
     let chosen = editor

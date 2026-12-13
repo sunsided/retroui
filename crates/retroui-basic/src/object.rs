@@ -38,6 +38,8 @@ pub enum Class {
     HScrollBar,
     /// A vertical scroll bar.
     VScrollBar,
+    /// A title in the menu bar, or an entry below one.
+    Menu,
 }
 
 /// Something about an object that has a value.
@@ -51,8 +53,10 @@ pub enum Property {
     BackColor,
     /// The border: 0 or 1 for a label. For a form, 1 is a fixed size, 2 a variable one and 3 a dialog.
     BorderStyle,
-    /// The text that the user cannot change.
+    /// The text that the user cannot change. A menu entry with `-` is a line between others.
     Caption,
+    /// Whether a menu entry has a check mark.
+    Checked,
     /// Whether it reacts to the user.
     Enabled,
     /// Colour of the text.
@@ -139,7 +143,7 @@ pub enum Method {
 pub struct Object {
     /// What it is.
     pub class: Class,
-    /// The frame that contains it, or 0 for the form itself. This counts the objects of the form from
+    /// The frame or menu that contains it, or 0 for the form itself. This counts the objects of the form from
     /// there on, and is less than its own number.
     pub parent: u32,
     /// All values that are not the usual ones.
@@ -150,7 +154,7 @@ pub struct Object {
 
 impl Class {
     /// All of them with their names.
-    const NAMES: [(Self, &'static str); 12] = [
+    const NAMES: [(Self, &'static str); 13] = [
         (Self::Form, "Form"),
         (Self::Label, "Label"),
         (Self::TextBox, "TextBox"),
@@ -163,6 +167,7 @@ impl Class {
         (Self::HScrollBar, "HScrollBar"),
         (Self::VScrollBar, "VScrollBar"),
         (Self::Timer, "Timer"),
+        (Self::Menu, "Menu"),
     ];
 
     /// The class with this name.
@@ -192,10 +197,26 @@ impl Class {
         classes.filter(|class| *class != Self::Form)
     }
 
-    /// Whether it can contain controls.
+    /// Whether it is a window or an area with other controls on it.
     #[must_use]
     pub const fn is_container(self) -> bool {
         matches!(self, Self::Form | Self::Frame)
+    }
+
+    /// Whether it can contain a control of another kind.
+    #[must_use]
+    pub fn can_contain(self, control: Self) -> bool {
+        match control {
+            Self::Form => false,
+            Self::Menu => matches!(self, Self::Form | Self::Menu),
+            _ => self.is_container(),
+        }
+    }
+
+    /// Whether it has a place on its form, even if only the designer shows it.
+    #[must_use]
+    pub const fn has_place(self) -> bool {
+        !matches!(self, Self::Menu)
     }
 
     /// The properties that such an object has.
@@ -212,6 +233,7 @@ impl Class {
             Self::ComboBox => properties::COMBO_BOX,
             Self::HScrollBar | Self::VScrollBar => properties::SCROLL_BAR,
             Self::Timer => properties::TIMER,
+            Self::Menu => properties::MENU,
         }
     }
 
@@ -219,7 +241,7 @@ impl Class {
     #[must_use]
     pub const fn main_property(self) -> Option<Property> {
         match self {
-            Self::Form | Self::CommandButton => None,
+            Self::Form | Self::CommandButton | Self::Menu => None,
             Self::Label | Self::Frame => Some(Property::Caption),
             Self::TextBox | Self::ListBox | Self::ComboBox => Some(Property::Text),
             Self::CheckBox | Self::OptionButton | Self::HScrollBar | Self::VScrollBar => {
@@ -247,7 +269,7 @@ impl Class {
             }
             Self::TextBox | Self::HScrollBar | Self::VScrollBar => &[Event::Change],
             Self::ComboBox => &[Event::Change, Event::Click],
-            Self::CommandButton | Self::CheckBox => &[Event::Click],
+            Self::CommandButton | Self::CheckBox | Self::Menu => &[Event::Click],
             Self::Timer => &[Event::Timer],
         }
     }
@@ -283,18 +305,19 @@ impl Class {
             Self::HScrollBar => (120.0, 17.0),
             Self::VScrollBar => (17.0, 120.0),
             Self::ListBox => (120.0, 80.0),
-            Self::Timer => (0.0, 0.0),
+            Self::Timer | Self::Menu => (0.0, 0.0),
         }
     }
 }
 
 impl Property {
     /// All of them with their names, and the type of their values.
-    const NAMES: [(Self, &'static str, Kind); 24] = [
+    const NAMES: [(Self, &'static str, Kind); 25] = [
         (Self::Alignment, "Alignment", Kind::Integer),
         (Self::BackColor, "BackColor", Kind::Long),
         (Self::BorderStyle, "BorderStyle", Kind::Integer),
         (Self::Caption, "Caption", Kind::Text),
+        (Self::Checked, "Checked", Kind::Integer),
         (Self::Enabled, "Enabled", Kind::Integer),
         (Self::ForeColor, "ForeColor", Kind::Long),
         (Self::Height, "Height", Kind::Single),
@@ -340,7 +363,10 @@ impl Property {
     /// Whether it is either true or false.
     #[must_use]
     pub const fn is_flag(self) -> bool {
-        matches!(self, Self::Enabled | Self::MultiLine | Self::Visible)
+        matches!(
+            self,
+            Self::Checked | Self::Enabled | Self::MultiLine | Self::Visible
+        )
     }
 
     /// Whether it is a colour.

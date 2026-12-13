@@ -12,6 +12,7 @@ use crate::{
     code::Code,
     designer::{Designer, size},
     editor::{Editor, Wish, without},
+    menus,
     properties::Properties,
     tools,
 };
@@ -29,6 +30,8 @@ enum Pane {
     Units,
     /// The properties of the selected object.
     Properties(Properties),
+    /// The menus of the selected form.
+    Menus,
     /// A form.
     Design(Designer),
     /// Code.
@@ -64,6 +67,7 @@ impl Workshop {
             Pane::Toolbox => tools::show_toolbox(editor, ui),
             Pane::Units => tools::show_units(editor, ui),
             Pane::Properties(properties) => properties.show(editor, ui),
+            Pane::Menus => menus::show(editor, ui),
             Pane::Design(designer) => designer.show(editor, ui),
             Pane::Code(code) => code.show(editor, ui),
         });
@@ -135,13 +139,27 @@ impl Workshop {
                 let is_wanted =
                     |pane: &Pane| matches!(pane, Pane::Design(other) if other.unit == unit);
                 let id = self.find(is_wanted).unwrap_or_else(|| {
-                    let size = size(&editor.project.units[unit].items[0].object);
+                    let size = size(&editor.project.units[unit].items);
                     let layout = Layout {
                         border: Border::Sizable,
                         client: size,
                         min_client: vec2(60.0, 30.0).min(size),
                     };
                     self.add("", Pane::Design(Designer::new(unit, size)), layout)
+                });
+                self.windows.switch_to(id);
+
+                id
+            }
+            Wish::Menus => {
+                let id = self.find(|pane| matches!(pane, Pane::Menus));
+                let id = id.unwrap_or_else(|| {
+                    let layout = Layout {
+                        border: Border::Sizable,
+                        client: vec2(300.0, 200.0),
+                        min_client: vec2(240.0, 80.0),
+                    };
+                    self.add("Menu Design", Pane::Menus, layout)
                 });
                 self.windows.switch_to(id);
 
@@ -222,7 +240,7 @@ impl Workshop {
     /// Reacts to the button that closes a window. The tools only become icons.
     fn close(&mut self, id: WindowId) {
         match self.windows.get(id).map(|window| &window.content.content) {
-            Some(Pane::Design(_) | Pane::Code(_)) => self.windows.remove(id),
+            Some(Pane::Menus | Pane::Design(_) | Pane::Code(_)) => self.windows.remove(id),
             _ => self.windows.minimize(id),
         }
     }

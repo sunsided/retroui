@@ -14,6 +14,7 @@
 mod code;
 mod designer;
 mod editor;
+mod menus;
 mod properties;
 mod run;
 mod tools;
@@ -58,6 +59,8 @@ enum Action {
     ViewCode,
     /// Show the procedure for an event of the selected object.
     Handler(Event),
+    /// Show the menu editor.
+    Menus,
     /// Bring a window to the front.
     Switch(WindowId),
     /// Run the program.
@@ -144,11 +147,11 @@ impl Basic {
     fn menus(&self, can_paste: bool) -> [Menu<Action>; 6] {
         let is_running = self.run.is_some();
         let window = |(id, title): (WindowId, String)| Entry::new(title, Action::Switch(id));
-        let windows = if is_running {
-            Vec::new()
-        } else {
-            self.workshop.titles()
-        };
+        let mut windows = vec![Entry::new("Menu &Design...", Action::Menus).enabled(!is_running)];
+        if !is_running {
+            windows.push(Entry::separator());
+            windows.extend(self.workshop.titles().into_iter().map(window));
+        }
 
         [
             Menu {
@@ -169,7 +172,7 @@ impl Basic {
             },
             Menu {
                 title: "&Window",
-                entries: windows.into_iter().map(window).collect(),
+                entries: windows,
             },
             Menu {
                 title: "&Help",
@@ -321,6 +324,7 @@ impl Basic {
                 self.editor.wish = Some(Wish::Code(self.editor.selection.unit, None));
             }
             Action::Handler(event) => self.editor.open_handler(event),
+            Action::Menus => self.editor.wish = Some(Wish::Menus),
             Action::Switch(window) => self.workshop.switch_to(window),
             Action::Start => self.start(None, system),
             Action::Step(step) => self.start(Some(step), system),

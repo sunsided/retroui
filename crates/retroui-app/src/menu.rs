@@ -64,11 +64,11 @@ impl<A> Entry<A> {
     }
 }
 
-/// A title in the menu bar with its drop-down.
+/// A title in the menu bar with its drop-down. Titles that are not known before have another type of text.
 #[derive(Clone, Debug)]
-pub struct Menu<A> {
+pub struct Menu<A, T = &'static str> {
     /// Text with an `&` before its mnemonic letter.
-    pub title: &'static str,
+    pub title: T,
     /// The drop-down, from top to bottom.
     pub entries: Vec<Entry<A>>,
 }

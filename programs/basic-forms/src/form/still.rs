@@ -24,7 +24,7 @@ pub fn show(ui: &mut Ui, rect: Rect, object: &Object, ink: Color) {
         Class::HScrollBar | Class::VScrollBar => scroll_bar::draw(ui, rect, object, ink, None),
         Class::TextBox => field(ui, rect, object.text(Property::Text).lines(), ink),
         Class::ListBox => field(ui, rect, object.lines.iter().map(|line| &**line), ink),
-        Class::Form | Class::Timer => {}
+        Class::Form | Class::Timer | Class::Menu => {}
     }
 }
 

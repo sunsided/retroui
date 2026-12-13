@@ -133,6 +133,9 @@ the code finds them with `Label1(i)`, and can make more with `Load Label1(i)`.
 Such a module is a copy of `basrun.wasm` with the compiled program in a custom section, which it gets
 with `System::resource`. It has the same limits as any other loaded program.
 
+"Menu Design" in the menu "Window" gives a form its menus. Their captions and names are in the list of
+properties, and a caption of `-` is a line.
+
 The language is a subset of that of Visual Basic 1.0, see `crates/retroui-basic`.
 
 ### Calls

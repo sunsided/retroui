@@ -135,3 +135,13 @@ pub const SCROLL_BAR: &[P] = &[
 
 /// Those of a timer.
 pub const TIMER: &[P] = &[P::Enabled, P::Index, P::Interval, P::Left, P::Tag, P::Top];
+
+/// Those of a menu.
+pub const MENU: &[P] = &[
+    P::Caption,
+    P::Checked,
+    P::Enabled,
+    P::Index,
+    P::Tag,
+    P::Visible,
+];

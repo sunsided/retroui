@@ -358,3 +358,41 @@ fn control_arrays() {
     click_on(&mut harness, "Button 0");
     assert!(exists(&harness, "Was 0"));
 }
+
+/// The menu bar is above the form, whose places stay as they are. Entries can be checked, grey and new.
+#[test]
+fn menus() {
+    let text = "Begin Form Form1\nCaption = \"Demo\"\nHeight = 100\n\
+                Begin Menu Game\nCaption = \"&Game\"\n\
+                Begin Menu Level\nCaption = \"Level 0\"\nIndex = 0\nEnd\n\
+                Begin Menu Line\nCaption = \"-\"\nEnd\n\
+                Begin Menu Never\nCaption = \"Never\"\nEnabled = False\nEnd\nEnd\n\
+                Begin CommandButton Command1\nCaption = \"Here\"\nLeft = 10\nTop = 10\nEnd\n\
+                Begin Label Label1\nTop = 50\nEnd\nEnd\n\
+                Sub Form_Load ()\nLoad Level(1)\nLevel(1).Caption = \"Level &1\"\n\
+                Level(1).Visible = True\nEnd Sub\n\
+                Sub Level_Click (Index As Integer)\nLevel(Index).Checked = True\n\
+                Label1 = \"Chosen\" & Str$(Index)\nEnd Sub\n\
+                Sub Never_Click ()\nLabel1 = \"Wrong\"\nEnd Sub\n\
+                Sub Command1_Click ()\nLabel1 = Str$(Height)\nGame.Visible = False\nEnd Sub";
+    let mut harness = run(text);
+    let title = find(&harness, "Game");
+    let button = find(&harness, "Here");
+    assert!(title.bottom() < button.top());
+
+    click_on(&mut harness, "Game");
+    let [old, new, never] =
+        ["Level 0", "Level 1", "Never"].map(|label| find(&harness, label).top());
+    assert!(old < new && new < never);
+    click_on(&mut harness, "Never");
+    assert!(!exists(&harness, "Wrong"));
+    click_on(&mut harness, "Level 1");
+    assert!(exists(&harness, "Chosen 1"));
+
+    // Without its menu bar, the form moves up and stays as high as it was.
+    click_on(&mut harness, "Here");
+    harness.run_steps(3);
+    assert!(exists(&harness, " 100"));
+    assert!(!exists(&harness, "Game"));
+    assert!(find(&harness, "Here").top() < button.top());
+}

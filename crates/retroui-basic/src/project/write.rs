@@ -60,9 +60,7 @@ impl Unit {
             }
             let _ = writeln!(file, "{indent}Begin {} {name}", object.class.name());
             write_properties(file, &format!("{indent}  "), object);
-            if object.class.is_container() {
-                self.write_controls(file, index, &format!("{indent}  "));
-            }
+            self.write_controls(file, index, &format!("{indent}  "));
             let _ = writeln!(file, "{indent}End");
         }
     }

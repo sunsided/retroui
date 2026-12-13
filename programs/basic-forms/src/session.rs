@@ -10,7 +10,7 @@ use retroui_basic::{
 
 use crate::{
     dialog::Dialog,
-    form::{self, View},
+    form::{self, View, menu_bar},
     timers::Timers,
 };
 
@@ -201,7 +201,8 @@ impl Session {
 
         if window != *last {
             *last = window;
-            for (property, length) in [(Property::Width, window.x), (Property::Height, window.y)] {
+            let height = window.y - bar_height(&self.machine, form);
+            for (property, length) in [(Property::Width, window.x), (Property::Height, height)] {
                 // Windows are never too large for a form.
                 let _ = self.machine.set(form, property, Value::Single(length));
             }
@@ -277,9 +278,19 @@ pub fn border(form: &Object) -> Border {
     }
 }
 
-/// The size of a form without its frame.
+/// The size of the window of a form without its frame. The menu bar is no part of the form.
 fn size(machine: &Machine, form: u32) -> Vec2 {
-    let form = &machine.objects()[form as usize];
+    let object = &machine.objects()[form as usize];
+    let height = object.number(Property::Height) + bar_height(machine, form);
 
-    vec2(form.number(Property::Width), form.number(Property::Height))
+    vec2(object.number(Property::Width), height)
+}
+
+/// The height of the menu bar of a form, which is 0 without one.
+fn bar_height(machine: &Machine, form: u32) -> f32 {
+    if menu_bar::is_shown(machine, form) {
+        menu_bar::HEIGHT
+    } else {
+        0.0
+    }
 }

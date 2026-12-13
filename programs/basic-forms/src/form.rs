@@ -3,6 +3,7 @@
 mod combo_box;
 mod keys;
 mod label;
+pub mod menu_bar;
 mod scroll_bar;
 pub mod still;
 
@@ -50,9 +51,10 @@ struct Surroundings {
 /// Draws a form in the window and tells the machine what the user does, unless the form `is_blocked`.
 pub fn show(machine: &mut Machine, form: u32, view: &mut View, is_blocked: bool, ui: &mut Ui) {
     let background = color(&machine.objects()[form as usize], Property::BackColor);
-    ui.fill(ui.client(), background);
+    let workspace = menu_bar::show(machine, form, is_blocked, ui);
+    ui.fill(workspace, background);
     let clicks = ui
-        .area(Area::new(("form", form), ui.client(), Role::Group, "Form"))
+        .area(Area::new(("form", form), workspace, Role::Group, "Form"))
         .clicks;
     if !is_blocked {
         pass_on(machine, form, clicked(clicks));
@@ -61,7 +63,7 @@ pub fn show(machine: &mut Machine, form: u32, view: &mut View, is_blocked: bool,
 
     // Containers are in front of what they contain.
     let mut known = vec![Surroundings {
-        origin: Vec2::ZERO,
+        origin: workspace.min.to_vec2(),
         is_visible: true,
         is_enabled: true,
     }];
@@ -77,7 +79,7 @@ pub fn show(machine: &mut Machine, form: u32, view: &mut View, is_blocked: bool,
             is_visible,
             is_enabled,
         });
-        if object.class == Class::Timer || !is_visible {
+        if matches!(object.class, Class::Timer | Class::Menu) || !is_visible {
             continue;
         }
 
@@ -180,7 +182,7 @@ fn control(ui: &mut Ui, index: u32, rect: Rect, object: &Object, view: &mut View
         Class::HScrollBar | Class::VScrollBar => {
             scroll_bar::show(ui, index, rect, object, &mut view.grip)
         }
-        Class::Form | Class::Timer => Vec::new(),
+        Class::Form | Class::Timer | Class::Menu => Vec::new(),
     }
 }
 

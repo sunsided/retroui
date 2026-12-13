@@ -1,13 +1,13 @@
 //! A form while it is designed: controls are drawn, moved and resized with the pointer.
 
-use basic_forms::form::{self, still};
+use basic_forms::form::{self, menu_bar, still};
 use retroui_app::{
     Align2, Area, Color, Cursor, Drag, Key, Modifiers, Pixels, Pos2, Rect, Role, Sense,
-    TRANSPARENT, Ui, Vec2, pos2, vec2,
+    TRANSPARENT, Ui, Vec2, vec2,
 };
 use retroui_basic::{
     Item, Object, Value,
-    object::{Class, Property},
+    object::{Class, Event, Property},
 };
 
 use crate::editor::Editor;
@@ -61,13 +61,14 @@ impl Designer {
             editor.select(self.unit, 0);
         }
         self.fit(editor, ui.client().size());
-        self.draw(editor, ui);
+        let workspace = self.show_menus(editor, ui);
+        self.draw(editor, workspace, ui);
 
         let cursor = match editor.tool {
             Some(_) => Cursor::Crosshair,
             None => Cursor::Arrow,
         };
-        let area = Area::new("form", ui.client(), Role::Canvas, "Form Design")
+        let area = Area::new("form", workspace, Role::Canvas, "Form Design")
             .sense(Sense::ClickAndDrag)
             .cursor(cursor);
         let pointer = ui.area(area);
@@ -97,6 +98,24 @@ impl Designer {
         }
     }
 
+    /// Draws the menu bar, if there is one. An entry shows its code. Returns the part of the window that is
+    /// left for the form.
+    fn show_menus(&self, editor: &mut Editor, ui: &mut Ui) -> Rect {
+        let items = &editor.project.units[self.unit].items;
+        if !has_menus(items) {
+            return ui.client();
+        }
+
+        let objects: Vec<_> = (0..).zip(items.iter().map(|item| &item.object)).collect();
+        let (workspace, chosen) = ui.menu_bar(&menu_bar::menus(0, &objects));
+        if let Some(entry) = chosen {
+            editor.select(self.unit, entry as usize);
+            editor.open_handler(Event::Click);
+        }
+
+        workspace
+    }
+
     /// The places of all objects, beginning with the form.
     fn items(&self, editor: &Editor) -> Vec<Rect> {
         places(&editor.project.units[self.unit].items)
@@ -104,11 +123,16 @@ impl Designer {
 
     /// Keeps window and form at the same size. The last one that changes it decides.
     fn fit(&mut self, editor: &mut Editor, window: Vec2) {
-        let form = &mut editor.project.units[self.unit].items[0].object;
-        let size = size(form);
+        let items = &mut editor.project.units[self.unit].items;
+        let size = size(items);
+        let bar = bar_height(items);
+        let form = &mut items[0].object;
 
         if window != self.size {
-            for (property, length) in [(Property::Width, window.x), (Property::Height, window.y)] {
+            for (property, length) in [
+                (Property::Width, window.x),
+                (Property::Height, window.y - bar),
+            ] {
                 // Windows are never too large for a form.
                 let _ = form.set(property, Value::Single(length));
             }
@@ -120,17 +144,20 @@ impl Designer {
     }
 
     /// Draws the form with its grid, its controls and the marks around the selected one.
-    fn draw(&self, editor: &Editor, ui: &mut Ui) {
+    fn draw(&self, editor: &Editor, workspace: Rect, ui: &mut Ui) {
         let items = &editor.project.units[self.unit].items;
         ui.fill(
-            ui.client(),
+            workspace,
             form::color(&items[0].object, Property::BackColor),
         );
-        draw_grid(ui);
+        draw_grid(workspace, ui);
 
         let places = places(items);
         for (index, (item, rect)) in items.iter().zip(&places).enumerate().skip(1) {
             let rect = *rect;
+            if !item.object.class.has_place() {
+                continue;
+            }
             if item.object.class == Class::Timer {
                 ui.bevel(rect, 1, false);
                 ui.text(rect.center(), Align2::CENTER_CENTER, "T", Color::BLACK);
@@ -145,6 +172,7 @@ impl Designer {
         if selected.unit == self.unit
             && selected.item > 0
             && let Some(rect) = places.get(selected.item)
+            && items[selected.item].object.class.has_place()
         {
             for (_, center) in handles(*rect) {
                 let square = Rect::from_center_size(center, Vec2::splat(2.0 * HANDLE));
@@ -156,7 +184,7 @@ impl Designer {
     /// What the pointer gets hold of.
     fn grab(&self, editor: &Editor, origin: Pos2) -> Held {
         if let Some(class) = editor.tool {
-            return Held::New(class, snapped(origin));
+            return Held::New(class, self.snapped(editor, origin));
         }
 
         if let Some(edges) = self.edges_at(editor, origin) {
@@ -172,7 +200,12 @@ impl Designer {
         let selected = editor.selection;
         let item = editor.item()?;
         // Timers have no size.
-        if selected.unit != self.unit || selected.item == 0 || item.object.class == Class::Timer {
+        let class = item.object.class;
+        if selected.unit != self.unit
+            || selected.item == 0
+            || class == Class::Timer
+            || !class.has_place()
+        {
             return None;
         }
 
@@ -200,20 +233,27 @@ impl Designer {
                 }
             }
             Held::Control(offset) if editor.selection.item > 0 => {
-                let corner = snapped(position - offset) - self.origin(editor);
+                let corner = self.snapped(editor, position - offset) - self.origin(editor);
                 if let Some(item) = editor.item_mut() {
                     change(&mut item.object, Property::Left, corner.x);
                     change(&mut item.object, Property::Top, corner.y);
                 }
             }
             Held::Edges(edges) => {
-                let position = snapped(position) - self.origin(editor);
+                let position = self.snapped(editor, position) - self.origin(editor);
                 if let Some(item) = editor.item_mut() {
                     resize(&mut item.object, edges, position);
                 }
             }
             Held::Control(_) => {}
         }
+    }
+
+    /// The nearest point where a control can be.
+    fn snapped(&self, editor: &Editor, position: Pos2) -> Pos2 {
+        let bar = vec2(0.0, bar_height(&editor.project.units[self.unit].items));
+
+        ((position - bar) / GRID).round() * GRID + bar
     }
 
     /// The corner from which the place of the selected control counts.
@@ -242,7 +282,8 @@ impl Designer {
     fn click(&self, editor: &mut Editor, position: Option<Pos2>, is_double: bool) {
         if let (Some(class), Some(position)) = (editor.tool, position) {
             editor.select(self.unit, 0);
-            self.add(editor, class, snapped(position));
+            let corner = self.snapped(editor, position);
+            self.add(editor, class, corner);
             editor.tool = None;
         } else if is_double && let Some(item) = editor.item() {
             editor.open_handler(item.object.class.main_event());
@@ -251,8 +292,8 @@ impl Designer {
 }
 
 /// Draws the points where controls can be.
-fn draw_grid(ui: &mut Ui) {
-    let size = ui.client().size();
+fn draw_grid(workspace: Rect, ui: &mut Ui) {
+    let size = workspace.size();
     let step = f32::from(PATTERN);
     let along = |length: f32| {
         (0..u8::MAX)
@@ -260,7 +301,7 @@ fn draw_grid(ui: &mut Ui) {
             .take_while(move |place| *place < length)
     };
     let corners: Vec<_> = along(size.y)
-        .flat_map(|top| along(size.x).map(move |left| pos2(left, top)))
+        .flat_map(|top| along(size.x).map(move |left| workspace.min + vec2(left, top)))
         .collect();
 
     ui.images("grid", &corners, || {
@@ -275,14 +316,16 @@ fn draw_grid(ui: &mut Ui) {
     });
 }
 
-/// Where all objects are drawn, beginning with the form. Containers are in front of their controls.
+/// Where all objects are drawn, beginning with the form. Menus are nowhere.
 fn places(items: &[Item]) -> Vec<Rect> {
     let mut places: Vec<Rect> = Vec::new();
     for (index, item) in items.iter().enumerate() {
         let mut rect = place(&item.object);
-        if index > 0
-            && let Some(parent) = places.get(item.object.parent as usize)
-        {
+        if index == 0 {
+            rect = rect.translate(vec2(0.0, bar_height(items)));
+        } else if !item.object.class.has_place() {
+            rect = Rect::NOTHING;
+        } else if let Some(parent) = places.get(item.object.parent as usize) {
             rect = rect.translate(parent.min.to_vec2());
         }
         places.push(rect);
@@ -302,14 +345,28 @@ fn place(object: &Object) -> Rect {
     }
 }
 
-/// The size of a form.
-pub fn size(form: &Object) -> Vec2 {
-    vec2(form.number(Property::Width), form.number(Property::Height))
+/// The size of the window of a form.
+pub fn size(items: &[Item]) -> Vec2 {
+    let form = &items[0].object;
+
+    vec2(
+        form.number(Property::Width),
+        form.number(Property::Height) + bar_height(items),
+    )
 }
 
-/// The nearest point where a control can be.
-fn snapped(position: Pos2) -> Pos2 {
-    (position / GRID).round() * GRID
+/// Whether a form has a menu bar.
+fn has_menus(items: &[Item]) -> bool {
+    items.iter().any(|item| item.object.class == Class::Menu)
+}
+
+/// The height of its menu bar.
+fn bar_height(items: &[Item]) -> f32 {
+    if has_menus(items) {
+        menu_bar::HEIGHT
+    } else {
+        0.0
+    }
 }
 
 /// The topmost object at a place, if that is none but the form. The squares around the selected one are not

@@ -664,3 +664,44 @@ fn wrong_arrays() {
     assert_eq!(problem("Form1(0).Same(0) = 1"), "No array: Form1");
     assert_eq!(problem("Load Same"), "Subscript missing");
 }
+
+/// Menus consist of titles and entries. New ones come after those that were designed.
+#[test]
+fn menus() {
+    let form = |inside: &str| format!("Begin Form Form1\n{inside}\nEnd\n");
+    let menu = "Begin Menu File\nCaption = \"&File\"\nBegin Menu Recent\nIndex = 0\nEnd\n\
+                Begin Menu Quit\nChecked = True\nEnd\nEnd";
+    let code = "Sub Form_Load ()\nLoad Recent(1)\nQuit.Checked = Not Quit.Checked: ? Quit.Checked\nEnd Sub\n\
+                Sub Recent_Click (Index As Integer)\n? Index\nEnd Sub";
+    let project = Project::parse(&(form(menu) + code)).unwrap();
+    assert_eq!(
+        Project::parse(&project.to_text()).unwrap().to_text(),
+        project.to_text()
+    );
+
+    let mut machine = Machine::new(project.compile().unwrap());
+    let mut screen = Screen::default();
+    machine.open(0);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    machine.fire(4, Event::Click);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, " 0 \n 1 \n");
+    let parents = machine.objects().iter().map(|object| object.parent);
+    assert_eq!(parents.collect::<Vec<_>>(), [0, 0, 1, 1, 1]);
+    assert_eq!(
+        [1, 2, 3, 4].map(|object| machine.predecessor(object)),
+        [1, 2, 3, 2]
+    );
+
+    for (inside, works) in [
+        ("Begin Menu A\nBegin Menu B\nEnd\nEnd", true),
+        (
+            "Begin Menu A\nBegin Menu B\nBegin Menu C\nEnd\nEnd\nEnd",
+            false,
+        ),
+        ("Begin Menu A\nBegin Label B\nEnd\nEnd", false),
+        ("Begin Frame A\nBegin Menu B\nEnd\nEnd", false),
+    ] {
+        assert_eq!(Project::parse(&form(inside)).is_ok(), works, "{inside}");
+    }
+}

@@ -194,10 +194,12 @@ impl Reader<'_> {
             let (current, begin) = open[open.len() - 1];
             match line {
                 Line::Begin(class, name) => {
-                    if !items[current].object.class.is_container() {
+                    let mut item = control(position, &class, name, &items)?;
+                    let container = &items[current].object;
+                    let is_entry = container.class == Class::Menu && container.parent > 0;
+                    if is_entry || !container.class.can_contain(item.object.class) {
                         return wrong(position, "This control cannot contain others");
                     }
-                    let mut item = control(position, &class, name, &items)?;
                     item.object.parent = u32::try_from(current).unwrap_or(0);
                     open.push((items.len(), position));
                     items.push(item);

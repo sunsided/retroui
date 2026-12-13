@@ -175,6 +175,27 @@ impl Machine {
             && self.forms.is_loaded(object)
     }
 
+    /// The last element of the same control array that was designed. What the program adds comes after it.
+    /// All other objects stand for themselves.
+    #[must_use]
+    pub fn predecessor(&self, object: u32) -> u32 {
+        let Elements {
+            arrays, designed, ..
+        } = &self.elements;
+        if object < *designed {
+            return object;
+        }
+
+        let elements = arrays.iter().map(BTreeMap::values);
+        let mut elements =
+            elements.filter(|elements| elements.clone().any(|other| *other == object));
+        let designed = elements
+            .next()
+            .and_then(|elements| elements.copied().filter(|other| other < designed).max());
+
+        designed.unwrap_or(object)
+    }
+
     /// The number of an element, if an object is one and its procedures want to know that.
     pub(super) fn number(&self, object: u32, event: Event) -> Option<Value> {
         // `Form_Load` and the like have no number.

@@ -25,6 +25,8 @@ pub enum Wish {
     Design(usize),
     /// Show the code of a form or module, and select these characters.
     Code(usize, Option<[usize; 2]>),
+    /// Show the menu editor.
+    Menus,
 }
 
 /// The program that is edited.
@@ -265,6 +267,30 @@ impl Editor {
         }
     }
 
+    /// Moves the selected control behind the next one that has the same container, or in front of the
+    /// previous one.
+    pub fn move_control(&mut self, is_down: bool) {
+        let Selection { unit, item } = self.selection;
+        let items = &mut self.project.units[unit].items;
+        let Some(Object { class, parent, .. }) = items.get(item).map(|item| &item.object) else {
+            return;
+        };
+
+        let is_sibling = |index: &usize| {
+            let other = &items[*index].object;
+            other.class == *class && other.parent == *parent
+        };
+        let other = if is_down {
+            (item + 1..items.len()).find(is_sibling)
+        } else {
+            (1..item).rev().find(is_sibling)
+        };
+        if let Some(other) = other.filter(|_| item > 0) {
+            let item = swap(items, item, other);
+            self.select(unit, item);
+        }
+    }
+
     /// Adds a form or module, and selects it.
     pub fn add_unit(&mut self, is_form: bool) {
         self.selection.item = 0;
@@ -420,6 +446,33 @@ fn remove(items: &mut Vec<Item>, removed: usize) {
     }
 }
 
+/// Exchanges two objects with the same container. All others are sorted so that containers stay in front of
+/// what they contain. Returns the new index of the first one.
+fn swap(items: &mut Vec<Item>, first: usize, second: usize) -> usize {
+    let mut wanted: Vec<_> = (1..items.len()).collect();
+    wanted.swap(first - 1, second - 1);
+    // The old indices in their new order.
+    let mut order = vec![0];
+    let mut at = 0;
+    while let Some(parent) = order.get(at).copied() {
+        let parent_of = |index: usize| items[index].object.parent as usize;
+        let inside = wanted.iter().filter(|index| parent_of(**index) == parent);
+        order.extend(inside.copied());
+        at += 1;
+    }
+
+    let place = |old: usize| order.iter().position(|index| *index == old).unwrap_or(0);
+    let sorted = order.iter().map(|index| {
+        let mut item = items[*index].clone();
+        let parent = place(item.object.parent as usize);
+        item.object.parent = u32::try_from(parent).unwrap_or(0);
+        item
+    });
+    *items = sorted.collect();
+
+    place(first)
+}
+
 /// The number of a line after a single change of the code, unless it is gone.
 fn moved(old: &str, new: &str, line: u32) -> Option<u32> {
     let same = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b);
@@ -457,6 +510,7 @@ const fn prefix(class: Class) -> &'static str {
         Class::ComboBox => "Combo",
         Class::HScrollBar => "HScroll",
         Class::VScrollBar => "VScroll",
+        Class::Menu => "Menu",
     }
 }
 
@@ -582,6 +636,36 @@ mod tests {
             .map(|item| (item.name.as_str(), item.object.parent))
             .collect();
         assert_eq!(seen, [("Form1", 0), ("Frame3", 0), ("Label2", 1)]);
+    }
+
+    /// Menus change places with all their entries.
+    #[test]
+    fn moving_menus() {
+        let mut editor = Editor::default();
+        for parent in [0, 1, 1, 0, 4] {
+            assert!(editor.add_control(Class::Menu, [0.0; 2], parent));
+        }
+        let seen = |editor: &Editor| {
+            let items = &editor.unit().items;
+            let names = items.iter().skip(1).map(|item| {
+                let parent = &items[item.object.parent as usize].name;
+                format!("{parent}/{}", item.name)
+            });
+            names.collect::<Vec<_>>().join(" ")
+        };
+        editor.select(0, 1);
+        editor.move_control(true);
+        assert_eq!(editor.item().unwrap().name, "Menu1");
+        let expected = "Form1/Menu4 Form1/Menu1 Menu4/Menu5 Menu1/Menu2 Menu1/Menu3";
+        assert_eq!(seen(&editor), expected);
+
+        // Nothing is behind the last one.
+        editor.move_control(true);
+        editor.select(0, 5);
+        editor.move_control(false);
+        let expected = "Form1/Menu4 Form1/Menu1 Menu4/Menu5 Menu1/Menu3 Menu1/Menu2";
+        assert_eq!(seen(&editor), expected);
+        assert!(Project::parse(&editor.encode()).is_ok());
     }
 
     /// Procedures for events are added once, and found again however they are written.
