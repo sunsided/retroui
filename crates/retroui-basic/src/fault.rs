@@ -31,6 +31,25 @@ impl Fault {
     /// Too many procedures have called each other.
     pub const STACK: Self = Self(28);
 
+    /// No file is open with this number, or files cannot have it.
+    pub const BAD_FILE_NUMBER: Self = Self(52);
+    /// There is no such file.
+    pub const FILE_NOT_FOUND: Self = Self(53);
+    /// A file is only open for reading, or only for writing.
+    pub const BAD_FILE_MODE: Self = Self(54);
+    /// A file or number is in use already.
+    pub const FILE_OPEN: Self = Self(55);
+    /// A file cannot be read.
+    pub const DEVICE: Self = Self(57);
+    /// A file cannot be written.
+    pub const DISK_FULL: Self = Self(61);
+    /// Everything was read from a file.
+    pub const END_OF_FILE: Self = Self(62);
+    /// The name of a file is not allowed.
+    pub const BAD_FILE_NAME: Self = Self(64);
+    /// Too many files are open.
+    pub const TOO_MANY_FILES: Self = Self(67);
+
     /// A control array has no such element.
     pub const NO_ELEMENT: Self = Self(340);
     /// A control array has this element already.
@@ -61,6 +80,15 @@ impl Fault {
             Self::STRING_SPACE => "Out of string space",
             Self::RESUME => "Resume without error",
             Self::STACK => "Out of stack space",
+            Self::BAD_FILE_NUMBER => "Bad file name or number",
+            Self::FILE_NOT_FOUND => "File not found",
+            Self::BAD_FILE_MODE => "Bad file mode",
+            Self::FILE_OPEN => "File already open",
+            Self::DEVICE => "Device I/O error",
+            Self::DISK_FULL => "Disk full",
+            Self::END_OF_FILE => "Input past end of file",
+            Self::BAD_FILE_NAME => "Bad file name",
+            Self::TOO_MANY_FILES => "Too many files",
             Self::NO_ELEMENT => "Control array element doesn't exist",
             Self::ELEMENT_LOADED => "Control already loaded",
             Self::DESIGNED_ELEMENT => "Can't unload controls created at design time",

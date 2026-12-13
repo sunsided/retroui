@@ -19,6 +19,7 @@
 mod draw;
 mod elements;
 mod execute;
+mod file;
 mod flow;
 mod forms;
 mod function;
@@ -40,6 +41,7 @@ use crate::{
 };
 
 use elements::Elements;
+use file::Files;
 use flow::Frame;
 use forms::Forms;
 use memory::{Memory, Reference};
@@ -66,6 +68,34 @@ pub trait Outside {
     /// with [`Pause::Budget`] and tries again later.
     fn text_width(&mut self, text: &str) -> Option<f32> {
         Some(text.chars().map(|_| 8.0).sum())
+    }
+
+    /// The contents of a file of the program, or `None` if there is none with this name, which is in
+    /// lower case.
+    ///
+    /// # Errors
+    /// The error for the program, if files cannot be used or the name is not allowed.
+    fn read_file(&mut self, name: &str) -> Result<Option<String>, Fault> {
+        let _ = name;
+        Err(Fault::DEVICE)
+    }
+
+    /// Creates or replaces such a file.
+    ///
+    /// # Errors
+    /// The error for the program.
+    fn write_file(&mut self, name: &str, text: &str) -> Result<(), Fault> {
+        let _ = (name, text);
+        Err(Fault::DEVICE)
+    }
+
+    /// Deletes such a file.
+    ///
+    /// # Errors
+    /// The error for the program.
+    fn remove_file(&mut self, name: &str) -> Result<(), Fault> {
+        let _ = name;
+        Err(Fault::DEVICE)
     }
 }
 
@@ -204,6 +234,8 @@ pub struct Machine {
     random: Random,
     /// The line that is printed.
     line: Line,
+    /// The files that are open.
+    files: Files,
     /// What the debugger wants.
     trace: Trace,
 }
@@ -230,6 +262,7 @@ impl Machine {
             fault: Fault(0),
             random: Random::default(),
             line: Line::default(),
+            files: Files::default(),
             trace: Trace::default(),
             image: Rc::new(image),
         }
@@ -390,6 +423,7 @@ impl Machine {
             | Op::DoEvents
             | Op::Stop
             | Op::End
+            | Op::File(_)
             | Op::Show(_)
             | Op::Print(_)
             | Op::PrintColumn(_)
@@ -450,6 +484,7 @@ impl Machine {
             Op::Message | Op::Input => return self.ask(op).map(Some),
             Op::DoEvents => return Ok(Some(self.yield_to_events())),
             Op::Show(form) => return self.show(form),
+            Op::File(action) => self.use_file(action, outside)?,
             Op::Stop => return Ok(Some(Pause::Break(self.current_place()))),
             Op::End => self.stopped = Some(Pause::Ended),
             _ => return self.print(op, outside),

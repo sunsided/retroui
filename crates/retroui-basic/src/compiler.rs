@@ -14,6 +14,7 @@ mod debug;
 mod declare;
 mod drawing;
 mod expression;
+mod file;
 mod object;
 mod scope;
 mod statement;

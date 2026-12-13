@@ -2,7 +2,7 @@
 
 use crate::{
     Kind, Value,
-    image::Shape,
+    image::{Mode, Shape},
     lexer::Word,
     problem::Position,
     value::{Binary, Unary},
@@ -212,6 +212,8 @@ pub enum Action {
     Randomize(Option<Expression>),
     /// `Print`
     Print(PrintTarget, Vec<PrintItem>),
+    /// Something with a file.
+    File(FileStatement),
     /// `Line`, `PSet` or `Circle`
     Draw {
         /// The form or picture box, or `None` for the own form.
@@ -230,6 +232,42 @@ pub enum PrintTarget {
     Debug,
     /// A form or picture box, or `None` for the own form.
     Canvas(Option<Path>),
+    /// The file with this number.
+    File(Expression),
+}
+
+/// A statement about files. Each `number` is that of a file.
+#[derive(Debug)]
+pub enum FileStatement {
+    /// `Open`
+    Open {
+        /// The name of the file.
+        name: Expression,
+        /// What it is for.
+        mode: Mode,
+        /// Its number from now on.
+        number: Expression,
+    },
+    /// `Close`, for all files if there are no numbers.
+    Close(Vec<Expression>),
+    /// `Kill`
+    Kill(Expression),
+    /// `Write`
+    Write {
+        /// The file.
+        number: Expression,
+        /// The values.
+        values: Vec<Expression>,
+    },
+    /// `Input`, or `Line Input`
+    Input {
+        /// The file.
+        number: Expression,
+        /// The variables that get the values.
+        variables: Vec<Path>,
+        /// Whether a whole line is read.
+        is_line: bool,
+    },
 }
 
 /// Something to draw.

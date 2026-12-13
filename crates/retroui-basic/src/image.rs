@@ -12,6 +12,8 @@ use crate::{
 /// Everything a [`Machine`](crate::Machine) needs to run a program.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Image {
+    /// The name that the files of the program have in common. Without one it cannot use any.
+    pub name: String,
     /// The code of all procedures, one after the other. Each one ends with a line and a return.
     pub code: Vec<Op>,
     /// The fixed values in the code.
@@ -241,6 +243,8 @@ pub enum Op {
     },
     /// End the printed line.
     PrintEnd(Printer),
+    /// Do something with a file.
+    File(FileAction),
     /// Pause as at a breakpoint.
     Stop,
     /// End the program.
@@ -254,6 +258,41 @@ pub enum Printer {
     Debug,
     /// A form or picture box, which can be [`SELECTED`].
     Object(u32),
+    /// A file. Operations take its number, in front of everything else that they take.
+    File,
+}
+
+/// What can be done with files. The number of the file comes before everything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileAction {
+    /// Take a name and a number, in this order, and open a file.
+    Open(Mode),
+    /// Take a number and close that file.
+    Close,
+    /// Close all files.
+    CloseAll,
+    /// Take a name and delete that file.
+    Kill,
+    /// Take a value and write it so that [`FileAction::ReadItem`] can read it again.
+    Write {
+        /// Whether no comma comes before it.
+        is_first: bool,
+    },
+    /// Push a value of this type.
+    ReadItem(Kind),
+    /// Push a line.
+    ReadLine,
+}
+
+/// What a file is opened for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    /// Reading.
+    Input,
+    /// Writing it anew.
+    Output,
+    /// Writing behind what is there.
+    Append,
 }
 
 /// Something to draw, with the numbers that it takes. The last one is the colour, or -1 for that of the
@@ -318,6 +357,8 @@ pub enum Function {
     Cos,
     /// `Date$`
     Date,
+    /// `EOF`
+    Eof,
     /// `Err`
     Err,
     /// `Error$`
@@ -328,6 +369,8 @@ pub enum Function {
     Fix,
     /// `Format$`
     Format,
+    /// `FreeFile`
+    FreeFile,
     /// `Hex$`
     Hex,
     /// `InStr`

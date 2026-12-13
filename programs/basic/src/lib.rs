@@ -26,6 +26,7 @@ use retroui_app::{
     MAX_MESSAGE, Menu, Modifiers, Peer, Reply, Response, System, Ui, WindowId,
     dialogs::{MessageBox, Prompt},
     document::{self, Content as _, Document},
+    files::file_name,
     shell::{self, NewProgram},
     vec2,
 };
@@ -328,7 +329,7 @@ impl Basic {
             Action::Switch(window) => self.workshop.switch_to(window),
             Action::Start => self.start(None, system),
             Action::Step(step) => self.start(Some(step), system),
-            Action::End => self.end(),
+            Action::End => self.end(system),
             Action::Break => {
                 if let Some(run) = &mut self.run {
                     run.interrupt();
@@ -403,15 +404,18 @@ impl Basic {
             breakpoints,
             ..
         } = &self.editor;
-        match Run::start(project, breakpoints, step.is_some()) {
+        match Run::start(self.name(), project, breakpoints, step.is_some()) {
             Ok(run) => self.run = run,
             Err(problem) => self.show_problem(&problem, system),
         }
     }
 
     /// Ends the running program at once. If it has failed, the user probably wants to change that line.
-    fn end(&mut self) {
-        let run = self.run.take();
+    fn end(&mut self, system: &mut System) {
+        let mut run = self.run.take();
+        if let Some(run) = &mut run {
+            run.close_files(system);
+        }
 
         if let Some(Place { unit, line }) = run.and_then(|run| run.failed()) {
             self.point_to(unit as usize, line);
@@ -432,13 +436,17 @@ impl Basic {
         }
     }
 
+    /// Name of the project without extension. Empty before it was first saved.
+    fn name(&self) -> &str {
+        let name = self.document.name().unwrap_or_default();
+
+        name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+    }
+
     /// Asks how to call the program file.
     fn ask_name(&mut self, system: &mut System) {
-        let name = self.document.name().unwrap_or_default();
-        let name = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-
         self.question = Some(Question::Make);
-        system.open(Prompt::new("Make Program", "Name:", name));
+        system.open(Prompt::new("Make Program", "Name:", self.name()));
     }
 
     /// Lets the desktop make a program file.
@@ -449,7 +457,12 @@ impl Basic {
         // Whoever has no Visual Basic at hand counts the lines of the file.
         let image = Project::parse(&self.editor.encode()).and_then(|project| project.compile());
         let resource = match image {
-            Ok(image) => encode(&image),
+            Ok(mut image) => {
+                // The desktop only lets it use files that are named like itself.
+                let file = file_name(&name, "wasm").unwrap_or_default();
+                image.name = file.rsplit_once('.').map_or("", |(stem, _)| stem).into();
+                encode(&image)
+            }
             Err(problem) => return self.tell_text(&problem.to_string(), system),
         };
         // The name and the lengths need some room as well.
@@ -476,7 +489,7 @@ impl Basic {
         };
         match run.advance(&self.watches, system) {
             Some(News::Ended) => {
-                self.end();
+                self.end(system);
                 system.repaint_after(0.0);
             }
             Some(News::Failed(message)) => self.tell(message, system),
@@ -578,7 +591,7 @@ impl Application for Basic {
     }
 
     fn on_close(&mut self, system: &mut System) -> Closing {
-        self.run = None;
+        self.end(system);
 
         self.document.on_close(&mut self.editor, system)
     }

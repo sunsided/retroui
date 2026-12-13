@@ -69,6 +69,7 @@ impl Compiler {
                 .try_for_each(|array| self.resize(array, *preserve)),
             Action::Erase(arrays) => arrays.iter().try_for_each(|array| self.erase(array)),
             Action::Print(target, items) => self.print(position, target, items),
+            Action::File(statement) => self.file(statement),
             Action::Draw {
                 canvas,
                 drawing,

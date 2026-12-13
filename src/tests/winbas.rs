@@ -242,3 +242,31 @@ fn several_forms() {
     assert!(exists(&harness, "Back"));
     assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
 }
+
+/// The files of a program carry its name, inside of Visual Basic as well as on its own. They are
+/// written even if the user ends it.
+#[test]
+fn files_of_programs() {
+    let mut harness = open(
+        "Begin Form Form1\nEnd\nSub Form_Load ()\nOpen \"a.txt\" For Output As 1\n\
+         Print #1, \"saved\"\nEnd Sub",
+    );
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    press(&mut harness, Modifiers::ALT, Key::R);
+    press(&mut harness, Modifiers::NONE, Key::E);
+    assert_eq!(
+        storage::read("winbas.demo.a.txt"),
+        Ok(Some("saved\n".into()))
+    );
+
+    press(&mut harness, Modifiers::ALT, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::K);
+    harness.event(Event::Text(" Chess ".into()));
+    harness.run_steps(3);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    harness.run_steps(5);
+    assert_eq!(storage::applications(), ["Chess.wasm"]);
+    press(&mut harness, Modifiers::CTRL, Key::F4);
+    harness.run_steps(3);
+    assert_eq!(storage::read("Chess.a.txt"), Ok(Some("saved\n".into())));
+}

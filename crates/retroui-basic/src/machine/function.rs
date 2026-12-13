@@ -25,6 +25,11 @@ impl Machine {
 
         match function {
             Function::Err => Ok(Value::Integer(self.fault.0)),
+            Function::Eof => {
+                let number = arguments.first().ok_or(Fault::ILLEGAL_CALL)?;
+                Ok(Value::flag(self.is_at_end(number)?))
+            }
+            Function::FreeFile => Ok(Value::Integer(self.free_file()?.into())),
             Function::Error => {
                 let fault = match arguments.first() {
                     Some(number) => i16::try_from(number.to_long()?).map_or(Fault(0), Fault),

@@ -14,14 +14,14 @@ const ZONE: usize = 14;
 #[derive(Default)]
 pub struct Line {
     /// What was not shown yet.
-    text: String,
+    pub text: String,
     /// How many characters the line has so far, also those that were shown already.
-    column: usize,
+    pub column: usize,
 }
 
 impl Line {
     /// Adds a text, which may contain line breaks.
-    fn add(&mut self, text: &str) {
+    pub fn add(&mut self, text: &str) {
         self.text.push_str(text);
         self.column = match text.rsplit_once('\n') {
             Some((_, last)) => last.chars().count(),
@@ -53,65 +53,60 @@ impl Machine {
         else {
             return Ok(None);
         };
-        let Printer::Object(object) = printer else {
-            return self.print_line(op, outside).map(|()| None);
-        };
-
-        if object != SELECTED && self.is_loading(object)? {
+        if let Printer::Object(object) = printer {
+            if object != SELECTED && self.is_loading(object)? {
+                return Ok(None);
+            }
+            if !self.print_on(object, op, outside)? {
+                self.next -= 1;
+                return Ok(Some(Pause::Budget));
+            }
             return Ok(None);
         }
-        if !self.print_on(object, op, outside)? {
-            self.next -= 1;
-            return Ok(Some(Pause::Budget));
+
+        self.charge(FUNCTION_COST);
+        let operand = match op {
+            Op::Print(_) | Op::PrintSpace { .. } => Some(self.pop()),
+            _ => None,
+        };
+        if printer == Printer::File {
+            return self
+                .write(|column| added(op, operand.as_ref(), column))
+                .map(|()| None);
         }
 
-        Ok(None)
-    }
-
-    /// The same for the line that the debugger shows.
-    fn print_line(&mut self, op: Op, outside: &mut dyn Outside) -> Result<(), Fault> {
-        match op {
-            Op::Print(_) => {
-                let value = self.pop();
-                self.charge(FUNCTION_COST);
-                self.charge_text(&value);
-                self.line.add(&shown(&value));
-            }
-            Op::PrintColumn(_) => {
-                let missing = ZONE - self.line.column % ZONE;
-                self.line.add(&" ".repeat(missing));
-            }
-            Op::PrintSpace { is_column, .. } => {
-                let count = usize::try_from(self.pop_long()?).map_err(|_| Fault::ILLEGAL_CALL)?;
-                if count > MAX_TEXT {
-                    return Err(Fault::ILLEGAL_CALL);
-                }
-                self.charge(count / 16);
-                self.print_space(count, is_column);
-            }
-            _ => self.line.add("\n"),
-        }
-
+        let text = added(op, operand.as_ref(), self.line.column)?;
+        self.charge(text.len() / 8);
+        self.line.add(&text);
         if matches!(op, Op::PrintEnd(_)) || self.line.text.len() > MAX_TEXT {
             self.line.flush(outside);
         }
 
-        Ok(())
+        Ok(None)
     }
+}
 
-    /// Prints spaces, or goes to a column. If the line is longer already, that is in the next one.
-    fn print_space(&mut self, count: usize, is_column: bool) {
-        if !is_column {
-            self.line.add(&" ".repeat(count));
-            return;
-        }
+/// What an operation adds to a line that has so many characters already.
+fn added(op: Op, operand: Option<&Value>, column: usize) -> Result<String, Fault> {
+    Ok(match (op, operand) {
+        (Op::Print(_), Some(value)) => shown(value),
+        (Op::PrintColumn(_), _) => " ".repeat(ZONE - column % ZONE),
+        (Op::PrintSpace { is_column, .. }, Some(count)) => {
+            let count = usize::try_from(count.to_long()?).map_err(|_| Fault::ILLEGAL_CALL)?;
+            if count > MAX_TEXT {
+                return Err(Fault::ILLEGAL_CALL);
+            }
 
-        let target = count.saturating_sub(1);
-        if target < self.line.column {
-            self.line.add("\n");
+            let target = count.saturating_sub(1);
+            match is_column {
+                false => " ".repeat(count),
+                // The line is longer already.
+                true if target < column => format!("\n{}", " ".repeat(target)),
+                true => " ".repeat(target - column),
+            }
         }
-        self.line.add(&" ".repeat(target - self.line.column));
-    }
+        _ => "\n".into(),
+    })
 }
 
 /// How a value is printed: numbers have room for a sign in front, and a space behind.

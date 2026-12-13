@@ -58,6 +58,12 @@ impl Compiler {
                     selected: None,
                 });
             }
+            PrintTarget::File(number) => {
+                return Ok(Output {
+                    printer: Printer::File,
+                    selected: Some(self.file_number(number)?),
+                });
+            }
             PrintTarget::Canvas(canvas) => canvas.as_ref(),
         };
 

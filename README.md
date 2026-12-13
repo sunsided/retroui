@@ -139,6 +139,10 @@ properties, and a caption of `-` is a line.
 Programs draw on forms and picture boxes with `Line`, `Circle`, `PSet` and `Print`. Everything stays until
 `Cls`, and too many figures are an error like too many lines in a list.
 
+`Open`, `Print #`, `Write #`, `Input #`, `Line Input #` and `Kill` use files of text. Each program has its
+own: `scores.txt` of `chess.wasm` is `chess.scores.txt` in the data folder, and `winbas.chess.scores.txt`
+while Visual Basic runs the project `chess`. So a module that gets another name no longer finds them.
+
 The language is a subset of that of Visual Basic 1.0, see `crates/retroui-basic`.
 
 ### Calls

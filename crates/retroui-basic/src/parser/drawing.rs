@@ -23,6 +23,13 @@ impl Parser {
 
         let canvas = Some(path).filter(|path| !path.parts.is_empty());
         Ok(Some(match &*method {
+            "print" if canvas.is_none() && self.is_symbol("#") => {
+                let file = PrintTarget::File(self.file_number()?);
+                if !self.is_at_end() {
+                    self.expect_symbol(",")?;
+                }
+                Action::Print(file, self.print_items()?)
+            }
             "print" => Action::Print(PrintTarget::Canvas(canvas), self.print_items()?),
             "line" => self.line(canvas)?,
             "pset" => {

@@ -3,6 +3,7 @@
 mod declaration;
 mod drawing;
 mod expression;
+mod file;
 mod statement;
 
 use crate::{

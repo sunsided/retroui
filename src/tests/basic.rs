@@ -14,7 +14,8 @@ const ERROR: &str = "Application Error - DEMO.WASM";
 pub fn compile(text: &str) -> Vec<u8> {
     let project = Project::parse(text).unwrap_or_else(|problem| panic!("{problem}\n{text}"));
     let image = project.compile();
-    let image = image.unwrap_or_else(|problem| panic!("{problem}\n{text}"));
+    let mut image = image.unwrap_or_else(|problem| panic!("{problem}\n{text}"));
+    image.name = "demo".into();
 
     attach(&runtime(), &encode(&image))
 }
@@ -454,4 +455,51 @@ fn full_drawings_are_drawn() {
         assert!(!exists(&harness, ERROR), "{figure}");
         assert!(exists(&harness, "Full"), "{figure}");
     }
+}
+
+/// A program has files of its own, which other programs do not see. They are also written if it fails
+/// or ends without closing them, and nothing else can be reached.
+#[test]
+fn files() {
+    storage::write("other.txt", "secret").unwrap();
+    let mut harness = run(&with_button(
+        "Open \"Scores.txt\" For Append As 1\nPrint #1, \"more\"\nClose\n\
+         Open \"scores.txt\" For Input As 1\nWhile Not EOF(1)\nLine Input #1, t$\nn = n + 1\nWend\n\
+         Label1 = t$ & n\nOpen \"log.txt\" For Output As 2\nPrint #2, \"open\";",
+    ));
+    click_on(&mut harness, "Go");
+    assert!(exists(&harness, "more1"));
+    assert_eq!(storage::read("demo.log.txt"), Ok(None));
+    click_on(&mut harness, "Go");
+    assert!(exists(
+        &harness,
+        "Run-time error 55: File already open (Line 18)"
+    ));
+    assert_eq!(storage::read("demo.log.txt"), Ok(Some("open".into())));
+
+    let mut harness = run(&with_button(
+        "On Error Resume Next\nOpen \"../other.txt\" For Input As 1\nt$ = Str$(Err)\n\
+         Open \"\" For Output As 1\nt$ = t$ & Err\nOpen \"other.txt\" For Input As 1\n\
+         Label1 = t$ & Str$(Err)\nOpen \"log.txt\" For Output As 1\nPrint #1, \"end\";\nEnd",
+    ));
+    click_on(&mut harness, "Go");
+    harness.run_steps(3);
+    assert!(!exists(&harness, "Demo"));
+    assert_eq!(storage::read("demo.log.txt"), Ok(Some("end".into())));
+    assert_eq!(storage::read("other.txt"), Ok(Some("secret".into())));
+}
+
+/// Files that are as large as they can be are still written and read within the limits.
+#[test]
+fn large_files() {
+    let mut harness = run(&with_button(
+        "For i = 1 To 8\nOpen \"f\" & i For Output As i\nt$ = String$(32000, \"x\")\n\
+         Print #i, t$\nNext\nClose\n\
+         For i = 1 To 8\nOpen \"f\" & i For Input As i\nLine Input #i, t$\nn = n + Len(t$)\nNext\n\
+         Label1 = \"\" & n",
+    ));
+    click_on(&mut harness, "Go");
+    harness.run_steps(40);
+    assert!(exists(&harness, "256000"));
+    assert!(!exists(&harness, ERROR));
 }

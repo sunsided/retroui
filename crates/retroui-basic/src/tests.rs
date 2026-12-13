@@ -1,6 +1,7 @@
 //! Runs whole programs.
 
 mod drawing;
+mod files;
 mod forms;
 
 use std::collections::BTreeSet;

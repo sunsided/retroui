@@ -91,17 +91,20 @@ pub enum News {
 }
 
 impl Run {
-    /// Compiles a program and opens its first form. It pauses in front of its first statement if
+    /// Compiles the program of a project with this name and opens its first form. It pauses in front of its first statement if
     /// `is_stepping`.
     ///
     /// # Errors
     /// Describes the first problem in the code.
     pub fn start(
+        name: &str,
         project: &Project,
         breakpoints: &BTreeSet<Place>,
         is_stepping: bool,
     ) -> Result<Option<Self>, Problem> {
-        let (image, debugger) = project.compile_for_debugger()?;
+        let (mut image, debugger) = project.compile_for_debugger()?;
+        // Visual Basic may only use files that are named like itself.
+        image.name = format!("winbas.{}", if name.is_empty() { "untitled" } else { name });
         let Some(mut session) = Session::new(image) else {
             return Ok(None);
         };
@@ -122,6 +125,12 @@ impl Run {
             watched: Vec::new(),
             is_closed: false,
         }))
+    }
+
+    /// Writes what is not in the files of the program yet. It has to be over after that.
+    pub fn close_files(&mut self, system: &mut System) {
+        // The user wants it to end in any case.
+        let _ = self.session.close_files(system);
     }
 
     /// Opens the Immediate window at the bottom, and the form in front of it.

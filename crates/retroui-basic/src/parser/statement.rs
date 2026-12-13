@@ -85,7 +85,9 @@ impl Parser {
             (Token::Literal(Value::Integer(number)), _) => number.to_string(),
             (Token::Literal(Value::Long(number)), _) => number.to_string(),
             // These are statements without anything else.
-            (Token::Word(word), Token::Symbol(":")) if matches!(&*word.key, "print" | "cls") => {
+            (Token::Word(word), Token::Symbol(":"))
+                if matches!(&*word.key, "print" | "cls" | "close") =>
+            {
                 return None;
             }
             (Token::Word(word), Token::Symbol(":")) if !super::is_reserved(word) => {
@@ -121,6 +123,8 @@ impl Parser {
         self.operators = 0;
 
         let action = if let Some(action) = self.declaration_statement()? {
+            action
+        } else if let Some(action) = self.file_statement()? {
             action
         } else if let Some(action) = self.keyword_statement()? {
             action

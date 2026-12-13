@@ -208,6 +208,21 @@ impl Compiler {
         Ok(())
     }
 
+    /// Lets a variable have the value that `push` adds, which gets to know the type.
+    pub fn assign_with(
+        &mut self,
+        path: &Path,
+        push: impl FnOnce(&mut Self, Kind) -> Result<(), Wrong>,
+    ) -> Result<(), Wrong> {
+        let variable = self.variable_or_new(path)?;
+        let target = self.locate(path, variable)?;
+        let kind = plain(path.position, &target)?;
+        push(self, kind)?;
+        self.store(&target);
+
+        Ok(())
+    }
+
     /// Stores the last value, which has the right type.
     fn store(&mut self, target: &Target) {
         self.emit(match target {

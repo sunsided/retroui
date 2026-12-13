@@ -32,13 +32,14 @@ const SAME: Option<Kind> = None;
 type Entry = (&'static str, Function, &'static [Need], usize, Option<Kind>);
 
 /// All functions that only compute.
-const FUNCTIONS: [Entry; 38] = [
+const FUNCTIONS: [Entry; 40] = [
     ("abs", Function::Abs, &[Need::Number], 1, SAME),
     ("asc", Function::Asc, &[TEXT], 1, Some(Kind::Long)),
     ("atn", Function::Atn, &[DOUBLE], 1, Some(Kind::Double)),
     ("chr", Function::Chr, &[LONG], 1, Some(Kind::Text)),
     ("cos", Function::Cos, &[DOUBLE], 1, Some(Kind::Double)),
     ("date", Function::Date, &[], 0, Some(Kind::Text)),
+    ("eof", Function::Eof, &[LONG], 1, Some(Kind::Integer)),
     ("err", Function::Err, &[], 0, Some(Kind::Integer)),
     ("error", Function::Error, &[LONG], 0, Some(Kind::Text)),
     ("exp", Function::Exp, &[DOUBLE], 1, Some(Kind::Double)),
@@ -50,6 +51,7 @@ const FUNCTIONS: [Entry; 38] = [
         1,
         Some(Kind::Text),
     ),
+    ("freefile", Function::FreeFile, &[], 0, Some(Kind::Integer)),
     ("hex", Function::Hex, &[Need::Number], 1, Some(Kind::Text)),
     (
         "instr",

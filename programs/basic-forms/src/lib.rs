@@ -172,8 +172,10 @@ impl Player {
     }
 }
 
-/// Closes all windows of a program.
-fn end(session: &Session, system: &mut System) {
+/// Closes all files and windows of a program.
+fn end(session: &mut Session, system: &mut System) {
+    // There is no window left for a message.
+    let _ = session.close_files(system);
     for form in session.windows() {
         system.dismiss(form);
     }
@@ -236,7 +238,7 @@ impl Application for Player {
 
         let is_stuck = shared.borrow_mut().session.close(self.form);
         if is_stuck {
-            end(&shared.borrow().session, system);
+            end(&mut shared.borrow_mut().session, system);
         } else {
             // A minimized window is not drawn.
             self.advance(system);
