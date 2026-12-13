@@ -1753,6 +1753,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mouse"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2607,6 +2614,7 @@ dependencies = [
  "jiff",
  "mastermind",
  "minesweeper",
+ "mouse",
  "notepad",
  "paintbrush",
  "postcard",
@@ -4033,6 +4041,14 @@ name = "winmine"
 version = "0.1.0"
 dependencies = [
  "minesweeper",
+ "retroui-app",
+]
+
+[[package]]
+name = "winmouse"
+version = "0.1.0"
+dependencies = [
+ "mouse",
  "retroui-app",
 ]
 

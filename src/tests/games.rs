@@ -9,6 +9,7 @@ use dungeon::Dungeon;
 use eframe::egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use mastermind::Mastermind;
+use mouse::Mouse;
 use reversi::Reversi;
 use tiles::Tiles;
 
@@ -230,4 +231,58 @@ fn tiles_are_dragged() {
     tests::press(&mut harness, Modifiers::NONE, Key::F2);
     assert_eq!(harness.state().placed(), 0);
     assert!(!tests::exists(&harness, "Tray 1, empty"));
+}
+
+/// The mouse walks by key and towards the held pointer, while the cats come closer by themselves.
+#[test]
+fn mouse_runs_from_cats() {
+    let mut harness = tests::program(Mouse::new(1));
+    let start = harness.state().place();
+    let cats = harness.state().cats().to_vec();
+    assert_eq!(cats.len(), 1);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::ArrowUp);
+    assert_eq!(harness.state().place(), (start.0, start.1 - 1));
+
+    // One step at once, and others after a pause.
+    let field = tests::find(&harness, "Field");
+    let right = field.right_center() - vec2(24.0, 8.0);
+    tests::button(&mut harness, right, true);
+    assert_eq!(harness.state().place(), (start.0 + 1, start.1 - 1));
+    harness.run_steps(15);
+    assert_eq!(harness.state().place(), (start.0 + 2, start.1 - 1));
+    tests::button(&mut harness, right, false);
+    harness.run_steps(15);
+    assert_eq!(harness.state().place(), (start.0 + 2, start.1 - 1));
+
+    harness.run_steps(40);
+    assert_ne!(harness.state().cats(), cats);
+    assert!(tests::exists(
+        &harness,
+        "Level: 1     Lives: 3     Cheese: 0"
+    ));
+
+    tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    assert_eq!(harness.state().place(), start);
+}
+
+/// Nothing moves while another window is active.
+#[test]
+fn mouse_rests_in_the_background() {
+    let mut harness = tests::desktop(vec2(1024.0, 768.0));
+    tests::launch(&mut harness, "Mouse");
+    let field = tests::find(&harness, "Field");
+    let picture = |harness: &mut Harness<App>| {
+        harness.run_steps(60);
+        let shapes = harness.output().shapes.iter().map(|shape| &shape.shape);
+        let inside = shapes.filter(|shape| field.contains_rect(shape.visual_bounding_rect()));
+        inside.map(|shape| format!("{shape:?}")).collect::<Vec<_>>()
+    };
+    let first = picture(&mut harness);
+    assert_ne!(picture(&mut harness), first);
+
+    // The Task List opens above the desktop.
+    tests::click(&mut harness, pos2(1000.0, 700.0), 2);
+    let resting = picture(&mut harness);
+    assert_eq!(picture(&mut harness), resting);
 }

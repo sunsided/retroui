@@ -46,6 +46,7 @@ clock = { path = "programs/clock" }
 dungeon = { path = "programs/dungeon" }
 mastermind = { path = "programs/mastermind" }
 minesweeper = { path = "programs/minesweeper" }
+mouse = { path = "programs/mouse" }
 notepad = { path = "programs/notepad" }
 paintbrush = { path = "programs/paintbrush" }
 reversi = { path = "programs/reversi" }

@@ -66,6 +66,7 @@ mod tests {
             dungeon::ICON,
             mastermind::ICON,
             minesweeper::ICON,
+            mouse::ICON,
             reversi::ICON,
             notepad::ICON,
             paintbrush::ICON,
