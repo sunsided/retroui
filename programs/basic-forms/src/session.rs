@@ -48,6 +48,11 @@ impl Outside for Desktop<'_, '_> {
             second: time.second,
         }
     }
+
+    fn text_width(&mut self, text: &str) -> Option<f32> {
+        // Without a window it is 0.
+        Some(self.system.text_width(text)).filter(|width| *width > 0.0)
+    }
 }
 
 /// A program with everything around its machine.

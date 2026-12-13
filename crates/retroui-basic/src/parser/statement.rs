@@ -5,7 +5,8 @@ use crate::{
     lexer::Token,
     problem::{Wrong, wrong},
     syntax::{
-        Action, Block, Condition, Exit, Expression, Handler, Label, PrintItem, Statement, Test,
+        Action, Block, Condition, Exit, Expression, Handler, Label, PrintItem, PrintTarget,
+        Statement, Test,
     },
     value::{Binary, Value},
 };
@@ -83,6 +84,10 @@ impl Parser {
         let name = match (self.peek(), self.peek_second()) {
             (Token::Literal(Value::Integer(number)), _) => number.to_string(),
             (Token::Literal(Value::Long(number)), _) => number.to_string(),
+            // These are statements without anything else.
+            (Token::Word(word), Token::Symbol(":")) if matches!(&*word.key, "print" | "cls") => {
+                return None;
+            }
             (Token::Word(word), Token::Symbol(":")) if !super::is_reserved(word) => {
                 word.key.clone()
             }
@@ -172,6 +177,9 @@ impl Parser {
 
     /// Reads an assignment, or a call without `Call`.
     fn plain_statement(&mut self) -> Result<Action, Wrong> {
+        if let Some(action) = self.drawing()? {
+            return Ok(action);
+        }
         let start = self.at;
         let target = self.path()?;
         if self.take_symbol("=") {
@@ -484,8 +492,13 @@ impl Parser {
         self.print()
     }
 
-    /// Reads what follows `Print`.
+    /// Reads what follows `Debug.Print`.
     fn print(&mut self) -> Result<Action, Wrong> {
+        Ok(Action::Print(PrintTarget::Debug, self.print_items()?))
+    }
+
+    /// Reads what follows any `Print`.
+    pub(super) fn print_items(&mut self) -> Result<Vec<PrintItem>, Wrong> {
         let mut items = Vec::new();
 
         while !self.is_at_end() {
@@ -500,6 +513,6 @@ impl Parser {
             }
         }
 
-        Ok(Action::Print(items))
+        Ok(items)
     }
 }

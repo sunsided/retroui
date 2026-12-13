@@ -1,6 +1,6 @@
 //! Forms and controls while the program runs.
 
-use super::{Happening, Machine};
+use super::{Happening, Machine, draw};
 use crate::{
     Fault, Kind, Value,
     image::{Op, Passing, SELECTED},
@@ -43,7 +43,7 @@ pub fn content(object: &Object) -> usize {
         .map(|property| length(object, *property));
     let lines = object.lines.iter().map(|line| LINE_CONTENT + line.len());
 
-    texts.chain(lines).sum()
+    texts.chain(lines).sum::<usize>() + draw::content(object)
 }
 
 /// The same for all objects.
@@ -136,11 +136,21 @@ impl Machine {
         let is_waiting = matches!(event, Event::Resize | Event::Timer)
             && self.events.iter().any(|next| next.is((object, event)));
 
-        if is_known && !is_waiting && self.events.len() < MAX_EVENTS {
+        if !is_known || is_waiting {
+            return;
+        }
+
+        let arguments = arguments.iter().copied().map(Value::Integer).collect();
+        // Of a movement, only its end matters.
+        let is_moving = event == Event::MouseMove;
+        let last = self.events.back_mut().filter(|_| is_moving);
+        if let Some(last) = last.filter(|last| last.is((object, event))) {
+            last.arguments = arguments;
+        } else if self.events.len() < MAX_EVENTS {
             self.events.push_back(Happening {
                 object,
                 event,
-                arguments: arguments.iter().copied().map(Value::Integer).collect(),
+                arguments,
             });
         }
     }
@@ -240,6 +250,7 @@ impl Machine {
                 self.content = content;
             }
             Op::Method(object, method) => self.call_method(object, method)?,
+            Op::Draw(object, figure) => self.draw(object, figure)?,
             _ => self.use_form(op)?,
         }
 
@@ -247,7 +258,7 @@ impl Machine {
     }
 
     /// The object of an operation that has taken everything else already, see [`SELECTED`].
-    fn object(&mut self, object: u32) -> Result<u32, Fault> {
+    pub(super) fn object(&mut self, object: u32) -> Result<u32, Fault> {
         if object == SELECTED {
             self.pop_element()
         } else {
@@ -309,6 +320,7 @@ impl Machine {
                 let freed: usize = lines.iter().map(|line| LINE_CONTENT + line.len()).sum();
                 self.content -= freed;
             }
+            Method::Cls => self.clear_drawing(u32::try_from(object).unwrap_or(0)),
             Method::Hide | Method::Show => {}
         }
 

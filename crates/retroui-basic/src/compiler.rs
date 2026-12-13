@@ -12,6 +12,7 @@ mod builtin;
 mod call;
 mod debug;
 mod declare;
+mod drawing;
 mod expression;
 mod object;
 mod scope;

@@ -1,6 +1,9 @@
 //! Forms and controls: what they are made of and what can happen to them.
 
+mod mark;
 mod properties;
+
+pub use mark::Mark;
 
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -40,6 +43,8 @@ pub enum Class {
     VScrollBar,
     /// A title in the menu bar, or an entry below one.
     Menu,
+    /// An area to draw on, which can contain other controls.
+    PictureBox,
 }
 
 /// Something about an object that has a value.
@@ -57,9 +62,19 @@ pub enum Property {
     Caption,
     /// Whether a menu entry has a check mark.
     Checked,
+    /// Where the next figure begins, counted from the left.
+    CurrentX,
+    /// The same from the top.
+    CurrentY,
+    /// How thick lines are drawn, in pixels.
+    DrawWidth,
     /// Whether it reacts to the user.
     Enabled,
-    /// Colour of the text.
+    /// What circles and boxes are filled with.
+    FillColor,
+    /// Whether they are: 0 if so, or 1.
+    FillStyle,
+    /// Colour of the text, and of figures without another one.
     ForeColor,
     /// Height in pixels, without the frame of a window.
     Height,
@@ -115,6 +130,12 @@ pub enum Event {
     KeyPress,
     /// The form is about to appear.
     Load,
+    /// The button of the mouse went down.
+    MouseDown,
+    /// The mouse has moved, above it or since the button went down there.
+    MouseMove,
+    /// The button that went down there is up again.
+    MouseUp,
     /// The form has another size.
     Resize,
     /// The time is over.
@@ -130,6 +151,8 @@ pub enum Method {
     AddItem,
     /// Remove all lines of a list.
     Clear,
+    /// Remove everything that was drawn.
+    Cls,
     /// Make a form invisible.
     Hide,
     /// Remove a line of a list.
@@ -150,11 +173,14 @@ pub struct Object {
     values: BTreeMap<Property, Value>,
     /// The lines of a list.
     pub lines: Vec<Rc<str>>,
+    /// What the program has drawn on it, from back to front.
+    #[serde(skip)]
+    pub marks: Vec<Mark>,
 }
 
 impl Class {
     /// All of them with their names.
-    const NAMES: [(Self, &'static str); 13] = [
+    const NAMES: [(Self, &'static str); 14] = [
         (Self::Form, "Form"),
         (Self::Label, "Label"),
         (Self::TextBox, "TextBox"),
@@ -166,6 +192,7 @@ impl Class {
         (Self::ComboBox, "ComboBox"),
         (Self::HScrollBar, "HScrollBar"),
         (Self::VScrollBar, "VScrollBar"),
+        (Self::PictureBox, "PictureBox"),
         (Self::Timer, "Timer"),
         (Self::Menu, "Menu"),
     ];
@@ -200,7 +227,13 @@ impl Class {
     /// Whether it is a window or an area with other controls on it.
     #[must_use]
     pub const fn is_container(self) -> bool {
-        matches!(self, Self::Form | Self::Frame)
+        matches!(self, Self::Form | Self::Frame | Self::PictureBox)
+    }
+
+    /// Whether programs can draw on it.
+    #[must_use]
+    pub const fn is_canvas(self) -> bool {
+        matches!(self, Self::Form | Self::PictureBox)
     }
 
     /// Whether it can contain a control of another kind.
@@ -234,6 +267,7 @@ impl Class {
             Self::HScrollBar | Self::VScrollBar => properties::SCROLL_BAR,
             Self::Timer => properties::TIMER,
             Self::Menu => properties::MENU,
+            Self::PictureBox => properties::PICTURE_BOX,
         }
     }
 
@@ -241,7 +275,7 @@ impl Class {
     #[must_use]
     pub const fn main_property(self) -> Option<Property> {
         match self {
-            Self::Form | Self::CommandButton | Self::Menu => None,
+            Self::Form | Self::CommandButton | Self::Menu | Self::PictureBox => None,
             Self::Label | Self::Frame => Some(Property::Caption),
             Self::TextBox | Self::ListBox | Self::ComboBox => Some(Property::Text),
             Self::CheckBox | Self::OptionButton | Self::HScrollBar | Self::VScrollBar => {
@@ -261,6 +295,9 @@ impl Class {
                 Event::KeyDown,
                 Event::KeyPress,
                 Event::Load,
+                Event::MouseDown,
+                Event::MouseMove,
+                Event::MouseUp,
                 Event::Resize,
                 Event::Unload,
             ],
@@ -270,6 +307,13 @@ impl Class {
             Self::TextBox | Self::HScrollBar | Self::VScrollBar => &[Event::Change],
             Self::ComboBox => &[Event::Change, Event::Click],
             Self::CommandButton | Self::CheckBox | Self::Menu => &[Event::Click],
+            Self::PictureBox => &[
+                Event::Click,
+                Event::DblClick,
+                Event::MouseDown,
+                Event::MouseMove,
+                Event::MouseUp,
+            ],
             Self::Timer => &[Event::Timer],
         }
     }
@@ -287,7 +331,8 @@ impl Class {
     #[must_use]
     pub const fn methods(self) -> &'static [Method] {
         match self {
-            Self::Form => &[Method::Hide, Method::Show],
+            Self::Form => &[Method::Cls, Method::Hide, Method::Show],
+            Self::PictureBox => &[Method::Cls],
             Self::ListBox | Self::ComboBox => &[Method::AddItem, Method::Clear, Method::RemoveItem],
             _ => &[],
         }
@@ -301,7 +346,7 @@ impl Class {
             Self::TextBox | Self::ComboBox => (120.0, 22.0),
             Self::CommandButton => (80.0, 26.0),
             Self::CheckBox | Self::OptionButton => (120.0, 18.0),
-            Self::Frame => (160.0, 100.0),
+            Self::Frame | Self::PictureBox => (160.0, 100.0),
             Self::HScrollBar => (120.0, 17.0),
             Self::VScrollBar => (17.0, 120.0),
             Self::ListBox => (120.0, 80.0),
@@ -312,13 +357,18 @@ impl Class {
 
 impl Property {
     /// All of them with their names, and the type of their values.
-    const NAMES: [(Self, &'static str, Kind); 25] = [
+    const NAMES: [(Self, &'static str, Kind); 30] = [
         (Self::Alignment, "Alignment", Kind::Integer),
         (Self::BackColor, "BackColor", Kind::Long),
         (Self::BorderStyle, "BorderStyle", Kind::Integer),
         (Self::Caption, "Caption", Kind::Text),
         (Self::Checked, "Checked", Kind::Integer),
+        (Self::CurrentX, "CurrentX", Kind::Single),
+        (Self::CurrentY, "CurrentY", Kind::Single),
+        (Self::DrawWidth, "DrawWidth", Kind::Integer),
         (Self::Enabled, "Enabled", Kind::Integer),
+        (Self::FillColor, "FillColor", Kind::Long),
+        (Self::FillStyle, "FillStyle", Kind::Integer),
         (Self::ForeColor, "ForeColor", Kind::Long),
         (Self::Height, "Height", Kind::Single),
         (Self::Index, "Index", Kind::Integer),
@@ -372,7 +422,7 @@ impl Property {
     /// Whether it is a colour.
     #[must_use]
     pub const fn is_color(self) -> bool {
-        matches!(self, Self::BackColor | Self::ForeColor)
+        matches!(self, Self::BackColor | Self::FillColor | Self::ForeColor)
     }
 
     /// The type of its values.
@@ -396,7 +446,8 @@ impl Property {
     /// Whether it can be chosen while a form is designed.
     #[must_use]
     pub const fn is_designed(self, class: Class) -> bool {
-        !self.is_computed(class) && !matches!(self, Self::ListIndex)
+        !self.is_computed(class)
+            && !matches!(self, Self::CurrentX | Self::CurrentY | Self::ListIndex)
     }
 
     /// Whether it stays as the form was designed.
@@ -416,6 +467,7 @@ impl Event {
         match self {
             Self::KeyDown => &["KeyCode", "Shift"],
             Self::KeyPress => &["KeyAscii"],
+            Self::MouseDown | Self::MouseMove | Self::MouseUp => &["Button", "Shift", "X", "Y"],
             Self::Unload => &["Cancel"],
             _ => &[],
         }
@@ -431,13 +483,16 @@ impl Event {
     }
 
     /// All of them with their names.
-    const NAMES: [(Self, &'static str); 9] = [
+    const NAMES: [(Self, &'static str); 12] = [
         (Self::Change, "Change"),
         (Self::Click, "Click"),
         (Self::DblClick, "DblClick"),
         (Self::KeyDown, "KeyDown"),
         (Self::KeyPress, "KeyPress"),
         (Self::Load, "Load"),
+        (Self::MouseDown, "MouseDown"),
+        (Self::MouseMove, "MouseMove"),
+        (Self::MouseUp, "MouseUp"),
         (Self::Resize, "Resize"),
         (Self::Timer, "Timer"),
         (Self::Unload, "Unload"),
@@ -471,6 +526,7 @@ impl Method {
         Some(match name {
             "additem" => Self::AddItem,
             "clear" => Self::Clear,
+            "cls" => Self::Cls,
             "hide" => Self::Hide,
             "removeitem" => Self::RemoveItem,
             "show" => Self::Show,
@@ -488,6 +544,7 @@ impl Object {
             parent: 0,
             values: BTreeMap::new(),
             lines: Vec::new(),
+            marks: Vec::new(),
         }
     }
 
@@ -527,7 +584,11 @@ impl Object {
             Property::BorderStyle if self.class == Class::Form => Value::Integer(2),
             Property::Enabled | Property::Visible => Value::flag(true),
             Property::Height => Value::Single(height),
-            Property::LargeChange | Property::SmallChange => Value::Integer(1),
+            Property::BorderStyle if self.class == Class::PictureBox => Value::Integer(1),
+            Property::DrawWidth
+            | Property::FillStyle
+            | Property::LargeChange
+            | Property::SmallChange => Value::Integer(1),
             Property::Index | Property::ListIndex => Value::Integer(-1),
             Property::Max => Value::Integer(i16::MAX),
             Property::Width => Value::Single(width),
@@ -615,11 +676,13 @@ impl Object {
                 f64::from(first)..=f64::from(last)
             }
             Property::Alignment | Property::Style | Property::Value => 0.0..=2.0,
-            Property::LargeChange | Property::SmallChange => 1.0..=f64::from(i16::MAX),
+            Property::DrawWidth | Property::LargeChange | Property::SmallChange => {
+                1.0..=f64::from(i16::MAX)
+            }
             Property::Max | Property::Min => f64::from(i16::MIN)..=f64::from(i16::MAX),
-            Property::BackColor | Property::ForeColor => 0.0..=f64::from(0x00FF_FFFF),
+            color if color.is_color() => 0.0..=f64::from(0x00FF_FFFF),
             Property::BorderStyle if self.class == Class::Form => 1.0..=3.0,
-            Property::BorderStyle => 0.0..=1.0,
+            Property::BorderStyle | Property::FillStyle => 0.0..=1.0,
             Property::Height | Property::Width => 0.0..=MAX_SIZE,
             Property::Index => -1.0..=f64::from(i16::MAX),
             Property::Interval => 0.0..=65535.0,

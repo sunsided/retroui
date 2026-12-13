@@ -1,6 +1,7 @@
 //! Turns tokens into [`syntax`](crate::syntax).
 
 mod declaration;
+mod drawing;
 mod expression;
 mod statement;
 

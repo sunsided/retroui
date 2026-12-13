@@ -7,6 +7,12 @@ pub const FORM: &[P] = &[
     P::BackColor,
     P::BorderStyle,
     P::Caption,
+    P::CurrentX,
+    P::CurrentY,
+    P::DrawWidth,
+    P::FillColor,
+    P::FillStyle,
+    P::ForeColor,
     P::Height,
     P::Tag,
     P::Width,
@@ -135,6 +141,26 @@ pub const SCROLL_BAR: &[P] = &[
 
 /// Those of a timer.
 pub const TIMER: &[P] = &[P::Enabled, P::Index, P::Interval, P::Left, P::Tag, P::Top];
+
+/// Those of a picture box.
+pub const PICTURE_BOX: &[P] = &[
+    P::BackColor,
+    P::BorderStyle,
+    P::CurrentX,
+    P::CurrentY,
+    P::DrawWidth,
+    P::Enabled,
+    P::FillColor,
+    P::FillStyle,
+    P::ForeColor,
+    P::Height,
+    P::Index,
+    P::Left,
+    P::Tag,
+    P::Top,
+    P::Visible,
+    P::Width,
+];
 
 /// Those of a menu.
 pub const MENU: &[P] = &[

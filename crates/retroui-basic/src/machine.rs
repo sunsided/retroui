@@ -16,6 +16,7 @@
 //!     Running --> Ended: End
 //! ```
 
+mod draw;
 mod elements;
 mod execute;
 mod flow;
@@ -60,6 +61,12 @@ pub trait Outside {
 
     /// Date and time where the user is.
     fn time(&mut self) -> Moment;
+
+    /// The width of a text on forms in pixels. Without a window nobody knows it: the program then pauses
+    /// with [`Pause::Budget`] and tries again later.
+    fn text_width(&mut self, text: &str) -> Option<f32> {
+        Some(text.chars().map(|_| 8.0).sum())
+    }
 }
 
 /// Date and time.
@@ -384,10 +391,10 @@ impl Machine {
             | Op::Stop
             | Op::End
             | Op::Show(_)
-            | Op::Print
-            | Op::PrintColumn
+            | Op::Print(_)
+            | Op::PrintColumn(_)
             | Op::PrintSpace { .. }
-            | Op::PrintEnd => return self.interact(op, outside),
+            | Op::PrintEnd(_) => return self.interact(op, outside),
             _ => self.compute(op)?,
         }
 
@@ -409,6 +416,7 @@ impl Machine {
             | Op::GetLine(object)
             | Op::SetLine(object)
             | Op::Method(object, _)
+            | Op::Draw(object, _)
             | Op::Hide(object)
             | Op::LoadForm(object) => {
                 if object != SELECTED && self.is_loading(object)? {
@@ -444,7 +452,7 @@ impl Machine {
             Op::Show(form) => return self.show(form),
             Op::Stop => return Ok(Some(Pause::Break(self.current_place()))),
             Op::End => self.stopped = Some(Pause::Ended),
-            _ => self.print(op, outside)?,
+            _ => return self.print(op, outside),
         }
 
         Ok(None)

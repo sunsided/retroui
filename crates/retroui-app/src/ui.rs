@@ -477,14 +477,6 @@ impl Ui<'_> {
         });
     }
 
-    /// Width of a text in pixels. Its height is [`TEXT_HEIGHT`].
-    pub fn text_width(&mut self, text: &str) -> f32 {
-        match self.request(Request::MeasureText(text)) {
-            Answer::Width(width) => width,
-            _ => 0.0,
-        }
-    }
-
     /// Draws an image with its top left corner at `corner`.
     pub fn image(&mut self, image: &Image, corner: Pos2) {
         self.images(image.key(), &[corner], || image.pixels());

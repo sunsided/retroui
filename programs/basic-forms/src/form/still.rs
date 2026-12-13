@@ -4,7 +4,7 @@
 use retroui_app::{Align2, Color, LINE, Rect, TEXT_HEIGHT, Ui, vec2};
 use retroui_basic::object::{Class, Object, Property};
 
-use super::{color, combo_box, label, scroll_bar, without_mnemonic};
+use super::{color, combo_box, drawing, label, scroll_bar, without_mnemonic};
 
 /// Draws a control with its texts in the colour `ink`.
 pub fn show(ui: &mut Ui, rect: Rect, object: &Object, ink: Color) {
@@ -20,6 +20,13 @@ pub fn show(ui: &mut Ui, rect: Rect, object: &Object, ink: Color) {
         Class::CheckBox => check_box(ui, rect, &caption, object.is(Property::Value), ink),
         Class::OptionButton => option(ui, rect, &caption, object.is(Property::Value), ink),
         Class::Frame => frame(ui, rect, &caption, object, ink),
+        Class::PictureBox => {
+            ui.fill(rect, color(object, Property::BackColor));
+            drawing::show(ui, rect, object);
+            if object.is(Property::BorderStyle) {
+                ui.outline(rect, Color::BLACK);
+            }
+        }
         Class::ComboBox => combo_box(ui, rect, object, ink),
         Class::HScrollBar | Class::VScrollBar => scroll_bar::draw(ui, rect, object, ink, None),
         Class::TextBox => field(ui, rect, object.text(Property::Text).lines(), ink),
@@ -48,7 +55,8 @@ fn option(ui: &mut Ui, rect: Rect, caption: &str, is_chosen: bool, ink: Color) {
     let center = rect.min + vec2(6.5, 8.5);
     ui.circle(center, 5.5, 1.0, ink);
     if is_chosen {
-        ui.circle(center, 1.5, 3.0, ink);
+        // The line is around the radius, so nothing is left of the hole.
+        ui.circle(center, 0.1, 2.9, ink);
     }
 
     let corner = rect.min + vec2(19.0, 0.0);

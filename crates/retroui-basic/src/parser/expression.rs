@@ -204,7 +204,7 @@ impl Parser {
     }
 
     /// Reads an argument, or nothing if it was left out.
-    fn argument(&mut self) -> Result<Expression, Wrong> {
+    pub(super) fn argument(&mut self) -> Result<Expression, Wrong> {
         if self.is_symbol(",") || self.is_symbol(")") || self.is_at_end() {
             return Ok(Expression {
                 position: self.position(),

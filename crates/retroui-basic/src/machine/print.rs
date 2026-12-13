@@ -1,7 +1,11 @@
-//! `Debug.Print`.
+//! `Print`.
 
-use super::{FUNCTION_COST, Machine, Outside};
-use crate::{Fault, MAX_TEXT, Value, image::Op, value::text};
+use super::{FUNCTION_COST, Machine, Outside, Pause};
+use crate::{
+    Fault, MAX_TEXT, Value,
+    image::{Op, Printer, SELECTED},
+    value::text,
+};
 
 /// Width of the columns that a comma leads to.
 const ZONE: usize = 14;
@@ -37,19 +41,47 @@ impl Line {
 impl Machine {
     /// Carries out an operation that prints.
     #[inline(never)]
-    pub(super) fn print(&mut self, op: Op, outside: &mut dyn Outside) -> Result<(), Fault> {
+    pub(super) fn print(
+        &mut self,
+        op: Op,
+        outside: &mut dyn Outside,
+    ) -> Result<Option<Pause>, Fault> {
+        let (Op::Print(printer)
+        | Op::PrintColumn(printer)
+        | Op::PrintSpace { printer, .. }
+        | Op::PrintEnd(printer)) = op
+        else {
+            return Ok(None);
+        };
+        let Printer::Object(object) = printer else {
+            return self.print_line(op, outside).map(|()| None);
+        };
+
+        if object != SELECTED && self.is_loading(object)? {
+            return Ok(None);
+        }
+        if !self.print_on(object, op, outside)? {
+            self.next -= 1;
+            return Ok(Some(Pause::Budget));
+        }
+
+        Ok(None)
+    }
+
+    /// The same for the line that the debugger shows.
+    fn print_line(&mut self, op: Op, outside: &mut dyn Outside) -> Result<(), Fault> {
         match op {
-            Op::Print => {
+            Op::Print(_) => {
                 let value = self.pop();
                 self.charge(FUNCTION_COST);
                 self.charge_text(&value);
                 self.line.add(&shown(&value));
             }
-            Op::PrintColumn => {
+            Op::PrintColumn(_) => {
                 let missing = ZONE - self.line.column % ZONE;
                 self.line.add(&" ".repeat(missing));
             }
-            Op::PrintSpace { is_column } => {
+            Op::PrintSpace { is_column, .. } => {
                 let count = usize::try_from(self.pop_long()?).map_err(|_| Fault::ILLEGAL_CALL)?;
                 if count > MAX_TEXT {
                     return Err(Fault::ILLEGAL_CALL);
@@ -60,7 +92,7 @@ impl Machine {
             _ => self.line.add("\n"),
         }
 
-        if op == Op::PrintEnd || self.line.text.len() > MAX_TEXT {
+        if matches!(op, Op::PrintEnd(_)) || self.line.text.len() > MAX_TEXT {
             self.line.flush(outside);
         }
 
@@ -83,7 +115,7 @@ impl Machine {
 }
 
 /// How a value is printed: numbers have room for a sign in front, and a space behind.
-fn shown(value: &Value) -> String {
+pub fn shown(value: &Value) -> String {
     match value {
         Value::Text(text) => text.to_string(),
         number => format!("{} ", signed(number)),

@@ -17,9 +17,9 @@ use crate::{
 #[derive(Clone, Copy, Debug)]
 pub struct Found {
     /// What it is.
-    control: Control,
+    pub control: Control,
     /// How many names lead to it. There are none for `Caption` alone, which belongs to the form.
-    names: usize,
+    pub names: usize,
 }
 
 /// A value of an object.
@@ -84,7 +84,7 @@ impl Compiler {
     }
 
     /// Adds what finds an element, if an object is one. Returns the object for other operations.
-    fn select_object(&mut self, path: &Path, found: Found) -> Result<u32, Wrong> {
+    pub fn select_object(&mut self, path: &Path, found: Found) -> Result<u32, Wrong> {
         self.element_number(path, found)?;
 
         Ok(match found.control {
@@ -166,7 +166,7 @@ impl Compiler {
     }
 
     /// What an object is.
-    fn class(&self, control: Control) -> Class {
+    pub fn class(&self, control: Control) -> Class {
         self.image.objects[self.origin(control) as usize].class
     }
 
@@ -373,7 +373,7 @@ impl Compiler {
                 self.expression_as(index, Kind::Long)?;
             }
             (Method::RemoveItem, [index]) => self.expression_as(index, Kind::Long)?,
-            (Method::Clear, []) => {}
+            (Method::Clear | Method::Cls, []) => {}
             (Method::Hide, []) => {
                 self.emit(Op::Hide(object));
                 return Ok(());

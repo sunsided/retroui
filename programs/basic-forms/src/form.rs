@@ -1,9 +1,11 @@
 //! Draws forms and passes on what the user does.
 
 mod combo_box;
+mod drawing;
 mod keys;
 mod label;
 pub mod menu_bar;
+mod mouse;
 mod scroll_bar;
 pub mod still;
 
@@ -15,6 +17,7 @@ use retroui_basic::{
     object::{Class, Event, Object, Property},
 };
 
+use mouse::Mouse;
 use scroll_bar::Grip;
 
 /// What belongs to the screen and not to the program.
@@ -27,6 +30,8 @@ pub struct View {
     open: Option<u32>,
     /// The scroll bar that the user holds.
     grip: Option<Grip>,
+    /// What the mouse does on forms and picture boxes.
+    mouse: Mouse,
 }
 
 /// Something the user has done to an object.
@@ -35,6 +40,8 @@ enum Input {
     Set(Property, Value),
     /// An event without any change.
     Fire(Event),
+    /// An event of the mouse with its numbers.
+    Mouse(Event, [i16; 4]),
 }
 
 /// What the containers of a control mean for it.
@@ -53,11 +60,11 @@ pub fn show(machine: &mut Machine, form: u32, view: &mut View, is_blocked: bool,
     let background = color(&machine.objects()[form as usize], Property::BackColor);
     let workspace = menu_bar::show(machine, form, is_blocked, ui);
     ui.fill(workspace, background);
-    let clicks = ui
-        .area(Area::new(("form", form), workspace, Role::Group, "Form"))
-        .clicks;
+    drawing::show(ui, workspace, &machine.objects()[form as usize]);
+    let area = ui.area(Area::new(("form", form), workspace, Role::Group, "Form"));
+    let inputs = view.mouse.follow(form, workspace, &area, ui);
     if !is_blocked {
-        pass_on(machine, form, clicked(clicks));
+        pass_on(machine, form, inputs);
         keys::pass_on(machine, form, ui);
     }
 
@@ -138,6 +145,7 @@ fn pass_on(machine: &mut Machine, object: u32, inputs: Vec<Input>) {
                 let _ = machine.set(object, property, value);
             }
             Input::Fire(event) => machine.fire(object, event),
+            Input::Mouse(event, numbers) => machine.fire_with(object, event, &numbers),
         }
     }
 }
@@ -168,6 +176,11 @@ fn control(ui: &mut Ui, index: u32, rect: Rect, object: &Object, view: &mut View
                 ui.area(Area::new(("text", index), rect, role, &caption))
                     .clicks,
             )
+        }
+        Class::PictureBox => {
+            still::show(ui, rect, object, Color::BLACK);
+            let area = ui.area(Area::new(("picture", index), rect, Role::Group, "Picture"));
+            view.mouse.follow(index, rect, &area, ui)
         }
         Class::CommandButton => {
             let caption = without_mnemonic(&caption);
@@ -200,7 +213,11 @@ pub fn place(object: &Object) -> Rect {
 /// The colour that a property describes: red is in the lowest byte.
 #[must_use]
 pub fn color(object: &Object, property: Property) -> Color {
-    let number = object.get(property).to_long().unwrap_or(0);
+    to_color(object.get(property).to_long().unwrap_or(0))
+}
+
+/// The same for its number.
+fn to_color(number: i32) -> Color {
     let [red, green, blue, _] = number.to_le_bytes();
 
     Color::rgb(red, green, blue)

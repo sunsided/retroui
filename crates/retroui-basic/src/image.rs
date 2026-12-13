@@ -226,21 +226,81 @@ pub enum Op {
     LoadForm(u32),
     /// Unload a form.
     UnloadForm(u32),
-    /// Take a value and print it.
-    Print,
+    /// Take the numbers of a figure and draw it on an object, which can be [`SELECTED`].
+    Draw(u32, Figure),
+    /// Take a value and print it. Like the next ones, this takes the object before if it is [`SELECTED`].
+    Print(Printer),
     /// Go to the next column of the printed line.
-    PrintColumn,
+    PrintColumn(Printer),
     /// Take a number and print as many spaces, or go to that column.
     PrintSpace {
+        /// Where to print.
+        printer: Printer,
         /// Whether it is a column.
         is_column: bool,
     },
     /// End the printed line.
-    PrintEnd,
+    PrintEnd(Printer),
     /// Pause as at a breakpoint.
     Stop,
     /// End the program.
     End,
+}
+
+/// Where a program prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Printer {
+    /// The debugger.
+    Debug,
+    /// A form or picture box, which can be [`SELECTED`].
+    Object(u32),
+}
+
+/// Something to draw, with the numbers that it takes. The last one is the colour, or -1 for that of the
+/// object, unless something else is said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Figure {
+    /// `Line`: both ends, or only the second one if the first one is [`Start::Current`].
+    Line {
+        /// The first end.
+        from: Start,
+        /// The second end. A step counts from the first one.
+        to: Start,
+        /// What becomes of them.
+        shape: Shape,
+    },
+    /// `PSet`: the place.
+    Point {
+        /// The place.
+        at: Start,
+    },
+    /// `Circle`: centre, radius, colour, first and last angle, and height for each pixel of width.
+    Circle {
+        /// The centre.
+        at: Start,
+    },
+}
+
+/// What a place means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Start {
+    /// It is where the last figure has ended.
+    Current,
+    /// It counts from the corner.
+    At,
+    /// `Step`: it counts from the last place.
+    Step,
+}
+
+/// What is drawn between two places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shape {
+    /// A line.
+    Line,
+    /// `B`: a rectangle.
+    Box,
+    /// `BF`: a rectangle that is filled.
+    Filled,
 }
 
 /// A function that is a part of the language.

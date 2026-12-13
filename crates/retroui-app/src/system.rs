@@ -365,6 +365,15 @@ impl<'a> System<'a> {
         }
     }
 
+    /// Width of a text in pixels. Its height is [`TEXT_HEIGHT`](crate::TEXT_HEIGHT). It is 0 unless
+    /// this happens while a window is drawn.
+    pub fn text_width(&mut self, text: &str) -> f32 {
+        match self.request(Request::MeasureText(text)) {
+            Answer::Width(width) => width,
+            _ => 0.0,
+        }
+    }
+
     /// A number that is different every time, for [`Random::new`](crate::Random::new).
     pub fn seed(&mut self) -> u64 {
         match self.request(Request::Seed) {

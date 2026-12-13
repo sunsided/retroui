@@ -11,8 +11,8 @@ use crate::{
     image::{Function, Handling, Op, Root},
     problem::{Position, Wrong, wrong},
     syntax::{
-        Action, Block, Condition, Declaration, Exit, Expression, Handler, Label, Path, PrintItem,
-        Statement, Term, Test,
+        Action, Block, Condition, Declaration, Exit, Expression, Handler, Label, Path, Statement,
+        Test,
     },
 };
 
@@ -68,7 +68,12 @@ impl Compiler {
                 .iter()
                 .try_for_each(|array| self.resize(array, *preserve)),
             Action::Erase(arrays) => arrays.iter().try_for_each(|array| self.erase(array)),
-            Action::Print(items) => self.print(items),
+            Action::Print(target, items) => self.print(position, target, items),
+            Action::Draw {
+                canvas,
+                drawing,
+                color,
+            } => self.draw(position, canvas.as_ref(), drawing, color),
             Action::Raise(number) => {
                 self.expression_as(number, Kind::Integer)?;
                 self.emit(Op::Raise);
@@ -447,45 +452,6 @@ impl Compiler {
         let count = u8::from(seed.is_some());
         self.emit(Op::Function(Function::Randomize, count));
         self.emit(Op::Drop);
-
-        Ok(())
-    }
-
-    /// Adds `Debug.Print`.
-    fn print(&mut self, items: &[PrintItem]) -> Result<(), Wrong> {
-        for item in items {
-            match item {
-                PrintItem::Nothing => {}
-                PrintItem::Column => {
-                    self.emit(Op::PrintColumn);
-                }
-                PrintItem::Value(value) => self.print_value(value)?,
-            }
-        }
-
-        if matches!(items.last(), None | Some(PrintItem::Value(_))) {
-            self.emit(Op::PrintEnd);
-        }
-
-        Ok(())
-    }
-
-    /// Adds a value for `Debug.Print`, or `Tab` and `Spc`, which only work there.
-    fn print_value(&mut self, value: &Expression) -> Result<(), Wrong> {
-        if let Term::Path(Path { parts, .. }) = &value.term
-            && let [part] = &parts[..]
-            && let Some([count]) = part.arguments.as_deref()
-            && matches!(&*part.name.key, "tab" | "spc")
-            && self.symbol(&part.name.key).is_none()
-        {
-            self.expression_as(count, Kind::Long)?;
-            let is_column = part.name.key == "tab";
-            self.emit(Op::PrintSpace { is_column });
-            return Ok(());
-        }
-
-        self.expression(value)?;
-        self.emit(Op::Print);
 
         Ok(())
     }

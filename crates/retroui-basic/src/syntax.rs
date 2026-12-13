@@ -2,6 +2,7 @@
 
 use crate::{
     Kind, Value,
+    image::Shape,
     lexer::Word,
     problem::Position,
     value::{Binary, Unary},
@@ -209,8 +210,62 @@ pub enum Action {
     Stop,
     /// `Randomize`
     Randomize(Option<Expression>),
-    /// `Debug.Print`
-    Print(Vec<PrintItem>),
+    /// `Print`
+    Print(PrintTarget, Vec<PrintItem>),
+    /// `Line`, `PSet` or `Circle`
+    Draw {
+        /// The form or picture box, or `None` for the own form.
+        canvas: Option<Path>,
+        /// What to draw.
+        drawing: Drawing,
+        /// The colour. [`Term::Missing`] is that of the object.
+        color: Expression,
+    },
+}
+
+/// Where to print.
+#[derive(Debug)]
+pub enum PrintTarget {
+    /// `Debug`
+    Debug,
+    /// A form or picture box, or `None` for the own form.
+    Canvas(Option<Path>),
+}
+
+/// Something to draw.
+#[derive(Debug)]
+pub enum Drawing {
+    /// `Line`
+    Line {
+        /// The first end, or `None` for where the last figure has ended.
+        from: Option<Spot>,
+        /// The other end.
+        to: Spot,
+        /// What to draw between them.
+        shape: Shape,
+    },
+    /// `PSet`
+    Point(Spot),
+    /// `Circle`
+    Circle {
+        /// The centre.
+        center: Spot,
+        /// The radius.
+        radius: Expression,
+        /// First and last angle, and height for each pixel of width. Any of them can be missing.
+        arc: Vec<Expression>,
+    },
+}
+
+/// A place in a drawing.
+#[derive(Debug)]
+pub struct Spot {
+    /// Whether it counts from the last one, as `Step` says.
+    pub is_relative: bool,
+    /// Distance from the left.
+    pub x: Expression,
+    /// Distance from the top.
+    pub y: Expression,
 }
 
 /// The target of a jump.

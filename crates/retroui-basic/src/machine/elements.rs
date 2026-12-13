@@ -108,6 +108,7 @@ impl Machine {
         let first = *elements.values().next().ok_or(Fault::NO_ELEMENT)?;
         let mut object = self.objects[first as usize].clone();
         object.lines.clear();
+        object.marks.clear();
         object.select(None);
         object.set(Property::Index, Value::Integer(number))?;
         if object.class.properties().contains(&Property::Visible) {

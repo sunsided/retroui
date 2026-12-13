@@ -136,6 +136,9 @@ with `System::resource`. It has the same limits as any other loaded program.
 "Menu Design" in the menu "Window" gives a form its menus. Their captions and names are in the list of
 properties, and a caption of `-` is a line.
 
+Programs draw on forms and picture boxes with `Line`, `Circle`, `PSet` and `Print`. Everything stays until
+`Cls`, and too many figures are an error like too many lines in a list.
+
 The language is a subset of that of Visual Basic 1.0, see `crates/retroui-basic`.
 
 ### Calls

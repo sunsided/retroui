@@ -396,3 +396,62 @@ fn menus() {
     assert!(!exists(&harness, "Game"));
     assert!(find(&harness, "Here").top() < button.top());
 }
+
+/// Forms and picture boxes know where the mouse is, and a drawing follows it.
+#[test]
+fn drawing_with_the_mouse() {
+    let text = "Begin Form Form1\nCaption = \"Demo\"\n\
+                Begin Menu Title\nCaption = \"Title\"\nEnd\n\
+                Begin PictureBox Picture1\nLeft = 10\nTop = 10\nWidth = 100\nEnd\n\
+                Begin Label Label1\nTop = 130\nWidth = 300\nEnd\nEnd\n\
+                Dim Seen$\n\
+                Sub Form_Load ()\nPicture1.Print \"wide\";\nSeen$ = Str$(Picture1.CurrentX > 20)\n\
+                Label1 = Seen$\nEnd Sub\n\
+                Sub Add (Text$)\nSeen$ = Seen$ & Text$: Label1 = Seen$\nEnd Sub\n\
+                Sub Picture1_MouseDown (Button As Integer, Shift As Integer, X As Single, Y As Single)\n\
+                Seen$ = \"\": Add \"D\" & X & \",\" & Y: Picture1.PSet (X, Y)\nEnd Sub\n\
+                Sub Picture1_MouseMove (Button As Integer, Shift As Integer, X As Single, Y As Single)\n\
+                If Button Then Picture1.Line -(X, Y): Add \"M\" & Picture1.CurrentX\nEnd Sub\n\
+                Sub Picture1_MouseUp (Button As Integer, Shift As Integer, X As Single, Y As Single)\n\
+                Add \"U\" & X\nEnd Sub\n\
+                Sub Form_MouseDown (Button As Integer, Shift As Integer, X As Single, Y As Single)\n\
+                Label1 = \"Form \" & X & \",\" & Y\nEnd Sub";
+    let mut harness = run(text);
+    harness.run_steps(3);
+    // The text was measured, although there was no window at first.
+    assert!(exists(&harness, "-1"));
+
+    let picture = find(&harness, "Picture");
+    let from = picture.min + vec2(20.0, 30.0);
+    drag(&mut harness, from, from + vec2(130.0, 0.0));
+    let seen = "D20,30M20";
+    let label = harness
+        .query_by_label_contains(seen)
+        .expect("the mouse went down");
+    let label = label.accesskit_node();
+    let label = label.value().or(label.label()).expect("it has a text");
+    assert!(label.ends_with("M150U150"), "{label}");
+
+    click(&mut harness, picture.min - vec2(4.0, 3.0), 1);
+    assert!(exists(&harness, "Form 6,7"));
+}
+
+/// The largest drawings are still drawn in time, while the program is busy.
+#[test]
+fn full_drawings_are_drawn() {
+    for figure in [
+        "Print \"x\"",
+        "Circle (50, 50), 9",
+        "FillStyle = 0: Circle (50, 50), 9",
+        "Line (0, 0)-(99, 50)",
+    ] {
+        let text = format!(
+            "Begin Form Form1\nCaption = \"Demo\"\nEnd\nSub Form_Load ()\nOn Error GoTo Full\n\
+             Do: {figure}: Loop\nFull: Caption = \"Full\"\nDo: Loop\nEnd Sub"
+        );
+        let mut harness = run(&text);
+        harness.run_steps(20);
+        assert!(!exists(&harness, ERROR), "{figure}");
+        assert!(exists(&harness, "Full"), "{figure}");
+    }
+}

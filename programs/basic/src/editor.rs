@@ -511,6 +511,7 @@ const fn prefix(class: Class) -> &'static str {
         Class::HScrollBar => "HScroll",
         Class::VScrollBar => "VScroll",
         Class::Menu => "Menu",
+        Class::PictureBox => "Picture",
     }
 }
 
