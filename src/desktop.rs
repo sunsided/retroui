@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 
-use eframe::egui::{CursorIcon, Key, Modifiers, Sense, Ui};
+use eframe::egui::{Context, CursorIcon, Key, Modifiers, Sense, Ui};
 
 use program_manager::ProgramManager;
 use retroui_app::{Message, Peer, Topic};
@@ -12,7 +12,10 @@ use crate::{
     bundle,
     frame::{self, Windows},
     hosted::Hosted,
-    loader::{self, Loaded, Origin},
+    loader::{
+        self, Loaded, Origin,
+        worker::{Fork, MAX_WORKERS, Worker},
+    },
     mail::Mail,
     menu,
     program::{Border, Command, Program, Reply, Service, Shell, Task},
@@ -41,6 +44,10 @@ pub struct Desktop {
     inbox: Inbox,
     /// Modules that are being downloaded.
     loading: Vec<&'static str>,
+    /// Programs that compute in the background.
+    pub workers: Vec<Worker>,
+    /// Wakes the desktop when a worker is done.
+    ctx: Context,
 }
 
 /// Progress of ending the session.
@@ -65,6 +72,8 @@ impl Desktop {
             refused: BTreeSet::new(),
             inbox: Inbox::default(),
             loading: Vec::new(),
+            workers: Vec::new(),
+            ctx: Context::default(),
         };
         desktop.post_programs(program_manager.number());
 
@@ -78,6 +87,7 @@ impl Desktop {
 
     /// Draws everything. Returns `true` when the session has ended.
     pub fn show(&mut self, ui: &mut Ui) -> bool {
+        self.ctx.clone_from(ui.ctx());
         let screen = ui.max_rect();
         theme::fill(ui.painter(), screen, theme::FACE);
 
@@ -184,6 +194,9 @@ impl Desktop {
     fn post(&mut self, to: u64, message: Message) {
         let receiver = if to == service::DESKTOP {
             Some(service::peer())
+        } else if let Some(worker) = self.worker(to) {
+            // Workers only work for their own window.
+            (worker.owner() == message.from.window).then(|| worker.peer().clone())
         } else {
             self.window(to).map(peer)
         };
@@ -193,18 +206,54 @@ impl Desktop {
         }
     }
 
+    /// The worker with this number.
+    fn worker(&mut self, number: u64) -> Option<&mut Worker> {
+        let mut workers = self.workers.iter_mut();
+
+        workers.find(|worker| worker.peer().window == number)
+    }
+
+    /// Starts a worker. If that is not possible, its window gets to know like after a crash.
+    fn fork(&mut self, fork: Fork) {
+        self.mail.connect(&fork.owner, &fork.peer);
+        let owner = fork.owner.window;
+        let others = self.workers.iter().filter(|other| other.owner() == owner);
+
+        if others.count() < MAX_WORKERS {
+            self.workers.extend(Worker::start(fork, &self.ctx));
+        }
+    }
+
+    /// Takes what the workers have sent, and ends those that are done or whose window is gone.
+    fn collect_work(&mut self) {
+        let mut workers = std::mem::take(&mut self.workers);
+        workers.retain(|worker| self.window(worker.owner()).is_some());
+
+        workers.retain_mut(|worker| {
+            let owner = worker.owner();
+            worker.receive(|message| self.post(owner, message))
+        });
+        self.workers = workers;
+    }
+
     /// Hands out the messages of the last frame, and tells who lost contact.
     fn deliver(&mut self, shell: &mut Shell) {
+        self.collect_work();
+
         for (number, message) in self.mail.take() {
             if number == service::DESKTOP {
                 self.serve(&message, shell);
+            } else if let Some(worker) = self.worker(number) {
+                worker.send(message);
             } else if let Some(window) = self.receiver(number, shell) {
                 window.content.on_message(message, shell);
             }
         }
 
         let windows = self.windows.by_age();
-        let open: BTreeSet<_> = windows.iter().map(|window| window.id().number()).collect();
+        let windows = windows.iter().map(|window| window.id().number());
+        let workers = self.workers.iter().map(|worker| worker.peer().window);
+        let open: BTreeSet<_> = windows.chain(workers).collect();
 
         for (number, peer) in self.mail.disconnect(|number| open.contains(&number)) {
             if let Some(window) = self.receiver(number, shell) {
@@ -425,6 +474,10 @@ impl Desktop {
             Command::Cascade => self.windows.cascade(),
             Command::Tile => self.windows.tile(),
             Command::ShowTaskList => self.launch(Box::new(TaskList::default())),
+            Command::Fork(fork) => self.fork(fork),
+            Command::Kill(owner, peer) => self.workers.retain(|worker| {
+                worker.peer().window != peer.window || worker.owner() != owner.number()
+            }),
             Command::Exit => self.end(),
         }
     }
@@ -787,6 +840,50 @@ mod tests {
         fixture.step(vec![Command::Load("missing.wasm")]);
         assert_eq!(fixture.count("Application Error"), 1);
         assert_eq!(fixture.desktop.loading.len(), 0);
+    }
+
+    /// A window can end its workers, but not those of others. They end together with it, and it gets
+    /// to know about those that cannot run.
+    #[test]
+    fn workers_belong_to_windows() {
+        let mut fixture = Fixture::new();
+        let [first, second] = fixture.windows;
+        let fork = |number: u64| {
+            let [owner, peer] = [first.number(), number].map(|window| Peer {
+                window,
+                module: None,
+            });
+            Command::Fork(Fork {
+                owner,
+                peer,
+                origin: Origin::Bundle,
+                code: bundle::PROGRAM_MANAGER.into(),
+            })
+        };
+        let kill = |window| {
+            let worker = Peer {
+                window: 1 << 40,
+                module: None,
+            };
+            Command::Kill(window, worker)
+        };
+
+        let last = u64::try_from(MAX_WORKERS).expect("it is small");
+        fixture.step((0..=last).map(|number| fork(1 << 40 | number)).collect());
+        assert_eq!(fixture.desktop.workers.len(), MAX_WORKERS);
+        let gone = |number: u64| format!("gone {}", 1_u64 << 40 | number);
+        assert_eq!(*fixture.logs[0].borrow(), [gone(last)]);
+
+        fixture.step(vec![kill(second)]);
+        assert_eq!(fixture.desktop.workers.len(), MAX_WORKERS);
+        fixture.step(vec![kill(first)]);
+        assert_eq!(fixture.desktop.workers.len(), MAX_WORKERS - 1);
+        assert_eq!(*fixture.logs[0].borrow(), [gone(last), gone(0)]);
+
+        fixture.step(vec![Command::Dismiss(second)]);
+        assert_eq!(fixture.desktop.workers.len(), MAX_WORKERS - 1);
+        fixture.step(vec![Command::Dismiss(first)]);
+        assert_eq!(fixture.desktop.workers.len(), 0);
     }
 
     /// The user decides about modules, and is not asked again after refusing.

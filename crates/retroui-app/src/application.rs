@@ -33,8 +33,16 @@ pub trait Application {
     /// Receives a message of another window, also while this one is minimized.
     fn on_message(&mut self, _message: Message, _system: &mut System) {}
 
+    /// Does work in the background, in a copy of this program that was made by [`System::fork`].
+    /// The message comes from the window that made it, and answers go there.
+    ///
+    /// Nobody waits for this method, so it may take as long as it needs. All other methods belong
+    /// to the window and have to be quick.
+    fn on_work(&mut self, _message: Message, _system: &mut System) {}
+
     /// Learns that a window is gone to which this one has sent messages, or from which it got
     /// some. There is no notice if it was gone before the first message.
+    /// The same goes for a worker, see [`System::fork`], whether it has got a message or not.
     fn on_disconnect(&mut self, _peer: Peer, _system: &mut System) {}
 
     /// Decides what happens when the user closes the window.

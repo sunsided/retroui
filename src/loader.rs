@@ -8,6 +8,8 @@
 //! - It can only touch files that are named like itself or that the user has chosen. That is why
 //!   the dialog for files runs outside of the module.
 //!
+//! A module can also have workers, see [`worker`], which only compute.
+//!
 //! When a module breaks a rule or crashes, all its windows close, and a message tells why.
 //!
 //! ```mermaid
@@ -20,8 +22,9 @@
 //! ```
 
 mod check;
+pub mod worker;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use eframe::egui;
 use retroui_app::{
@@ -31,9 +34,10 @@ use retroui_app::{
     files::file_name,
     request::{Answer, Request},
 };
+use retroui_wm::WindowId;
 use wasmi::{
     Caller, Config, Engine, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
-    TrapCode, TypedFunc,
+    TrapCode, TypedFunc, TypedResumableCall,
 };
 
 use crate::{
@@ -41,6 +45,8 @@ use crate::{
     hosted::Hosted,
     program::{Command, Program, Shell},
 };
+
+use worker::{Fork, MAX_WORKERS};
 
 /// How much a module may compute per call, roughly in instructions. The largest field of Minesweeper
 /// takes a tenth of it per frame.
@@ -96,6 +102,12 @@ struct State {
     limits: StoreLimits,
     /// Who has provided it.
     origin: Origin,
+    /// The contents of the file, for workers.
+    code: Arc<[u8]>,
+    /// Whether this is a worker. Its requests are not answered.
+    is_worker: bool,
+    /// The workers it wants to have since the last call. `None` until it has a window.
+    forks: Option<Vec<Peer>>,
     /// Name of the module without extension, which its files share.
     name: String,
     /// The files that the user has chosen.
@@ -119,6 +131,27 @@ impl State {
         is_valid && (is_own || self.chosen.iter().any(|chosen| chosen == file))
     }
 
+    /// The name of the module, if it is not trusted.
+    fn module(&self) -> Option<String> {
+        (self.origin == Origin::User).then(|| self.name.clone())
+    }
+
+    /// Reserves a number for a worker, which starts after the call.
+    fn fork(&mut self) -> Answer {
+        let peer = Peer {
+            window: WindowId::next().number(),
+            module: self.module(),
+        };
+
+        match &mut self.forks {
+            Some(forks) if forks.len() < MAX_WORKERS => {
+                forks.push(peer.clone());
+                Answer::Peers(vec![peer])
+            }
+            _ => Answer::Done,
+        }
+    }
+
     /// Carries out a request if that is allowed.
     fn answer(&mut self, request: Request<'_>) -> Answer {
         let denied = || "This program may not use that file.".into();
@@ -128,6 +161,7 @@ impl State {
             Request::WriteFile { name, .. } if !self.may_use(name) => {
                 Answer::Written(Err(denied()))
             }
+            Request::Fork => self.fork(),
             Request::ListFiles(_) => match self.host.call(request) {
                 Answer::Files(Ok(mut files)) => {
                     files.retain(|file| self.may_use(file));
@@ -156,12 +190,17 @@ struct Instance {
 }
 
 impl Instance {
-    /// Prepares a module.
-    fn new(name: &str, origin: Origin, bytes: &[u8]) -> Result<Self, wasmi::Error> {
+    /// Prepares a module, which may be a worker.
+    fn new(
+        name: &str,
+        origin: Origin,
+        code: Arc<[u8]>,
+        is_worker: bool,
+    ) -> Result<Self, wasmi::Error> {
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
-        let module = Module::new(&engine, bytes)?;
+        let module = Module::new(&engine, &code)?;
 
         let limits = StoreLimitsBuilder::new()
             .memory_size(origin.memory())
@@ -172,6 +211,9 @@ impl Instance {
             host: EguiHost::default(),
             limits,
             origin,
+            code,
+            is_worker,
+            forks: None,
             name: name.into(),
             chosen: Vec::new(),
             answer: Vec::new(),
@@ -213,14 +255,40 @@ impl Instance {
             _ => limit,
         };
         let call = postcard::to_stdvec(call).map_err(invalid)?;
+        let outcome = self.run(&call, fuel, || false)?;
+
+        postcard::from_bytes(outcome).map_err(invalid)
+    }
+
+    /// Carries out an encoded call and returns the encoded outcome. Whenever the module has used up
+    /// its `fuel`, `go_on` decides whether it gets the same amount again.
+    fn run(
+        &mut self,
+        call: &[u8],
+        fuel: u64,
+        go_on: impl Fn() -> bool,
+    ) -> Result<&[u8], wasmi::Error> {
         let length = u32::try_from(call.len()).expect("calls are small");
 
         self.store.set_fuel(fuel)?;
         let address = self.buffer.call(&mut self.store, length)?;
         let address = usize::try_from(address).expect("at least 32 bits");
-        self.memory.write(&mut self.store, address, &call)?;
+        self.memory.write(&mut self.store, address, call)?;
 
-        let place = self.handle.call(&mut self.store, ())?;
+        let mut progress = self.handle.call_resumable(&mut self.store, ())?;
+        let place = loop {
+            progress = match progress {
+                TypedResumableCall::Finished(place) => break place,
+                TypedResumableCall::HostTrap(trap) => {
+                    return Err(copy(trap.host_error()));
+                }
+                TypedResumableCall::OutOfFuel(pause) if go_on() => {
+                    self.store.set_fuel(fuel.max(pause.required_fuel()))?;
+                    pause.resume(&mut self.store)?
+                }
+                TypedResumableCall::OutOfFuel(_) => return Err(TrapCode::OutOfFuel.into()),
+            };
+        };
         let [address, length] = [place >> 32, place & u64::from(u32::MAX)]
             .map(|half| usize::try_from(half).expect("at least 32 bits"));
 
@@ -228,7 +296,6 @@ impl Instance {
             .data(&self.store)
             .get(address..)
             .and_then(|rest| rest.get(..length))
-            .and_then(|bytes| postcard::from_bytes(bytes).ok())
             .ok_or_else(|| wasmi::Error::new("it sent an invalid message"))
     }
 }
@@ -236,6 +303,10 @@ impl Instance {
 /// Carries out a request of a module. Returns the length of the answer, or zero if that is
 /// [`Answer::Done`].
 fn request(mut caller: Caller<'_, State>, address: u32, length: u32) -> Result<u32, wasmi::Error> {
+    if caller.data().is_worker {
+        return Ok(0);
+    }
+
     charge(&mut caller, REQUEST_FUEL + BYTE_FUEL * u64::from(length))?;
 
     let [address, length] =
@@ -313,8 +384,9 @@ impl Loaded {
     pub fn start(file: &str, origin: Origin, bytes: &[u8]) -> Result<Self, String> {
         let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
         let start = || {
-            let mut instance = Instance::new(name, origin, bytes)?;
+            let mut instance = Instance::new(name, origin, bytes.into(), false)?;
             let outcome = instance.call(&Call::Start)?;
+            instance.store.data_mut().forks = Some(Vec::new());
 
             Ok((instance, outcome))
         };
@@ -357,6 +429,7 @@ impl Loaded {
         match result {
             Ok(outcome) => {
                 self.title = check::title(outcome.title);
+                self.start_workers(shell);
                 for effect in outcome.effects.into_iter().take(MAX_EFFECTS) {
                     self.carry_out(effect, shell);
                 }
@@ -370,6 +443,25 @@ impl Loaded {
 
                 None
             }
+        }
+    }
+
+    /// Starts the workers the program has asked for, before anything is sent to them.
+    fn start_workers(&self, shell: &mut Shell) {
+        let mut instance = self.instance.borrow_mut();
+        let state = instance.store.data_mut();
+        let forks = state.forks.as_mut().map(std::mem::take);
+
+        for peer in forks.into_iter().flatten() {
+            shell.send(Command::Fork(Fork {
+                owner: Peer {
+                    window: shell.window.number(),
+                    module: state.module(),
+                },
+                peer,
+                origin: state.origin,
+                code: state.code.clone(),
+            }));
         }
     }
 
@@ -394,6 +486,7 @@ impl Loaded {
             }
             Effect::Minimize => shell.send(Command::Minimize(shell.window)),
             Effect::Close => shell.send(Command::Dismiss(shell.window)),
+            Effect::Kill(worker) => shell.send(Command::Kill(shell.window, worker)),
         }
     }
 }
@@ -432,10 +525,7 @@ impl Program for Loaded {
     }
 
     fn module(&self) -> Option<String> {
-        let instance = self.instance.borrow();
-        let state = instance.store.data();
-
-        (state.origin == Origin::User).then(|| state.name.clone())
+        self.instance.borrow().store.data().module()
     }
 
     fn service(&self) -> Option<String> {
@@ -486,6 +576,14 @@ fn fault(name: &str, reason: &str) -> Hosted<MessageBox> {
     ];
 
     Hosted::new(Box::new(MessageBox::inform("Application Error", &lines)))
+}
+
+/// The same error again, as far as [`reason`] needs it.
+fn copy(error: &wasmi::Error) -> wasmi::Error {
+    match error.as_trap_code() {
+        Some(code) => code.into(),
+        None => wasmi::Error::new(error.to_string()),
+    }
 }
 
 /// Why a module cannot run, in a sentence.

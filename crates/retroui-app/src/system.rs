@@ -49,6 +49,8 @@ pub enum Effect {
     Minimize,
     /// Remove this window without asking.
     Close,
+    /// End a worker.
+    Kill(Peer),
 }
 
 /// The view a program has of the desktop.
@@ -129,8 +131,8 @@ impl<'a> System<'a> {
     /// order. They are lost if the receiver is gone, or cannot keep up with them.
     ///
     /// # Errors
-    /// Describes the problem if the data is longer than [`MAX_MESSAGE`], or the number of the topic does
-    /// not fit into 32 bits.
+    /// Describes the problem if the data is longer than [`MAX_MESSAGE`], or the number of the
+    /// topic does not fit into 32 bits.
     pub fn post(
         &mut self,
         to: &Peer,
@@ -152,6 +154,30 @@ impl<'a> System<'a> {
         });
 
         Ok(())
+    }
+
+    /// Starts a worker: a second copy of this program without a window, which computes in the
+    /// background, on another processor core if there is one.
+    ///
+    /// The copy starts from the beginning and shares no memory with this one. Send it work with
+    /// [`System::post`], which arrives at [`Application::on_work`], one message after the other.
+    /// There it can do nothing but compute, answer with [`System::post`], and end itself with
+    /// [`System::close`]. It also ends together with this window.
+    ///
+    /// Returns `None` if there are no workers, which is always so for programs that are not
+    /// modules, and while a program starts. If the worker cannot start or crashes,
+    /// [`Application::on_disconnect`] tells. So be prepared to do without.
+    pub fn fork(&mut self) -> Option<Peer> {
+        match self.call(Request::Fork) {
+            Answer::Peers(peers) => peers.into_iter().next(),
+            _ => None,
+        }
+    }
+
+    /// Ends a worker of this window at once, whatever it is doing. Answers that are on their way may
+    /// still arrive.
+    pub fn kill(&mut self, worker: Peer) {
+        self.effects.push(Effect::Kill(worker));
     }
 
     /// Closes this dialog and answers the window that opened it.

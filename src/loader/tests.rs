@@ -20,7 +20,7 @@ fn module(version: &str, handle: &str, more: &str) -> Vec<u8> {
             {more}
             (func (export "retroui_version") (result i32) {version})
             (func (export "retroui_buffer") (param i32) (result i32) (i32.const 0))
-            (func (export "retroui_handle") (result i64) {handle}))"#
+            (func (export "retroui_handle") (result i64) (local $count i32) {handle}))"#
     );
 
     wat::parse_str(text).expect("the module is valid")
@@ -36,6 +36,11 @@ fn escape(bytes: &[u8]) -> String {
 
 /// A module that opens a window at first, and runs `then` in every later call.
 fn window(then: &str) -> Vec<u8> {
+    worker(then, Vec::new())
+}
+
+/// The same, where every later call has these effects.
+pub fn worker(then: &str, effects: Vec<Effect>) -> Vec<u8> {
     let window = Window {
         program: 1,
         title: "Evil".into(),
@@ -51,7 +56,7 @@ fn window(then: &str) -> Vec<u8> {
         };
         postcard::to_stdvec(&outcome).unwrap()
     };
-    let (first, later) = (outcome(vec![Effect::Open(window)]), outcome(Vec::new()));
+    let (first, later) = (outcome(vec![Effect::Open(window)]), outcome(effects));
     let seed = postcard::to_stdvec(&Request::Seed).unwrap();
     let data = format!(
         r#"(global $started (mut i32) (i32.const 0))
@@ -130,7 +135,13 @@ fn sends(origin: Origin, request: &Request<'_>, then: &str) -> Result<Outcome, w
     let handle = then.replace("SEND", &send);
     let version = format!("(i32.const {VERSION})");
 
-    Instance::new("evil", origin, &module(&version, &handle, &data))?.call(&Call::Start)
+    Instance::new(
+        "evil",
+        origin,
+        module(&version, &handle, &data).into(),
+        false,
+    )?
+    .call(&Call::Start)
 }
 
 /// The desktop's own work counts as well, so short requests cannot keep it busy.
@@ -229,7 +240,7 @@ fn memory_is_limited() {
 /// A module only reaches its own files and those the user has chosen.
 #[test]
 fn files_of_others_are_out_of_reach() {
-    let instance = Instance::new("evil", Origin::User, &window(""));
+    let instance = Instance::new("evil", Origin::User, window("").into(), false);
     let mut instance = instance.expect("the module is fine");
     let state = instance.store.data_mut();
 

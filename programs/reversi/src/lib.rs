@@ -6,14 +6,17 @@
 
 mod board;
 mod search;
+mod task;
 
 use retroui_app::{
     Align2, Application, Area, Border, Color, Cursor, Entry, Image, Key, Layout, MENU_HEIGHT, Menu,
-    Modifiers, Pixels, Pos2, Random, Rect, Role, Ui, Vec2, pos2, vec2,
+    Message, Modifiers, Peer, Pixels, Pos2, Random, Rect, Role, System, Topic, Ui, Vec2, pos2,
+    vec2,
 };
 
 use board::{Board, CELLS, cells, count};
 use search::Search;
+use task::Task;
 
 /// The icon of the program.
 pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
@@ -28,9 +31,14 @@ const MARGIN: f32 = 12.0;
 const STATUS: f32 = 22.0;
 /// Seconds that the computer waits, so that the player sees what happens.
 const DELAY: f64 = 0.7;
-/// How many moves the computer tries per frame. Modules are interpreted, so that takes about 7 ms in
-/// a browser.
+/// How many moves the computer tries per frame if there is no worker. Modules are interpreted, so
+/// that takes about 7 ms in a browser.
 const PACE: usize = 500;
+
+/// Asks a worker for the best move, with a [`Task`].
+const SEARCH: Topic = Topic::Custom(0);
+/// The best move, with the number of the cell. There is none without a number.
+const FOUND: Topic = Topic::Custom(1);
 
 /// How far the computer looks ahead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,12 +89,22 @@ enum Side {
     Computer,
 }
 
-/// A search that goes on while the window is drawn.
+/// A search for the best move of whoever's turn it is.
 struct Thought {
     /// When it began, in the time of [`Ui::now`].
     start: f64,
-    /// The search, for whoever's turn it is.
-    search: Search,
+    /// How far it is.
+    state: State,
+}
+
+/// How far a search is.
+enum State {
+    /// The worker searches.
+    Away(Task),
+    /// There is no worker. The search goes on while the window is drawn.
+    Here(Search),
+    /// This is the best move, if there is any.
+    Done(Option<usize>),
 }
 
 /// The game program.
@@ -105,6 +123,8 @@ pub struct Reversi {
     passed: Option<Side>,
     /// The next move of the computer, or a hint for the player.
     thinking: Option<Thought>,
+    /// Searches in the background. It has at most one task.
+    worker: Option<Peer>,
     /// Chooses between equally good moves.
     random: Random,
 }
@@ -121,6 +141,7 @@ impl Reversi {
             hint: None,
             passed: None,
             thinking: None,
+            worker: None,
             random: Random::new(seed),
         }
     }
@@ -182,10 +203,10 @@ impl Reversi {
                 self.turn = Side::Player;
                 self.hint = None;
                 self.passed = None;
-                self.thinking = None;
+                self.stop_thinking(ui);
             }
             Action::Hint if self.turn == Side::Player => {
-                self.start_thinking(Skill::Expert, ui.now());
+                self.start_thinking(Skill::Expert, ui);
             }
             Action::Hint => {}
             Action::Skill(skill) => self.skill = skill,
@@ -203,7 +224,7 @@ impl Reversi {
     }
 
     /// Puts a disc on a cell if that is allowed. Who cannot move then has to pass.
-    fn play(&mut self, cell: usize) {
+    fn play(&mut self, cell: usize, system: &mut System) {
         let Some(board) = self.board.play(cell) else {
             return;
         };
@@ -212,7 +233,7 @@ impl Reversi {
             Side::Computer => Side::Player,
         };
         self.hint = None;
-        self.thinking = None;
+        self.stop_thinking(system);
 
         if board.moves() == 0 && !board.is_over() {
             self.board = board.pass();
@@ -225,40 +246,76 @@ impl Reversi {
     }
 
     /// Starts to look for the best move in the current position.
-    fn start_thinking(&mut self, skill: Skill, now: f64) {
+    fn start_thinking(&mut self, skill: Skill, ui: &mut Ui) {
+        self.stop_thinking(ui);
+
+        let task = Task {
+            board: self.board,
+            depth: skill.depth(),
+            seed: self.random.bits(),
+        };
+        self.worker = self.worker.take().or_else(|| ui.fork());
+        let is_sent = |worker| ui.post(worker, SEARCH, task.to_bytes()).is_ok();
+
         self.thinking = Some(Thought {
-            start: now,
-            search: Search::new(self.board, skill.depth(), &mut self.random),
+            state: if self.worker.as_ref().is_some_and(is_sent) {
+                State::Away(task)
+            } else {
+                State::Here(task.search())
+            },
+            start: ui.now(),
         });
+    }
+
+    /// Forgets the current search. A worker cannot be interrupted, so the next search needs a new
+    /// one.
+    fn stop_thinking(&mut self, system: &mut System) {
+        let thought = self.thinking.take();
+
+        if thought.is_some_and(|thought| matches!(thought.state, State::Away(_)))
+            && let Some(worker) = self.worker.take()
+        {
+            system.kill(worker);
+        }
     }
 
     /// Goes on with the search for a while. The computer then moves, but not too soon, and the
     /// player gets a hint.
     fn think(&mut self, ui: &mut Ui) {
         if self.turn == Side::Computer && self.thinking.is_none() && !self.board.is_over() {
-            self.start_thinking(self.skill, ui.now());
+            self.start_thinking(self.skill, ui);
         }
 
         let Some(thought) = &mut self.thinking else {
             return;
         };
 
-        if !thought.search.run(PACE) {
-            ui.repaint_after(0.0);
-            return;
+        if let State::Here(search) = &mut thought.state
+            && search.run(PACE)
+        {
+            thought.state = State::Done(search.best());
         }
+
+        let best = match thought.state {
+            // The message of the worker leads to a new frame.
+            State::Away(_) => return,
+            State::Here(_) => {
+                ui.repaint_after(0.0);
+                return;
+            }
+            State::Done(best) => best,
+        };
 
         if self.turn == Side::Computer && ui.now() - thought.start < DELAY {
             ui.repaint_after(0.1);
             return;
         }
 
-        let best = thought.search.best();
         self.thinking = None;
 
         match (self.turn, best) {
             (Side::Player, hint) => self.hint = hint,
-            (Side::Computer, Some(cell)) => self.play(cell),
+            (Side::Computer, Some(cell)) => self.play(cell, ui),
             (Side::Computer, None) => {}
         }
         ui.repaint_after(0.0);
@@ -288,7 +345,7 @@ impl Reversi {
             && self.turn == Side::Player
             && let Some(cell) = self.cursor
         {
-            self.play(cell);
+            self.play(cell, ui);
         }
     }
 
@@ -346,7 +403,7 @@ impl Reversi {
 
         if let Some(cell) = clicked {
             self.cursor = None;
-            self.play(cell);
+            self.play(cell, ui);
         }
     }
 
@@ -414,6 +471,42 @@ impl Application for Reversi {
             Border::Fixed,
             vec2(board, MENU_HEIGHT + 1.0 + board + STATUS),
         )
+    }
+
+    fn on_work(&mut self, message: Message, system: &mut System) {
+        let Some(task) = Task::from_bytes(&message.data).filter(|_| message.topic == SEARCH) else {
+            return;
+        };
+
+        let mut search = task.search();
+        while !search.run(PACE) {}
+
+        // One byte is never too long.
+        let cell = search.best().and_then(|cell| u8::try_from(cell).ok());
+        let _ = system.post(&message.from, FOUND, Vec::from_iter(cell));
+    }
+
+    fn on_message(&mut self, message: Message, _system: &mut System) {
+        if message.topic == FOUND
+            && self.worker.as_ref() == Some(&message.from)
+            && let Some(thought) = &mut self.thinking
+        {
+            let cell = message.data.first();
+            thought.state = State::Done(cell.map(|cell| usize::from(*cell)));
+        }
+    }
+
+    fn on_disconnect(&mut self, peer: Peer, _system: &mut System) {
+        if self.worker.as_ref() != Some(&peer) {
+            return;
+        }
+        self.worker = None;
+
+        if let Some(thought) = &mut self.thinking
+            && let State::Away(task) = &thought.state
+        {
+            thought.state = State::Here(task.search());
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui) {

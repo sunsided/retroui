@@ -180,6 +180,8 @@ impl Host for EguiHost {
                 let version = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
                 Answer::Text(Some(version.into()))
             }
+            // Only modules have workers, and the loader takes care of them.
+            Request::Fork => Answer::Done,
             Request::Find(name) => Answer::Peers(
                 self.services
                     .iter()

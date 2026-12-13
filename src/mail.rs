@@ -54,7 +54,7 @@ impl Mail {
     }
 
     /// Remembers that two windows know each other. The desktop never goes away.
-    fn connect(&mut self, from: &Peer, to: &Peer) {
+    pub fn connect(&mut self, from: &Peer, to: &Peer) {
         let is_known = self
             .contacts
             .iter()

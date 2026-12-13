@@ -13,7 +13,7 @@ impl Random {
     }
 
     /// The next 64 random bits.
-    const fn next(&mut self) -> u64 {
+    pub const fn bits(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut bits = self.0;
         bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -29,7 +29,7 @@ impl Random {
     pub fn below(&mut self, end: usize) -> usize {
         let end = u64::try_from(end).expect("usize has at most 64 bits");
 
-        usize::try_from(self.next() % end).expect("the result is smaller than a usize")
+        usize::try_from(self.bits() % end).expect("the result is smaller than a usize")
     }
 
     /// Brings `items` into a random order.

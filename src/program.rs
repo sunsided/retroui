@@ -7,7 +7,7 @@ use retroui_app::{Message, Peer, Topic};
 
 use retroui_wm::WindowId;
 
-use crate::service::Run;
+use crate::{loader::worker::Fork, service::Run};
 
 pub use retroui_app::{Border, Closing, Image, Layout, Reply};
 
@@ -109,6 +109,10 @@ pub enum Command {
     Tile,
     /// Open the Task List.
     ShowTaskList,
+    /// Start a worker for a window.
+    Fork(Fork),
+    /// End a worker of this window.
+    Kill(WindowId, Peer),
     /// End the Windows session.
     Exit,
 }

@@ -7,7 +7,7 @@ use crate::{desktop::Desktop, theme};
 /// The whole application.
 pub struct App {
     /// The running Windows session, or `None` at the DOS prompt after it ended.
-    session: Option<Desktop>,
+    pub session: Option<Desktop>,
 }
 
 impl App {

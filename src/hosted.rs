@@ -74,6 +74,8 @@ fn deliver(effects: Vec<Effect>, shell: &mut Shell) {
             Effect::Resize(client) => shell.send(Command::Resize(shell.window, client)),
             Effect::Minimize => shell.send(Command::Minimize(shell.window)),
             Effect::Close => shell.send(Command::Dismiss(shell.window)),
+            // Only modules have workers.
+            Effect::Kill(_) => {}
         }
     }
 }

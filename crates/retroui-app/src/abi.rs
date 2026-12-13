@@ -37,7 +37,10 @@ use crate::{
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
+
+/// The number of the main program, which always starts first.
+pub const MAIN: u32 = 1;
 
 /// Starts a program.
 pub type Start = fn(&mut System) -> Box<dyn Application>;
@@ -59,6 +62,8 @@ pub enum Call {
     Close(u32),
     /// Forget a program whose window is gone.
     Drop(u32),
+    /// Do something in a worker, see [`Application::on_work`].
+    Work(u32, Message),
 }
 
 /// What came out of a [`Call`].
@@ -96,6 +101,8 @@ pub enum Effect {
     Minimize,
     /// Remove this window without asking.
     Close,
+    /// End a worker.
+    Kill(Peer),
 }
 
 /// A new window.
@@ -129,7 +136,8 @@ impl Programs {
         | Call::Reply(id, _)
         | Call::Message(id, _)
         | Call::Disconnect(id, _)
-        | Call::Close(id)) = call
+        | Call::Close(id)
+        | Call::Work(id, _)) = call
         else {
             let mut outcome = Outcome::default();
 
@@ -157,6 +165,7 @@ impl Programs {
             match call {
                 Call::Reply(_, reply) => program.on_reply(reply, &mut system),
                 Call::Message(_, message) => program.on_message(message, &mut system),
+                Call::Work(_, message) => program.on_work(message, &mut system),
                 Call::Disconnect(_, peer) => program.on_disconnect(peer, &mut system),
                 _ => closing = Some(program.on_close(&mut system)),
             }
@@ -196,6 +205,7 @@ impl Programs {
             system::Effect::Resize(size) => Effect::Resize(size),
             system::Effect::Minimize => Effect::Minimize,
             system::Effect::Close => Effect::Close,
+            system::Effect::Kill(worker) => Effect::Kill(worker),
         }
     }
 }

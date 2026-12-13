@@ -1,11 +1,16 @@
 //! Plays the smaller games.
 
-use eframe::egui::{Key, Modifiers, Pos2};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use eframe::egui::{Event, Key, Modifiers, Pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use mastermind::Mastermind;
 use reversi::Reversi;
 
-use crate::{hosted::Hosted, tests};
+use crate::{app::App, hosted::Hosted, tests};
 
 /// The centres of all cells the player can choose from.
 fn possible(harness: &Harness<Hosted<Reversi>>) -> Vec<Pos2> {
@@ -38,6 +43,68 @@ fn reversi_takes_turns() {
 
     tests::press(&mut harness, Modifiers::NONE, Key::F2);
     assert_eq!(harness.state().score(), (2, 2));
+}
+
+/// As a module, the game thinks in a worker. That ends when it is not needed any more.
+#[test]
+fn reversi_thinks_in_the_background() {
+    let mut harness = tests::desktop(vec2(1024.0, 768.0));
+    tests::launch(&mut harness, "Reversi");
+    let workers = |harness: &Harness<App>| -> Vec<u64> {
+        let session = harness.state().session.as_ref();
+        let workers = &session.expect("the session runs").workers;
+        workers.iter().map(|worker| worker.peer().window).collect()
+    };
+    let is_answered = |harness: &Harness<App>| {
+        harness.query_all_by_label_contains(", blue").count() > 1
+            && harness.query_all_by_label_contains("possible").count() > 0
+    };
+    let play = |harness: &mut Harness<App>| {
+        let cell = harness.query_all_by_label_contains("possible").next();
+        let cell = cell.expect("there are moves").rect().center();
+        tests::click(harness, cell, 1);
+    };
+    let wait = |harness: &mut Harness<App>| {
+        let start = Instant::now();
+        while !is_answered(harness) {
+            assert!(start.elapsed() < Duration::from_secs(60), "too slow");
+            thread::sleep(Duration::from_millis(5));
+            harness.run_steps(1);
+        }
+    };
+    assert_eq!(workers(&harness), []);
+
+    play(&mut harness);
+    assert_eq!(workers(&harness).len(), 1);
+    wait(&mut harness);
+    assert_eq!(workers(&harness).len(), 1);
+
+    // A worker gets its task in the next frame, so it is still busy then. A new search replaces it,
+    // and a new game ends it.
+    let press = |harness: &mut Harness<App>, key| {
+        harness.input_mut().events.push(Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    };
+    let first = workers(&harness);
+    press(&mut harness, Key::F3);
+    assert_eq!(workers(&harness), first);
+    press(&mut harness, Key::F3);
+    assert_eq!(workers(&harness).len(), 1);
+    assert_ne!(workers(&harness), first);
+    press(&mut harness, Key::F2);
+    assert_eq!(workers(&harness), []);
+    play(&mut harness);
+    wait(&mut harness);
+
+    assert_eq!(workers(&harness).len(), 1);
+    tests::press(&mut harness, Modifiers::CTRL, Key::F4);
+    assert_eq!(workers(&harness), []);
 }
 
 /// Pegs are placed by pointer and keyboard. The right code ends the game.

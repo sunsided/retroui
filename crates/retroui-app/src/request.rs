@@ -210,6 +210,9 @@ pub enum Request<'a> {
     Version,
     /// Find the windows that offer a service. Answer: [`Answer::Peers`].
     Find(&'a str),
+    /// Start a worker. Answer: [`Answer::Peers`] with the worker alone, or [`Answer::Done`] if
+    /// there are none.
+    Fork,
     /// List the files with an extension. Answer: [`Answer::Files`].
     ListFiles(&'a str),
     /// Read a file. Answer: [`Answer::File`].

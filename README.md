@@ -127,7 +127,28 @@ The desktop offers the service `shell`, which lists and runs programs (see `retr
 a loaded program wants to run something, you are asked first. `modules/runner` is an example for
 that.
 
-Program Manager uses the same service. It is an `Application` like any other
+### Workers
+
+All windows share one thread, so a program must not compute for long. For that it can fork:
+
+```rust
+if let Some(worker) = system.fork() {
+    system.post(&worker, SEARCH, position)?; // arrives at `on_work` in the worker
+}
+```
+
+A worker is a second copy of the module without a window and with a memory of its own. It may take as
+long as it needs, but can do nothing except compute and answer with messages, which arrive at
+`on_message`. `system.kill(worker)` ends it at once, and it never outlives its window. A crash only
+ends the worker, and `on_disconnect` tells. `fork` returns `None` where there are no workers, so a
+program has to manage without. Reversi does its thinking this way.
+
+Natively a worker is a thread with the interpreter. In the browser it is a Web Worker, where the
+browser runs the module by itself.
+
+### The shell
+
+Program Manager uses the service `shell`, too. It is an `Application` like any other
 (`programs/program-manager`) and a module, but a part of retroui, as it is always needed. It and
 the bundled programs may run others without asking, and end the session. If the module ever crashes, the same
 program without WebAssembly takes over.

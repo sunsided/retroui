@@ -37,7 +37,7 @@ dirs = "7"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "RequestCache", "RequestInit", "Response", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Element", "HtmlCanvasElement", "MessageEvent", "RequestCache", "RequestInit", "Response", "Storage", "Url", "Window", "Worker"] }
 
 [dev-dependencies]
 # The programs are modules, see build.rs. Tests look into them.

@@ -89,6 +89,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::Seed
         | Request::Version
         | Request::Find(_)
+        | Request::Fork
         | Request::ListFiles(_)
         | Request::ReadFile(_)
         | Request::WriteFile { .. } => true,
