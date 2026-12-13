@@ -5,6 +5,8 @@ It runs as a native window and in the browser, and adapts to the size and pixel 
 
 **[Try it in the browser](https://sunsided.github.io/retroui/)**
 
+[![A desktop with Program Manager, Solitaire, Tiles, Dungeon and Mouse in overlapping windows](docs/screenshot.png)](https://sunsided.github.io/retroui/)
+
 ```sh
 task run     # native
 task web     # browser, http://localhost:8080
