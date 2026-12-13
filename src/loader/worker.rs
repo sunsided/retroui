@@ -103,7 +103,7 @@ impl Worker {
 
     /// Gives it work. That is lost if too much waits already.
     pub fn send(&mut self, message: Message) {
-        self.call(&Call::Work(MAIN, message));
+        self.call(&Call::Message(MAIN, message));
     }
 
     /// Lets it answer a call. Returns `false` if too much waits already.

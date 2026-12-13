@@ -115,6 +115,13 @@ fn endless_work() {
         worker.call(&Call::Start(None));
     }
     assert_eq!(worker.waiting, MAX_WAITING);
+    let call = Invocation {
+        from: peer(OWNER),
+        id: CallId(1),
+        method: String::new(),
+        data: Vec::new(),
+    };
+    assert!(!worker.invoke(call), "the caller has to know that");
 
     thread::sleep(Duration::from_millis(50));
     assert!(worker.receive(|_| {}));

@@ -74,8 +74,6 @@ pub enum Call {
     Close(u32),
     /// Forget a program whose window is gone.
     Drop(u32),
-    /// Do something in a worker, see [`Application::on_work`].
-    Work(u32, Message),
 }
 
 /// What came out of a [`Call`].
@@ -171,8 +169,7 @@ impl Programs {
         | Call::Invoke(id, _)
         | Call::Response(id, _)
         | Call::Disconnect(id, _)
-        | Call::Close(id)
-        | Call::Work(id, _)) = call
+        | Call::Close(id)) = call
         else {
             let mut outcome = Outcome::default();
 
@@ -208,7 +205,6 @@ impl Programs {
                 Call::Response(_, response) => program.on_response(response, &mut system),
                 Call::Reply(_, reply) => program.on_reply(reply, &mut system),
                 Call::Message(_, message) => program.on_message(message, &mut system),
-                Call::Work(_, message) => program.on_work(message, &mut system),
                 Call::Disconnect(_, peer) => program.on_disconnect(peer, &mut system),
                 _ => closing = Some(program.on_close(&mut system)),
             }

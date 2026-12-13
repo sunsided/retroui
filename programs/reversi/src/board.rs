@@ -1,5 +1,7 @@
 //! The rules.
 
+use serde::{Deserialize, Serialize};
+
 /// Number of cells.
 pub const CELLS: usize = 64;
 /// The cells at the left edge.
@@ -23,7 +25,7 @@ const DIRECTIONS: [(i8, i8); 8] = [
 ];
 
 /// The discs, one bit per cell and row by row, as seen by the player whose turn it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Board {
     /// Discs of the player to move.
     pub own: u64,

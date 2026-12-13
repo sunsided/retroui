@@ -35,7 +35,8 @@ pub trait Application {
     /// Receives the answer of a dialog that was opened with [`System::open`].
     fn on_reply(&mut self, _reply: Reply, _system: &mut System) {}
 
-    /// Receives a message of another window, also while this one is minimized.
+    /// Receives a message of another window, also while this one is minimized. In a worker, see
+    /// [`System::fork`], it comes from the window that has made it.
     fn on_message(&mut self, _message: Message, _system: &mut System) {}
 
     /// Answers a call of another window, see [`System::call`]. This also happens while the window is
@@ -43,19 +44,16 @@ pub trait Application {
     ///
     /// Anyone can call, so look at [`Invocation::from`] before doing something that not everyone
     /// may do.
+    ///
+    /// This and [`Application::on_message`] are also how a worker gets something to do. Nobody waits
+    /// for a worker, so there they may take as long as they need. In a window, everything has to be
+    /// quick. [`System::parent`] tells the two apart.
     fn on_call(&mut self, _call: Invocation, _system: &mut System) -> Handled {
         Handled::Unknown
     }
 
     /// Receives the answer to a call that was made with [`System::call`].
     fn on_response(&mut self, _response: Response, _system: &mut System) {}
-
-    /// Does work in the background, in a copy of this program that was made by [`System::fork`].
-    /// The message comes from the window that made it, and answers go there.
-    ///
-    /// Nobody waits for this method, so it may take as long as it needs. All other methods belong
-    /// to the window and have to be quick.
-    fn on_work(&mut self, _message: Message, _system: &mut System) {}
 
     /// Learns that a window is gone to which this one has sent messages, or from which it got
     /// some. There is no notice if it was gone before the first message.

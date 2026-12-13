@@ -261,14 +261,15 @@ impl<'a> System<'a> {
     /// Starts a worker: a second copy of this program without a window, which computes in the
     /// background, on another processor core if there is one.
     ///
-    /// The copy starts from the beginning and shares no memory with this one. Send it work with
-    /// [`System::post`], which arrives at [`Application::on_work`], one message after the other.
-    /// There it can do nothing but compute, answer with [`System::post`], and end itself with
-    /// [`System::close`]. It also ends together with this window.
+    /// The copy starts from the beginning and shares no memory with this one. Give it work with
+    /// [`System::call`] or [`System::post`], which arrives at [`Application::on_call`] or
+    /// [`Application::on_message`] of the copy, one after the other. There it can do nothing but
+    /// compute, answer, send messages to this window, and end itself with [`System::close`]. It also
+    /// ends together with this window.
     ///
     /// Returns `None` if there are no workers, which is always so for programs that are not
-    /// modules, and while a program starts. If the worker cannot start or crashes,
-    /// [`Application::on_disconnect`] tells. So be prepared to do without.
+    /// modules, and while a program starts. If the worker cannot start or crashes, its calls
+    /// fail, and [`Application::on_disconnect`] tells. So be prepared to do without.
     pub fn fork(&mut self) -> Option<Peer> {
         match self.request(Request::Fork) {
             Answer::Peers(peers) => peers.into_iter().next(),

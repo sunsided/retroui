@@ -968,6 +968,19 @@ mod tests {
             method: Method<A, R>,
             arguments: &A,
         ) {
+            let call = self.command(module, to, method, arguments);
+
+            self.step(vec![call]);
+        }
+
+        /// The command for such a call.
+        fn command<A: serde::Serialize, R>(
+            &self,
+            module: Option<&str>,
+            to: u64,
+            method: Method<A, R>,
+            arguments: &A,
+        ) -> Command {
             let call = Invocation {
                 from: Peer {
                     window: self.windows[0].number(),
@@ -978,7 +991,7 @@ mod tests {
                 data: postcard::to_stdvec(arguments).expect("it can be encoded"),
             };
 
-            self.step(vec![Command::Call(to, call)]);
+            Command::Call(to, call)
         }
 
         /// The answers to the first window since the last time, after another frame.
@@ -1265,7 +1278,18 @@ mod tests {
 
         fixture.step(vec![kill(second)]);
         assert_eq!(fixture.desktop.workers.len(), MAX_WORKERS);
-        fixture.step(vec![kill(first)]);
+        let results = |fixture: &mut Fixture| -> Vec<_> {
+            let responses = fixture.responses().into_iter();
+            responses.map(|response| response.data).collect()
+        };
+        fixture.windows.swap(0, 1);
+        fixture.call(1 << 40, ECHO, &"foreign".into());
+        fixture.windows.swap(0, 1);
+        assert_eq!(results(&mut fixture), [Err(CallError::Gone)]);
+
+        let call = fixture.command(None, 1 << 40, ECHO, &"late".into());
+        fixture.step(vec![call, kill(first)]);
+        assert_eq!(results(&mut fixture), [Err(CallError::Gone)]);
         assert_eq!(fixture.desktop.workers.len(), MAX_WORKERS - 1);
         assert_eq!(
             *fixture.logs[0].borrow(),

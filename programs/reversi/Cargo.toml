@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 retroui-app = { path = "../../crates/retroui-app" }
+serde = { version = "1", features = ["derive"] }
 
 [lints]
 workspace = true
