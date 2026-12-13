@@ -391,6 +391,31 @@ fn freecell_games_have_numbers() {
     }
 }
 
+/// As a module, the game finds out in a worker whether it can be won. The worker ends with its answer.
+#[test]
+fn freecell_looks_ahead() {
+    let mut harness = tests::desktop(vec2(1024.0, 768.0));
+    tests::launch(&mut harness, "FreeCell");
+
+    // The solution of this one is easy to find.
+    tests::press(&mut harness, Modifiers::NONE, Key::F3);
+    tests::press(&mut harness, Modifiers::COMMAND, Key::A);
+    tests::type_text(&mut harness, "217");
+    tests::press(&mut harness, Modifiers::NONE, Key::Enter);
+
+    let start = Instant::now();
+    while !tests::exists(&harness, "This game can be won.") {
+        assert!(start.elapsed() < Duration::from_secs(60), "too slow");
+        thread::sleep(Duration::from_millis(5));
+        harness.run_steps(1);
+    }
+
+    harness.run_steps(2);
+    let session = harness.state().session.as_ref();
+    let workers = &session.expect("the session runs").workers;
+    assert_eq!(workers.len(), 0);
+}
+
 /// The snake waits for the player, turns by key and pointer, and rests when it is told to.
 #[test]
 fn snake_is_steered() {

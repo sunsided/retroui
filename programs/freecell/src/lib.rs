@@ -2,16 +2,19 @@
 #![forbid(unsafe_code)]
 
 pub mod game;
+pub mod solver;
 
 use retroui_app::{
-    Application, Area, Border, Color, Drag, Entry, Image, Interaction, Key, Layout, Menu,
-    Modifiers, Pos2, Random, Rect, Reply, Role, Sense, System, Ui, Vec2,
+    Align2, Application, Area, Border, CallId, Color, Drag, Entry, Handled, Image, Interaction,
+    Invocation, Key, Layout, Menu, Method, Modifiers, Peer, Pos2, Random, Rect, Reply, Response,
+    Role, Sense, System, Ui, Vec2,
     dialogs::{MessageBox, Prompt},
     vec2,
 };
 use retroui_cards::{Card, Cascade, SIZE, Suit, paint};
 
-use game::{GAMES, Source, Table, Target};
+use game::{GAMES, LOST, Source, Table, Target};
+use solver::{Position, Verdict};
 
 /// The icon of the program.
 pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
@@ -24,6 +27,12 @@ const MARGIN: f32 = 11.0;
 const STEP: f32 = 18.0;
 /// The same if there is none.
 const MIN_STEP: f32 = 6.0;
+
+/// Height of the line at the bottom.
+const STATUS: f32 = 24.0;
+
+/// Finds out whether a [`Position`] can be won. Only workers do this.
+const SOLVE: Method<Vec<u8>, Verdict> = Method::new("retroui:freecell/worker#solve");
 
 /// The entries of the menu bar.
 #[derive(Clone, Copy)]
@@ -61,14 +70,28 @@ struct Held {
     grip: Vec2,
 }
 
+/// A worker that finds out whether the game can be won.
+struct Check {
+    /// The table it looks at.
+    table: Table,
+    /// The worker, which does nothing else.
+    worker: Peer,
+    /// The call that it answers.
+    call: CallId,
+}
+
 /// The game program.
 pub struct FreeCell {
     /// The cards.
     pub table: Table,
     /// Number of the game.
     pub number: u32,
-    /// The table before each move, the last one at the end.
-    history: Vec<Table>,
+    /// Whether the game can be won from here. `None` until that is known.
+    verdict: Option<Verdict>,
+    /// Finds out the verdict.
+    check: Option<Check>,
+    /// The table before each move with its verdict, the last one at the end.
+    history: Vec<(Table, Option<Verdict>)>,
     /// The cards that are being moved.
     held: Option<Held>,
     /// The animation after winning.
@@ -164,6 +187,8 @@ impl FreeCell {
         let mut game = Self {
             table: Table::default(),
             number: 0,
+            verdict: None,
+            check: None,
             history: Vec::new(),
             held: None,
             cascade: None,
@@ -179,16 +204,73 @@ impl FreeCell {
     fn deal(&mut self, number: u32) {
         self.table = Table::deal(number);
         self.number = number;
+        self.verdict = None;
         self.history.clear();
         self.held = None;
         self.cascade = None;
     }
 
-    /// Starts any game.
+    /// Starts any game that can be won.
     fn deal_any(&mut self) {
-        let number = self.random.bits() % u64::from(GAMES) + 1;
+        let mut number = 0;
 
-        self.deal(u32::try_from(number).unwrap_or(GAMES));
+        while number == 0 || LOST.contains(&number) {
+            let random = self.random.bits() % u64::from(GAMES) + 1;
+            number = u32::try_from(random).unwrap_or(GAMES);
+        }
+
+        self.deal(number);
+    }
+
+    /// Lets a worker find out whether the game can be won, if that is not known. A worker cannot be
+    /// interrupted, so each table gets a new one. That also frees its memory.
+    fn look_ahead(&mut self, system: &mut System) {
+        if let Some(check) = self.check.take_if(|check| check.table != self.table) {
+            system.kill(check.worker);
+        }
+
+        if self.verdict.is_some() || self.check.is_some() {
+            return;
+        }
+
+        self.check = self.start_check(system);
+        if self.check.is_none() {
+            self.verdict = Some(Verdict::Unknown);
+        }
+    }
+
+    /// Starts a worker for the current table. Returns `None` if there are no workers.
+    fn start_check(&self, system: &mut System) -> Option<Check> {
+        let worker = system.fork()?;
+        let position = Position::from(&self.table).to_bytes();
+
+        Some(Check {
+            table: self.table.clone(),
+            call: system.call(&worker, SOLVE, &position).ok()?,
+            worker,
+        })
+    }
+
+    /// What is known about the game.
+    fn status(&self) -> &'static str {
+        match self.verdict {
+            None => "Looking for a solution...",
+            Some(Verdict::Winnable) => "This game can be won.",
+            Some(Verdict::Lost) if self.history.is_empty() => "This game cannot be won.",
+            Some(Verdict::Lost) => "This game can no longer be won.",
+            Some(Verdict::Unknown) => "No solution found.",
+        }
+    }
+
+    /// Draws the line at the bottom.
+    fn paint_status(&self, ui: &mut Ui, rect: Rect) {
+        let text = self.status();
+
+        ui.fill(rect, Color::FACE);
+        ui.hline(rect.min, rect.width(), Color::BLACK);
+        ui.area(Area::new("status", rect, Role::Label, text).sense(Sense::Nothing));
+        let position = rect.left_center() + vec2(8.0, 0.0);
+        ui.text(position, Align2::LEFT_CENTER, text, Color::BLACK);
     }
 
     /// The menu bar in its current state.
@@ -244,9 +326,10 @@ impl FreeCell {
             Action::Restart => self.deal(self.number),
             Action::Undo => {
                 if self.cascade.is_none()
-                    && let Some(table) = self.history.pop()
+                    && let Some((table, verdict)) = self.history.pop()
                 {
                     self.table = table;
+                    self.verdict = verdict;
                     self.held = None;
                 }
             }
@@ -274,7 +357,9 @@ impl FreeCell {
             return;
         }
 
-        self.history.push(before);
+        self.history.push((before, self.verdict));
+        // What is lost stays lost.
+        self.verdict = self.verdict.filter(|verdict| *verdict == Verdict::Lost);
         self.table.play_safe();
 
         if self.table.is_stuck() {
@@ -417,18 +502,20 @@ impl Application for FreeCell {
     fn layout(&self) -> Layout {
         Layout {
             border: Border::Sizable,
-            client: vec2(640.0, 440.0),
-            min_client: vec2(240.0, 280.0),
+            client: vec2(640.0, 464.0),
+            min_client: vec2(240.0, 304.0),
         }
     }
 
     fn ui(&mut self, ui: &mut Ui) {
-        let (table, action) = ui.menu_bar(&self.menus());
+        let (client, action) = ui.menu_bar(&self.menus());
 
         if let Some(action) = action.or_else(|| Self::shortcut(ui)) {
             self.run(action, ui);
         }
 
+        let (table, line) = client.split_top_bottom_at_y(client.bottom() - STATUS);
+        self.paint_status(ui, line);
         ui.clip(Some(table));
         ui.fill(table, GREEN);
 
@@ -446,7 +533,34 @@ impl Application for FreeCell {
 
         if self.table.is_won() {
             ui.repaint_after(0.0);
+        } else {
+            self.look_ahead(ui);
         }
+    }
+
+    fn on_call(&mut self, call: Invocation, system: &mut System) -> Handled {
+        // Everyone can call the window, which must not compute for so long.
+        if system.parent().as_ref() != Some(&call.from) {
+            return Handled::Unknown;
+        }
+
+        let bytes = call.arguments(SOLVE);
+        match bytes.and_then(|bytes| Position::from_bytes(&bytes)) {
+            Some(position) => SOLVE.answer(&position.solve()),
+            None => Handled::Unknown,
+        }
+    }
+
+    fn on_response(&mut self, response: Response, system: &mut System) {
+        let Some(check) = self.check.take_if(|check| check.call == response.id) else {
+            return;
+        };
+
+        if check.table == self.table {
+            // Without an answer, the worker has crashed or was ended.
+            self.verdict = Some(response.result(SOLVE).unwrap_or(Verdict::Unknown));
+        }
+        system.kill(check.worker);
     }
 
     fn on_reply(&mut self, reply: Reply, system: &mut System) {
@@ -470,9 +584,60 @@ impl Application for FreeCell {
 
 #[cfg(test)]
 mod tests {
-    use retroui_app::pos2;
+    use retroui_app::{
+        Host, pos2,
+        request::{Answer, Request},
+    };
 
     use super::*;
+
+    /// A desktop that does nothing.
+    struct Nothing;
+
+    impl Host for Nothing {
+        fn call(&mut self, _request: Request<'_>) -> Answer {
+            Answer::Done
+        }
+    }
+
+    /// What is lost stays lost without another search, and undoing a move knows the old answer.
+    #[test]
+    fn verdicts_belong_to_tables() {
+        let mut host = Nothing;
+        let mut system = System::new(&mut host);
+        let mut game = FreeCell::new(1);
+
+        for (verdict, next) in [
+            (Verdict::Winnable, None),
+            (Verdict::Lost, Some(Verdict::Lost)),
+        ] {
+            game.deal(LOST[0]);
+            assert_eq!(game.verdict, None);
+
+            game.verdict = Some(verdict);
+            let before = game.status();
+            let top = game.table.columns[0].len() - 1;
+            game.attempt(&mut system, |table| table.play_away(Source::Column(0, top)));
+            assert_eq!(game.verdict, next);
+            assert_ne!(game.status(), before);
+
+            game.run(Action::Undo, &mut system);
+            assert_eq!(game.verdict, Some(verdict));
+            assert_eq!(game.status(), before);
+        }
+    }
+
+    /// Without workers, nobody knows, and the game does not try again all the time.
+    #[test]
+    fn there_may_be_no_workers() {
+        let mut host = Nothing;
+        let mut system = System::new(&mut host);
+        let mut game = FreeCell::new(1);
+
+        game.look_ahead(&mut system);
+        assert!(game.check.is_none());
+        assert_eq!(game.verdict, Some(Verdict::Unknown));
+    }
 
     /// All places of a fresh game are on the table, from a phone to a large window.
     #[test]

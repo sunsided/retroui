@@ -177,7 +177,8 @@ A worker is a second copy of the module without a window and with a memory of it
 long as it needs, but can do nothing except compute, answer, and send messages to its window.
 `system.kill(worker)` ends it at once, and it never outlives its window. A crash only ends the worker.
 Then its calls fail, and `on_disconnect` tells. `fork` returns `None` where there are no workers, so a
-program has to manage without. Reversi does its thinking this way.
+program has to manage without. Reversi does its thinking this way, and FreeCell finds out whether a game
+can still be won.
 
 The worker starts through the same `export!` as the window. `system.parent()` tells them apart: it is the
 window that has made the worker, and `None` in the window itself.

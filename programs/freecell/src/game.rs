@@ -4,6 +4,10 @@ use retroui_cards::{Card, Suit};
 
 /// The largest number of a game.
 pub const GAMES: u32 = 1_000_000;
+/// All games that cannot be won, as [`Position::solve`](crate::solver::Position::solve) has proved.
+pub const LOST: [u32; 8] = [
+    11_982, 146_692, 186_216, 455_889, 495_505, 512_118, 517_776, 781_948,
+];
 
 /// Where cards are taken from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

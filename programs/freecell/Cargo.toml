@@ -10,8 +10,10 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+heuristic-search = "0.5"
 retroui-app = { path = "../../crates/retroui-app" }
 retroui-cards = { path = "../../crates/retroui-cards" }
+serde = { version = "1", features = ["derive"] }
 
 [lints]
 workspace = true

@@ -80,3 +80,8 @@ mod_module_files = "warn"
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# FreeCell searches through many positions, which takes less than half the time with this.
+[profile.release.package]
+freecell.opt-level = 3
+heuristic-search.opt-level = 3
