@@ -52,6 +52,7 @@ notepad = { path = "programs/notepad" }
 paintbrush = { path = "programs/paintbrush" }
 retroui-cards = { path = "crates/retroui-cards" }
 reversi = { path = "programs/reversi" }
+snake = { path = "programs/snake" }
 solitaire = { path = "programs/solitaire" }
 task-list = { path = "programs/task-list" }
 tiles = { path = "programs/tiles" }

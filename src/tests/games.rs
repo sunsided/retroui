@@ -12,6 +12,7 @@ use freecell::{FreeCell, Places};
 use mastermind::Mastermind;
 use mouse::Mouse;
 use reversi::Reversi;
+use snake::Snake;
 use tiles::Tiles;
 use walls::Walls;
 
@@ -386,4 +387,45 @@ fn freecell_games_have_numbers() {
         assert!(tests::exists(&harness, "FreeCell - Game 617"));
         assert_eq!(tests::exists(&harness, "OK"), !is_valid);
     }
+}
+
+/// The snake waits for the player, turns by key and pointer, and rests when it is told to.
+#[test]
+fn snake_is_steered() {
+    let mut harness = tests::program(Snake::new(1));
+    let start = harness.state().head();
+    harness.run_steps(60);
+    assert_eq!(harness.state().head(), start);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::ArrowUp);
+    harness.run_steps(30);
+    let up = harness.state().head();
+    assert_eq!(up.0, start.0);
+    assert!(up.1 < start.1);
+
+    let field = tests::find(&harness, "Field");
+    let right = field.right_center() - vec2(24.0, 0.0);
+    for pressed in [true, false] {
+        tests::button(&mut harness, right, pressed);
+    }
+    harness.run_steps(30);
+    let end = harness.state().head();
+    assert!(end.0 > up.0);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::Space);
+    assert!(harness.state().is_waiting());
+    let end = harness.state().head();
+    harness.run_steps(60);
+    assert_eq!(harness.state().head(), end);
+
+    // Sooner or later there is a wall.
+    while harness.state().lives() > 0 {
+        tests::press(&mut harness, Modifiers::NONE, Key::ArrowRight);
+        harness.run_steps(60);
+    }
+    tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    assert_eq!(
+        (harness.state().lives(), harness.state().head()),
+        (3, start)
+    );
 }
