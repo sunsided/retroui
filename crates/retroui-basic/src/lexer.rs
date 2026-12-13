@@ -36,15 +36,15 @@ pub enum Token {
     End,
 }
 
-/// Splits a source text. The last token is always [`Token::End`].
+/// Splits a source text whose first line has the number `first`. The last token is always [`Token::End`].
 ///
 /// # Errors
 /// Describes the first thing that cannot be a part of a program.
-pub fn split(source: &str) -> Result<Vec<(Token, Position)>, Wrong> {
+pub fn split(source: &str, first: u32) -> Result<Vec<(Token, Position)>, Wrong> {
     let mut tokens = Vec::new();
     let mut is_continued = false;
 
-    for (line, text) in (1..).zip(source.lines()) {
+    for (line, text) in (first..).zip(source.lines()) {
         let mut lexer = Lexer {
             rest: text,
             position: Position { line, column: 1 },
@@ -287,7 +287,7 @@ mod tests {
 
     /// The tokens of a text without their positions.
     fn tokens(source: &str) -> Vec<Token> {
-        let tokens = split(source).expect("it is valid");
+        let tokens = split(source, 1).expect("it is valid");
 
         tokens.into_iter().map(|(token, _)| token).collect()
     }
@@ -358,7 +358,7 @@ mod tests {
     /// Problems tell where they are.
     #[test]
     fn problems() {
-        let at = |source| split(source).expect_err("it is wrong").0;
+        let at = |source| split(source, 1).expect_err("it is wrong").0;
 
         assert_eq!(at("a\n b = \"x"), Position { line: 2, column: 6 });
         assert_eq!(at("ä @"), Position { line: 1, column: 3 });

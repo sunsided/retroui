@@ -15,6 +15,10 @@ use crate::{
 impl Compiler {
     /// Adds a call whose result does not matter.
     pub fn call_statement(&mut self, path: &Path) -> Result<(), Wrong> {
+        if let Some(object) = self.object(path).filter(|_| path.parts.len() > 1) {
+            return self.call_method(path, object);
+        }
+
         let undefined = || {
             let name = &path.parts[0].name.text;
             wrong(
@@ -106,6 +110,7 @@ impl Compiler {
         let is_new = path.parts.len() == 1
             && first.arguments.is_none()
             && self.symbol(&first.name.key).is_none()
+            && self.object(path).is_none()
             && self.procedure(&first.name.key).is_none()
             && !builtin::is_function(&first.name)
             && super::variable::flag(&first.name).is_none();

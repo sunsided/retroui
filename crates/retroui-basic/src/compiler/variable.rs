@@ -47,6 +47,7 @@ impl Compiler {
 
         let Part { name, arguments } = &path.parts[0];
         if self.symbol(&name.key).is_some()
+            || self.object(path).is_some()
             || self.procedure(&name.key).is_some()
             || super::builtin::is_function(name)
             || flag(name).is_some()
@@ -186,6 +187,9 @@ impl Compiler {
     pub fn assign(&mut self, path: &Path, value: &Expression) -> Result<(), Wrong> {
         if let Some(text) = self.replaced_text(path) {
             return self.replace(path, text, value);
+        }
+        if let Some(object) = self.object(path) {
+            return self.assign_object(path, object, value);
         }
 
         let variable = self.variable_or_new(path)?;

@@ -1,0 +1,286 @@
+//! A whole program as a text file.
+//!
+//! Forms and modules follow each other. Each one begins with its description, and then comes its
+//! code:
+//!
+//! ```text
+//! Begin Form Form1
+//!   Caption = "Counter"
+//!   Begin CommandButton Command1
+//!     Caption = "More"
+//!     Left = 10
+//!   End
+//! End
+//!
+//! Sub Command1_Click ()
+//!   Count = Count + 1
+//! End Sub
+//!
+//! Begin Module Module1
+//! End
+//!
+//! Global Count
+//! ```
+//!
+//! The first form is the one that opens.
+
+use crate::{
+    Image, Problem, Value,
+    compiler::{Item, Source, compile},
+    lexer::{self, Token, Word},
+    object::{Class, Object, Property},
+    parser::is_reserved,
+    problem::{Position, Wrong, wrong},
+};
+
+/// Most objects on a form.
+const MAX_ITEMS: usize = 256;
+
+/// The forms and modules of a program.
+#[derive(Clone, Debug, Default)]
+pub struct Project {
+    /// All of them, in order.
+    pub units: Vec<Unit>,
+}
+
+/// A form or module.
+#[derive(Clone, Debug)]
+pub struct Unit {
+    /// Its name.
+    pub name: String,
+    /// The form, and then its controls. Empty for a module.
+    pub items: Vec<Item>,
+    /// The code.
+    pub code: String,
+    /// The line of the file in which the code begins.
+    pub line: u32,
+}
+
+impl Project {
+    /// Reads a file.
+    ///
+    /// # Errors
+    /// Describes the first thing that is wrong with the descriptions. Nobody looks into the code yet.
+    pub fn parse(text: &str) -> Result<Self, Problem> {
+        let mut reader = Reader {
+            lines: text.lines().collect(),
+            at: 0,
+        };
+        let mut units: Vec<Unit> = Vec::new();
+
+        loop {
+            let unit = reader.unit().map_err(|(position, text)| Problem {
+                unit: units.len(),
+                position,
+                text,
+            })?;
+            match unit {
+                Some(unit) => units.push(unit),
+                None => return Ok(Self { units }),
+            }
+        }
+    }
+
+    /// Compiles everything. All lines are those of the file.
+    ///
+    /// # Errors
+    /// Describes the first problem.
+    pub fn compile(&self) -> Result<Image, Problem> {
+        if self.units.iter().all(|unit| unit.items.is_empty()) {
+            return Err(Problem {
+                unit: 0,
+                position: Position { line: 1, column: 1 },
+                text: "A program needs a form".into(),
+            });
+        }
+
+        let sources = self.units.iter().map(|unit| Source {
+            text: &unit.code,
+            line: unit.line,
+            items: &unit.items,
+        });
+
+        compile(&sources.collect::<Vec<_>>())
+    }
+}
+
+/// Reads a file line by line.
+struct Reader<'a> {
+    /// All lines.
+    lines: Vec<&'a str>,
+    /// Index of the next one.
+    at: usize,
+}
+
+/// What a line of a description says.
+enum Line {
+    /// `Begin Label Label1`
+    Begin(Word, Word),
+    /// `Caption = "Name"`
+    Assign(Word, Value),
+    /// `End`
+    End,
+}
+
+impl Reader<'_> {
+    /// Reads a form or module, unless the file is at its end.
+    fn unit(&mut self) -> Result<Option<Unit>, Wrong> {
+        let Some((position, line)) = self.line()? else {
+            return Ok(None);
+        };
+        let (name, items) = match line {
+            Line::Begin(class, name) if class.key == "form" => {
+                let items = self.form(&name)?;
+                (name, items)
+            }
+            Line::Begin(class, name) if class.key == "module" => match self.line()? {
+                Some((_, Line::End)) => (name, Vec::new()),
+                _ => return wrong(self.position(), "Expected: End"),
+            },
+            _ => return wrong(position, "Expected: Begin Form or Begin Module"),
+        };
+
+        let first = self.at;
+        while self.at < self.lines.len() && !begins_unit(self.lines[self.at]) {
+            self.at += 1;
+        }
+
+        Ok(Some(Unit {
+            name: name.text,
+            items,
+            code: self.lines[first..self.at].join("\n"),
+            line: number(first),
+        }))
+    }
+
+    /// Reads the description of a form up to its end.
+    fn form(&mut self, name: &Word) -> Result<Vec<Item>, Wrong> {
+        let mut items = vec![Item {
+            name: name.text.clone(),
+            object: Object::new(Class::Form),
+        }];
+        let mut is_inside = false;
+
+        while let Some((position, line)) = self.line()? {
+            match line {
+                Line::Begin(class, name) if !is_inside => {
+                    items.push(control(position, &class, name, &items)?);
+                    is_inside = true;
+                }
+                Line::Begin(..) => {
+                    return wrong(position, "A control cannot contain others");
+                }
+                Line::Assign(property, value) => {
+                    let object = &mut items.last_mut().expect("there is the form").object;
+                    assign(position, object, &property, value)?;
+                }
+                Line::End if is_inside => is_inside = false,
+                Line::End => return Ok(items),
+            }
+        }
+
+        wrong(self.position(), "Expected: End")
+    }
+
+    /// Where the next line begins.
+    fn position(&self) -> Position {
+        Position {
+            line: number(self.at),
+            column: 1,
+        }
+    }
+
+    /// Reads the next line of a description that is not empty.
+    fn line(&mut self) -> Result<Option<(Position, Line)>, Wrong> {
+        while let Some(text) = self.lines.get(self.at) {
+            let mut tokens = lexer::split(text, number(self.at))?;
+            self.at += 1;
+            tokens.retain(|(token, _)| *token != Token::End);
+            let Some((_, position)) = tokens.first() else {
+                continue;
+            };
+
+            let position = *position;
+            let tokens: Vec<_> = tokens.into_iter().map(|(token, _)| token).collect();
+            return match line(&tokens) {
+                Some(line) => Ok(Some((position, line))),
+                None => wrong(position, "Expected: Begin, End or a property"),
+            };
+        }
+
+        Ok(None)
+    }
+}
+
+/// The number of the line with this index.
+fn number(index: usize) -> u32 {
+    u32::try_from(index + 1).unwrap_or(u32::MAX)
+}
+
+/// Whether a line of code is none, but the beginning of the next form or module.
+fn begins_unit(line: &str) -> bool {
+    let mut words = line.split_whitespace().map(str::to_ascii_lowercase);
+
+    words.next().as_deref() == Some("begin")
+        && matches!(words.next().as_deref(), Some("form" | "module"))
+}
+
+/// What a line of a description says, if that is something.
+fn line(tokens: &[Token]) -> Option<Line> {
+    match tokens {
+        [Token::Word(begin), Token::Word(class), Token::Word(name)]
+            if begin.key == "begin" && name.suffix.is_none() && !is_reserved(name) =>
+        {
+            Some(Line::Begin(class.clone(), name.clone()))
+        }
+        [Token::Word(end)] if end.key == "end" => Some(Line::End),
+        [Token::Word(property), Token::Symbol("="), value @ ..] => {
+            let value = match value {
+                [Token::Literal(value)] => value.clone(),
+                [Token::Symbol("-"), Token::Literal(value)] => {
+                    crate::Unary::Negate.apply(value).ok()?
+                }
+                [Token::Word(word)] if word.key == "true" => Value::flag(true),
+                [Token::Word(word)] if word.key == "false" => Value::flag(false),
+                _ => return None,
+            };
+            Some(Line::Assign(property.clone(), value))
+        }
+        _ => None,
+    }
+}
+
+/// A new control, whose name must not be in use.
+fn control(position: Position, class: &Word, name: Word, others: &[Item]) -> Result<Item, Wrong> {
+    let found = Class::named(&class.key).filter(|class| *class != Class::Form);
+    let Some(class) = found else {
+        return wrong(position, format!("Unknown control: {}", class.text));
+    };
+    let is_taken = |other: &Item| other.name.to_lowercase() == name.key;
+    if name.key == "form" || others.iter().any(is_taken) {
+        return wrong(position, format!("Duplicate definition: {}", name.text));
+    }
+    if others.len() >= MAX_ITEMS {
+        return wrong(position, "Too many controls");
+    }
+
+    Ok(Item {
+        name: name.text,
+        object: Object::new(class),
+    })
+}
+
+/// Changes a property of an object while it is described.
+fn assign(position: Position, object: &mut Object, name: &Word, value: Value) -> Result<(), Wrong> {
+    let property = Property::named(&name.key).filter(|property| {
+        object.class.properties().contains(property) && !property.is_computed(object.class)
+    });
+    let Some(property) = property else {
+        return wrong(position, format!("Property not found: {}", name.text));
+    };
+
+    match object.set(property, value) {
+        Ok(_) => Ok(()),
+        Err(fault) => wrong(position, fault.message()),
+    }
+}

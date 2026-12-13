@@ -31,6 +31,11 @@ impl Fault {
     /// Too many procedures have called each other.
     pub const STACK: Self = Self(28);
 
+    /// A property cannot have this value.
+    pub const INVALID_PROPERTY: Self = Self(380);
+    /// A list has no such line.
+    pub const INVALID_INDEX: Self = Self(381);
+
     /// A description for the user, like the one of `Error$`.
     #[must_use]
     pub const fn message(self) -> &'static str {
@@ -45,6 +50,8 @@ impl Fault {
             Self::STRING_SPACE => "Out of string space",
             Self::RESUME => "Resume without error",
             Self::STACK => "Out of stack space",
+            Self::INVALID_PROPERTY => "Invalid property value",
+            Self::INVALID_INDEX => "Invalid property array index",
             _ => "User-defined error",
         }
     }

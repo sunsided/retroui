@@ -19,15 +19,20 @@
 mod flow;
 mod function;
 mod memory;
+mod object;
 mod print;
 mod random;
 mod trace;
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    rc::Rc,
+};
 
 use crate::{
     Fault, Value,
     image::{Image, Op, Passing},
+    object::{Class, Event, Object},
 };
 
 use flow::Frame;
@@ -147,8 +152,14 @@ pub struct Machine {
     budget: i64,
     /// Why the machine cannot go on, if so.
     stopped: Option<Pause>,
-    /// Whether other procedures can start now although one is running.
-    is_yielding: bool,
+    /// How many procedures run while others can start on top of them, which `DoEvents` allows.
+    yielding: Option<usize>,
+    /// The forms and controls.
+    objects: Vec<Object>,
+    /// How much their texts take together.
+    content: usize,
+    /// What has happened to them, and waits for its procedure.
+    events: VecDeque<(u32, Event)>,
     /// The last error, for `Err`.
     fault: Fault,
     /// The random numbers.
@@ -162,7 +173,7 @@ pub struct Machine {
 impl Machine {
     /// Prepares a program. Nothing runs until [`Machine::start`].
     #[must_use]
-    pub fn new(image: Image) -> Self {
+    pub fn new(mut image: Image) -> Self {
         Self {
             next: 0,
             frames: Vec::new(),
@@ -172,7 +183,10 @@ impl Machine {
             memory: Memory::new(&image),
             budget: 0,
             stopped: None,
-            is_yielding: false,
+            yielding: None,
+            content: object::contents(&image.objects),
+            objects: std::mem::take(&mut image.objects),
+            events: VecDeque::new(),
             fault: Fault(0),
             random: Random::default(),
             line: Line::default(),
@@ -193,8 +207,10 @@ impl Machine {
     /// Whether a procedure can start now: either nothing is running, or the program has said
     /// `DoEvents`.
     #[must_use]
-    pub const fn can_start(&self) -> bool {
-        self.stopped.is_none() && (self.frames.is_empty() || self.is_yielding)
+    pub fn can_start(&self) -> bool {
+        let depth = self.frames.len();
+
+        self.stopped.is_none() && (depth == 0 || self.yielding == Some(depth))
     }
 
     /// Starts a procedure that [`Machine::find`] has found. It runs with the next
@@ -228,7 +244,7 @@ impl Machine {
             values.push(value.map_err(|_| NotStarted::Arguments)?);
         }
 
-        self.enter_event(procedure as usize, called, values)
+        self.enter_event(procedure as usize, called, values, None)
             .map_err(|_| NotStarted::Busy)
     }
 
@@ -254,17 +270,22 @@ impl Machine {
     /// and those that handle long texts or large arrays cost more.
     pub fn run(&mut self, budget: u32, outside: &mut dyn Outside) -> Pause {
         self.budget = budget.into();
-        self.is_yielding = false;
 
         let pause = loop {
             if let Some(stopped) = &self.stopped {
                 break stopped.clone();
             }
-            if self.frames.is_empty() {
-                break Pause::Idle;
-            }
-            if self.budget <= 0 {
+            if self.budget <= 0 && !self.frames.is_empty() {
                 break Pause::Budget;
+            }
+            if self.can_start() {
+                if self.begin_event() {
+                    continue;
+                }
+                if self.frames.is_empty() {
+                    break Pause::Idle;
+                }
+                self.yielding = None;
             }
 
             match self.step(outside) {
@@ -334,14 +355,20 @@ impl Machine {
             }
             Op::Message | Op::Input => return self.ask(op).map(Some),
             Op::DoEvents => {
-                self.values.push(Value::Integer(0));
-                self.is_yielding = true;
+                let forms = self.objects.iter();
+                let forms = forms.filter(|object| object.class == Class::Form).count();
+                self.values
+                    .push(Value::Integer(i16::try_from(forms).unwrap_or(i16::MAX)));
+                self.yielding = Some(self.frames.len());
                 return Ok(Some(Pause::DoEvents));
             }
             Op::Stop => return Ok(Some(Pause::Break(self.current_place()))),
             Op::End => self.stopped = Some(Pause::Ended),
             Op::Print | Op::PrintColumn | Op::PrintSpace { .. } | Op::PrintEnd => {
                 self.print(op, outside)?;
+            }
+            Op::Get(..) | Op::Set(..) | Op::GetLine(_) | Op::SetLine(_) | Op::Method(..) => {
+                self.use_object(op)?;
             }
             Op::Load(_)
             | Op::Store(_)

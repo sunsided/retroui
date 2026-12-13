@@ -23,13 +23,13 @@ const RESERVED: [&str; 54] = [
     "step", "stop", "string", "sub", "then", "to", "until", "wend", "while", "xor",
 ];
 
-/// Parses a unit.
+/// Parses a unit whose first line has the number `line`.
 ///
 /// # Errors
 /// Describes the first problem.
-pub fn parse(source: &str) -> Result<Unit, Wrong> {
+pub fn parse(source: &str, line: u32) -> Result<Unit, Wrong> {
     let mut parser = Parser {
-        tokens: lexer::split(source)?,
+        tokens: lexer::split(source, line)?,
         at: 0,
         depth: 0,
         operators: 0,
@@ -213,6 +213,6 @@ fn is_key(token: &Token, key: &str) -> bool {
 }
 
 /// Whether a word is a keyword.
-fn is_reserved(word: &Word) -> bool {
+pub fn is_reserved(word: &Word) -> bool {
     word.suffix.is_none() && (RESERVED.contains(&&*word.key) || word.key == "?")
 }

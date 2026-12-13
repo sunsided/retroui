@@ -1,8 +1,13 @@
 //! A compiled program.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::{Binary, Kind, Unary, Value};
+use crate::{
+    Binary, Kind, Unary, Value,
+    object::{Event, Method, Object, Property},
+};
 
 /// Everything a [`Machine`](crate::Machine) needs to run a program.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -17,6 +22,10 @@ pub struct Image {
     pub arrays: Vec<ArrayPlan>,
     /// The procedures.
     pub procedures: Vec<Procedure>,
+    /// The forms and controls, as they are at first. A form is in front of its controls.
+    pub objects: Vec<Object>,
+    /// The procedures that run when something happens to an object.
+    pub handlers: BTreeMap<(u32, Event), u32>,
 }
 
 /// A compiled `Sub` or `Function`.
@@ -176,6 +185,16 @@ pub enum Op {
     Input,
     /// Let other things happen, and push the number of open forms.
     DoEvents,
+    /// Push the value of a property of an object.
+    Get(u32, Property),
+    /// Take a value and change a property of an object.
+    Set(u32, Property),
+    /// Take an index and push that line of a list.
+    GetLine(u32),
+    /// Take a text and an index, and change that line of a list.
+    SetLine(u32),
+    /// Take the arguments of a method and carry it out.
+    Method(u32, Method),
     /// Take a value and print it.
     Print,
     /// Go to the next column of the printed line.

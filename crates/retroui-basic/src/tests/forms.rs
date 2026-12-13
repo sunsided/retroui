@@ -1,0 +1,270 @@
+//! Forms, controls, and what happens to them.
+
+use super::{Class, Event, Fault, Machine, Pause, Place, Project, Property, Screen, Value, finish};
+
+/// A form with a control of each kind, whose code is `code`. That begins in line 19.
+fn project(code: &str) -> String {
+    let controls = "Begin Label Label1\nCaption = \"None\"\nEnd\n\
+                    Begin TextBox Text1\nText = \"old\"\nEnd\n\
+                    Begin CommandButton Command1\nEnd\n\
+                    Begin CheckBox Check1\nEnd\n\
+                    Begin ListBox List1\nEnd\n\
+                    Begin Timer Timer1\nInterval = 100\nEnd";
+
+    format!("Begin Form Form1\nCaption = \"Test\"\n{controls}\nEnd\n{code}")
+}
+
+/// Starts such a program.
+fn machine(code: &str) -> Machine {
+    let project = Project::parse(&project(code)).expect("the description is valid");
+    let image = project.compile();
+
+    Machine::new(image.unwrap_or_else(|problem| panic!("{problem}\n{code}")))
+}
+
+/// The index of a control in [`project`].
+const LABEL: u32 = 1;
+/// The same.
+const TEXT: u32 = 2;
+/// The same.
+const COMMAND: u32 = 3;
+/// The same.
+const CHECK: u32 = 4;
+/// The same.
+const LIST: u32 = 5;
+/// The same.
+const TIMER: u32 = 6;
+
+/// Runs statements when the form loads, and compares the printed lines without spaces around them.
+#[track_caller]
+fn prints(body: &str, expected: &[&str]) {
+    let mut screen = Screen::default();
+    let mut machine = machine(&format!("Sub Form_Load ()\n{body}\nEnd Sub"));
+    machine.fire(0, Event::Load);
+
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle, "{body}");
+    let lines: Vec<_> = screen.0.lines().map(str::trim).collect();
+    assert_eq!(lines, expected, "{body}");
+}
+
+/// The problem of a program with these statements.
+fn problem(body: &str) -> String {
+    let text = project(&format!("Sub Form_Load ()\n{body}\nEnd Sub"));
+    let project = Project::parse(&text).expect("the description is valid");
+
+    project.compile().expect_err("this is wrong").to_string()
+}
+
+/// Properties are read and changed, with and without their names.
+#[test]
+fn properties() {
+    prints("? Text1.Text; Text1; Label1; Caption", &["oldoldNoneTest"]);
+    prints(
+        "Text1 = \"a\": Form1.Text1.Text = Text1 + \"b\"\n? Text1",
+        &["ab"],
+    );
+    prints(
+        "Width = 100: Form1.Height = Width / 2\n? Form1.Width; Height",
+        &["100  50"],
+    );
+    prints(
+        "Check1 = 1: Timer1.Enabled = 0\n? Check1.Value; Timer1; Label1.Visible",
+        &["1  0 -1"],
+    );
+    prints(
+        "Label1.Tag = 5 & \"\"\n? Label1.Tag; Label1.BackColor = RGB(255, 255, 255)",
+        &["5-1"],
+    );
+    prints(
+        "Text1 = \"a\" + Chr$(13) + Chr$(10) + \"b\"\n? Len(Text1)",
+        &["3"],
+    );
+    // Variables hide properties, and arguments are copies of them.
+    prints(
+        "Dim Caption\nCaption = 5\n? Caption; Form1.Caption",
+        &["5 Test"],
+    );
+}
+
+/// Lists of lines.
+#[test]
+fn lists() {
+    prints(
+        "List1.AddItem \"b\": List1.AddItem \"a\", 0\n? List1.ListCount; List1.List(0); List1.List(1); List1.ListIndex",
+        &["2 ab-1"],
+    );
+    prints(
+        "For i = 1 To 3: List1.AddItem Str$(i): Next\nList1.ListIndex = 1\nList1.RemoveItem 0\n? List1.ListIndex; List1\nList1.List(0) = \"x\"\n? List1.Text\nList1.RemoveItem 0\n? List1.ListIndex\nList1.Clear\n? List1.ListCount",
+        &["0  2", "x", "-1", "0"],
+    );
+}
+
+/// Wrong values are errors that a program can handle.
+#[test]
+fn invalid_values() {
+    for (statement, fault) in [
+        ("List1.ListIndex = 0", Fault::INVALID_PROPERTY),
+        ("Check1.Value = 3", Fault::INVALID_PROPERTY),
+        ("Width = -1", Fault::INVALID_PROPERTY),
+        ("? List1.List(0)", Fault::INVALID_INDEX),
+        ("List1.RemoveItem 0", Fault::INVALID_INDEX),
+        ("List1.AddItem \"x\", 1", Fault::INVALID_INDEX),
+        ("Do: List1.AddItem Space$(5000): Loop", Fault::OUT_OF_MEMORY),
+        ("Do: List1.AddItem \"\": Loop", Fault::OUT_OF_MEMORY),
+    ] {
+        let mut machine = machine(&format!("Sub Form_Load ()\n{statement}\nEnd Sub"));
+        machine.fire(0, Event::Load);
+        let pause = finish(&mut machine, &mut Screen::default());
+        // Lines are those of the file.
+        let place = Place { unit: 0, line: 20 };
+        assert_eq!(pause, Pause::Failed(fault, place), "{statement}");
+    }
+}
+
+/// What the user and the program do leads to events, one after the other.
+#[test]
+fn events() {
+    let code = "Sub Text1_Change ()\n? \"change \" & Text1\nIf Text1 = \"a\" Then Text1 = \"b\"\n? \"done\"\nEnd Sub\n\
+                Sub Check1_Click ()\n? \"check\"; Check1\nEnd Sub\n\
+                Sub List1_Click ()\n? \"list\"; List1.ListIndex\nEnd Sub\n\
+                Sub Timer1_Timer ()\n? \"timer\"\nEnd Sub";
+    let mut machine = machine(code);
+    let mut screen = Screen::default();
+
+    machine.set(TEXT, Property::Text, "a".into()).unwrap();
+    machine
+        .set(CHECK, Property::Value, Value::Integer(1))
+        .unwrap();
+    machine
+        .set(CHECK, Property::Value, Value::Integer(1))
+        .unwrap();
+    machine.fire(TIMER, Event::Timer);
+    machine.fire(TIMER, Event::Timer);
+    machine.fire(COMMAND, Event::Click);
+    machine.fire(LABEL, Event::Click);
+    assert!(machine.is_handling(Event::Timer));
+    assert!(
+        machine
+            .set(LIST, Property::ListIndex, Value::Integer(5))
+            .is_err()
+    );
+
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(
+        screen.0,
+        "change a\ndone\ncheck 1 \ntimer\nchange b\ndone\n"
+    );
+    assert!(!machine.is_handling(Event::Timer));
+}
+
+/// `DoEvents` runs all events that wait, also inside of each other.
+#[test]
+fn events_during_others() {
+    let code = "Dim done\nSub Form_Load ()\nDo\n? DoEvents();\nLoop Until done = 2\n? \"end\"\nEnd Sub\n\
+                Sub Command1_Click ()\n? \"in\"\nDoEvents\ndone = done + 1\n? \"out\"\nEnd Sub";
+    let mut machine = machine(code);
+    let mut screen = Screen::default();
+
+    machine.fire(0, Event::Load);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::DoEvents);
+    machine.fire(COMMAND, Event::Click);
+    machine.fire(COMMAND, Event::Click);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::DoEvents);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::DoEvents);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, "in\nin\nout\nout\n 1 end\n");
+}
+
+/// Forms see each other's controls, and modules those of all forms.
+#[test]
+fn several_units() {
+    let text = "' A comment.\nBegin Form Form1\nBegin Label Same\nCaption = \"1\"\nEnd\nEnd\n\
+                Sub Form_Load ()\n? Same; Form2.Same; Form2.Caption\nShow\nEnd Sub\n\
+                Begin Form Form2\nCaption = \"two\"\nBegin Label Same\nCaption = \"2\"\nEnd\nEnd\n\
+                Begin Module Module1\nEnd\n\nSub Show ()\n? Form1.Same.Caption\nEnd Sub";
+    let image = Project::parse(text).unwrap().compile().unwrap();
+    let mut machine = Machine::new(image);
+    let mut screen = Screen::default();
+
+    machine.fire(0, Event::Load);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, "12two\n1\n");
+    assert_eq!(machine.objects()[2].class, Class::Form);
+}
+
+/// Problems with objects, with the lines of the file.
+#[test]
+fn problems() {
+    for (body, expected) in [
+        ("Text1.Foo = 1", "20:1: Property not found: Foo"),
+        ("Text1.Interval = 1", "20:1: Property not found: Interval"),
+        (
+            "List1.ListCount = 1",
+            "20:1: This property cannot be changed here",
+        ),
+        (
+            "Text1.MultiLine = 1",
+            "20:1: This property cannot be changed here",
+        ),
+        ("Command1 = 1", "20:1: Property missing: Command1"),
+        ("Text1.AddItem \"x\"", "20:1: Method not found: AddItem"),
+        ("List1.AddItem", "20:1: Wrong number of arguments"),
+        ("Width = \"x\"", "20:9: Type mismatch"),
+        ("Text1(1) = 1", "20:1: No array: Text1"),
+        (
+            "For Width = 1 To 2: Next",
+            "20:5: Cannot be assigned: Width",
+        ),
+    ] {
+        assert_eq!(problem(body), expected, "{body}");
+    }
+
+    let unit = |code: &str| {
+        let project = Project::parse(&project(code)).unwrap();
+        project.compile().expect_err("this is wrong").to_string()
+    };
+    assert_eq!(unit("Dim Text1"), "19:5: Duplicate definition: Text1");
+    assert_eq!(
+        unit("Sub Command1_Click (x)\nEnd Sub"),
+        "19:5: An event needs a Sub without parameters"
+    );
+}
+
+/// Problems in the descriptions.
+#[test]
+fn wrong_descriptions() {
+    for (text, expected) in [
+        ("x = 1", "1:1: Expected: Begin Form or Begin Module"),
+        ("Begin Form Form1", "2:1: Expected: End"),
+        (
+            "Begin Form Form1\nFoo = 1\nEnd",
+            "2:1: Property not found: Foo",
+        ),
+        (
+            "Begin Form Form1\nFoo\nEnd",
+            "2:1: Expected: Begin, End or a property",
+        ),
+        (
+            "Begin Form F\nBegin Foo Foo1\nEnd\nEnd",
+            "2:1: Unknown control: Foo",
+        ),
+        (
+            "Begin Form F\nBegin Label A\nEnd\nBegin Label a\nEnd\nEnd",
+            "4:1: Duplicate definition: a",
+        ),
+        (
+            "Begin Form F\nWidth = 1e9\nEnd",
+            "2:1: Invalid property value",
+        ),
+        (
+            "Begin Form F\nEnd\nBegin Module\nEnd",
+            "3:1: Expected: Begin, End or a property",
+        ),
+    ] {
+        let problem = Project::parse(text).expect_err("this is wrong");
+        assert_eq!(problem.to_string(), expected, "{text}");
+    }
+
+    let only_code = Project::parse("Begin Module M\nEnd").unwrap();
+    assert!(only_code.compile().is_err());
+}

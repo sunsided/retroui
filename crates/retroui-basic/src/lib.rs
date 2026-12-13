@@ -22,7 +22,7 @@
 //! }
 //!
 //! let text = "Sub Main ()\n  Debug.Print 6 * 7\nEnd Sub";
-//! let image = compile(&[Source { text, is_form: false }]).unwrap();
+//! let image = compile(&[Source { text, line: 1, items: &[] }]).unwrap();
 //!
 //! let mut machine = Machine::new(image);
 //! let main = machine.find(0, "main").unwrap();
@@ -33,7 +33,7 @@
 //! assert_eq!(screen.0, " 42 \n");
 //! ```
 //!
-//! What differs from Visual Basic: forms and files are not there yet, records contain no arrays,
+//! What differs from Visual Basic: files are not there yet, all sizes are in pixels, records contain no arrays,
 //! strings have no fixed length, and there is neither `Variant` nor a type for money or dates.
 
 #![forbid(unsafe_code)]
@@ -43,16 +43,20 @@ mod fault;
 pub mod image;
 mod lexer;
 mod machine;
+pub mod object;
 mod parser;
 mod problem;
+pub mod project;
 mod syntax;
 mod value;
 
-pub use compiler::{Source, compile};
+pub use compiler::{Item, Source, compile};
 pub use fault::Fault;
 pub use image::Image;
 pub use machine::{Machine, Moment, NotStarted, Outside, Pause, Place, Question, Reply, Step};
+pub use object::Object;
 pub use problem::{Position, Problem};
+pub use project::Project;
 pub use value::{Binary, Kind, MAX_TEXT, Unary, Value};
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use super::{Machine, NotStarted, Pause, Place, memory::Reference};
 use crate::{
     Fault, Value,
     image::{Handling, Op, Passing, Procedure},
+    object::Event,
 };
 
 /// How many procedures can call each other.
@@ -32,6 +33,8 @@ pub struct Frame {
     caller: usize,
     /// Whether it was started from outside. Errors do not reach what it has interrupted.
     is_event: bool,
+    /// The event it runs for, if so.
+    pub event: Option<Event>,
     /// Index of the operation with which the current statement begins.
     statement: usize,
     /// The line of that statement.
@@ -206,11 +209,13 @@ impl Machine {
         index: usize,
         procedure: &Procedure,
         arguments: Vec<Value>,
+        event: Option<Event>,
     ) -> Result<(), NotStarted> {
         let floor = self.memory.cells.len();
         let frame = Frame {
             floor,
             is_event: true,
+            event,
             ..self.new_frame(index)
         };
 
@@ -244,6 +249,7 @@ impl Machine {
             returns: self.returns.len(),
             caller: self.next,
             is_event: false,
+            event: None,
             statement: 0,
             line: 0,
             handling: Handling::None,

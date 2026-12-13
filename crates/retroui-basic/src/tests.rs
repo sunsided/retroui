@@ -1,10 +1,13 @@
 //! Runs whole programs.
 
+mod forms;
+
 use std::collections::BTreeSet;
 
 use crate::{
-    Fault, Image, Machine, Moment, NotStarted, Outside, Pause, Place, Question, Reply, Source,
-    Step, Value, compile,
+    Fault, Image, Item, Machine, Moment, NotStarted, Object, Outside, Pause, Place, Project,
+    Question, Reply, Source, Step, Value, compile,
+    object::{Class, Event, Property},
 };
 
 /// Keeps what a program prints. It is always the same time there.
@@ -28,11 +31,20 @@ impl Outside for Screen {
     }
 }
 
+/// A form without controls.
+fn form(name: &str) -> Vec<Item> {
+    vec![Item {
+        name: name.into(),
+        object: Object::new(Class::Form),
+    }]
+}
+
 /// Compiles a program that is a single module.
 fn image(text: &str) -> Image {
     let source = Source {
         text,
-        is_form: false,
+        line: 1,
+        items: &[],
     };
 
     compile(&[source]).unwrap_or_else(|problem| panic!("{problem}\n{text}"))
@@ -88,7 +100,8 @@ fn program_prints(text: &str, expected: &[&str]) {
 fn problem(text: &str) -> String {
     let source = Source {
         text,
-        is_form: false,
+        line: 1,
+        items: &[],
     };
 
     match compile(&[source]) {
@@ -585,12 +598,20 @@ fn steps_over_calls() {
 /// Forms keep their procedures and variables to themselves, modules share them.
 #[test]
 fn units() {
-    let form = "Dim own\nSub Main ()\nown = 1\nShared = 2\nHelp\n? own; Shared; Size\nEnd Sub\nSub Click ()\nEnd Sub";
+    let own = "Dim own\nSub Main ()\nown = 1\nShared = 2\nHelp\n? own; Shared; Size\nEnd Sub\nSub Click ()\nEnd Sub";
     let other = "Dim own\nSub Click ()\nEnd Sub";
     let module =
         "Global Shared\nGlobal Const Size = 9\nSub Help ()\nown = 7\nShared = Shared + 1\nEnd Sub";
-    let sources = [(form, true), (other, true), (module, false)]
-        .map(|(text, is_form)| Source { text, is_form });
+    let sources = [
+        (own, form("Form1")),
+        (other, form("Form2")),
+        (module, Vec::new()),
+    ];
+    let sources = sources.each_ref().map(|(text, items)| Source {
+        text,
+        line: 1,
+        items,
+    });
     let mut machine = Machine::new(compile(&sources).expect("it is valid"));
     let mut screen = Screen::default();
 
@@ -602,7 +623,8 @@ fn units() {
 
     let twice = [Source {
         text: "Sub A ()\nEnd Sub",
-        is_form: false,
+        line: 1,
+        items: &[],
     }; 2];
     let problem = compile(&twice).expect_err("both have the same name");
     assert_eq!(
@@ -669,7 +691,8 @@ fn every_beginning_of_a_program_is_handled() {
     for (end, _) in text.char_indices() {
         let source = Source {
             text: &text[..end],
-            is_form: true,
+            line: 1,
+            items: &form("Form1"),
         };
         let _ = compile(&[source]);
     }

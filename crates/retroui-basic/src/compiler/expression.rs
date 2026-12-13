@@ -59,6 +59,9 @@ impl Compiler {
             let target = self.locate(path, variable)?;
             return self.load(path.position, &target);
         }
+        if let Some(object) = self.object(path) {
+            return self.read_object(path, object);
+        }
 
         let [part] = &path.parts[..] else {
             let name = &path.parts[0].name.text;

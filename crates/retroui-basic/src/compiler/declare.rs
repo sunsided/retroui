@@ -136,16 +136,16 @@ impl Compiler {
         let key = procedure.name.key.clone();
         let unit = &mut self.units[self.unit];
         let is_new = !unit.names.contains_key(&key)
+            && !unit.controls.contains_key(&key)
             && unit.procedures.insert(key.clone(), index).is_none()
-            && (unit.is_form
+            && (unit.form.is_some()
                 || procedure.is_private
                 || self.shared_procedures.insert(key, index).is_none());
-
-        if is_new {
-            Ok(())
-        } else {
-            duplicate(procedure.position, &procedure.name)
+        if !is_new {
+            return duplicate(procedure.position, &procedure.name);
         }
+
+        self.connect_event(procedure.position, &procedure.name.key, index)
     }
 
     /// Declares the parameters of a procedure and its result for its own code.
@@ -275,6 +275,11 @@ impl Compiler {
         symbol: Symbol,
         reach: Reach,
     ) -> Result<(), Wrong> {
+        let controls = &self.units[self.unit].controls;
+        if reach == Reach::Unit && controls.contains_key(&name.key) {
+            return duplicate(position, name);
+        }
+
         let names = match reach {
             Reach::Shared => &mut self.shared,
             Reach::Unit => &mut self.units[self.unit].names,

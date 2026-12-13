@@ -96,8 +96,10 @@ impl Signature {
 /// The names of a unit.
 #[derive(Debug, Default)]
 pub struct UnitScope {
-    /// Whether it is a form, whose procedures are its own.
-    pub is_form: bool,
+    /// The form, if it is one. Its procedures are its own then.
+    pub form: Option<u32>,
+    /// The controls of the form.
+    pub controls: BTreeMap<String, u32>,
     /// Variables and constants.
     pub names: BTreeMap<String, Symbol>,
     /// Its own procedures.
@@ -108,16 +110,6 @@ pub struct UnitScope {
     pub base: i32,
     /// See [`syntax::Unit::defaults`](crate::syntax::Unit::defaults).
     pub defaults: Vec<(char, char, Kind)>,
-}
-
-impl UnitScope {
-    /// Without any names.
-    pub fn new(is_form: bool) -> Self {
-        Self {
-            is_form,
-            ..Self::default()
-        }
-    }
 }
 
 /// The names of a procedure, and what is not finished yet.

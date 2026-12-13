@@ -1,0 +1,218 @@
+//! Forms and controls while the program runs.
+
+use super::{Machine, NotStarted};
+use crate::{
+    Fault, Kind, Value,
+    image::Op,
+    object::{Class, Event, Method, Object, Property},
+};
+
+/// Most lines of a list.
+const MAX_LINES: usize = 10_000;
+/// How much all texts and lines of all objects can take together. They are drawn in every frame, for
+/// which a module only has limited time.
+const MAX_CONTENT: usize = 256 << 10;
+/// What a line counts in addition to its text.
+const LINE_CONTENT: usize = 32;
+/// Most events that can wait. Nobody clicks faster.
+const MAX_EVENTS: usize = 64;
+
+/// How much a property counts towards [`MAX_CONTENT`]: the length of its text, if it has one.
+fn length(object: &Object, property: Property) -> usize {
+    let is_own = property.kind() == Kind::Text && !property.is_computed(object.class);
+
+    if is_own {
+        object.text(property).len()
+    } else {
+        0
+    }
+}
+
+/// The same for a whole object.
+fn content(object: &Object) -> usize {
+    let properties = object.class.properties().iter();
+    let texts = properties.map(|property| length(object, *property));
+    let lines = object.lines.iter().map(|line| LINE_CONTENT + line.len());
+
+    texts.chain(lines).sum()
+}
+
+/// The same for all objects.
+pub fn contents(objects: &[Object]) -> usize {
+    objects.iter().map(content).sum()
+}
+
+/// The event after a change of a property.
+const fn event(class: Class, property: Property) -> Option<Event> {
+    match (class, property) {
+        (Class::TextBox, Property::Text) => Some(Event::Change),
+        (Class::CheckBox, Property::Value) | (Class::ListBox, Property::ListIndex) => {
+            Some(Event::Click)
+        }
+        (Class::Form, Property::Width | Property::Height) => Some(Event::Resize),
+        _ => None,
+    }
+}
+
+impl Machine {
+    /// All forms and controls. A form is in front of its controls.
+    #[must_use]
+    pub fn objects(&self) -> &[Object] {
+        &self.objects
+    }
+
+    /// Changes a property, whether the program or the user wants that. The event for it follows.
+    ///
+    /// # Errors
+    /// The faults of [`Object::set`], and [`Fault::OUT_OF_MEMORY`] if all texts together are too
+    /// long.
+    ///
+    /// # Panics
+    /// If there is no such object.
+    pub fn set(&mut self, object: u32, property: Property, value: Value) -> Result<(), Fault> {
+        let place = &mut self.objects[object as usize];
+        let others = self.content - length(place, property);
+        if matches!(&value, Value::Text(text) if others + text.len() > MAX_CONTENT) {
+            return Err(Fault::OUT_OF_MEMORY);
+        }
+
+        let is_new = place.set(property, value)?;
+        self.content = others + length(place, property);
+
+        if is_new && let Some(event) = event(place.class, property) {
+            self.fire(object, event);
+        }
+
+        Ok(())
+    }
+
+    /// Lets the procedure for an event run as soon as possible, if there is one.
+    pub fn fire(&mut self, object: u32, event: Event) {
+        let is_known = self.image.handlers.contains_key(&(object, event));
+        // These only tell that something is the case, so once is enough.
+        let is_waiting =
+            matches!(event, Event::Resize | Event::Timer) && self.events.contains(&(object, event));
+
+        if is_known && !is_waiting && self.events.len() < MAX_EVENTS {
+            self.events.push_back((object, event));
+        }
+    }
+
+    /// Whether the procedure for such an event is running, or is going to.
+    #[must_use]
+    pub fn is_handling(&self, event: Event) -> bool {
+        let is_waiting = self.events.iter().any(|(_, other)| *other == event);
+
+        is_waiting || self.frames.iter().any(|frame| frame.event == Some(event))
+    }
+
+    /// Starts the procedure for the next event. Returns whether there was one.
+    pub(super) fn begin_event(&mut self) -> bool {
+        let Some((object, event)) = self.events.pop_front() else {
+            return false;
+        };
+
+        let image = self.image.clone();
+        if let Some(index) = image.handlers.get(&(object, event)) {
+            let index = *index as usize;
+            let started =
+                self.enter_event(index, &image.procedures[index], Vec::new(), Some(event));
+            // With so many running procedures there is nothing better than to forget it.
+            let (Ok(()) | Err(NotStarted::Busy | NotStarted::Arguments)) = started;
+        }
+
+        true
+    }
+
+    /// Carries out an operation that uses an object.
+    pub(super) fn use_object(&mut self, op: Op) -> Result<(), Fault> {
+        match op {
+            Op::Get(object, property) => {
+                let value = self.objects[object as usize].get(property);
+                self.charge_text(&value);
+                self.values.push(value);
+            }
+            Op::Set(object, property) => {
+                let value = self.pop();
+                self.charge_text(&value);
+                self.set(object, property, value)?;
+            }
+            Op::GetLine(object) => {
+                let index = self.pop_long()?;
+                let index = line(index, &self.objects[object as usize], 0)?;
+                let text = self.objects[object as usize].lines[index].clone();
+                self.values.push(Value::Text(text));
+            }
+            Op::SetLine(object) => {
+                let (text, index) = (self.pop().to_text()?, self.pop_long()?);
+                let place = &mut self.objects[object as usize];
+                let index = line(index, place, 0)?;
+                let content = self.content - place.lines[index].len() + text.len();
+                if content > MAX_CONTENT {
+                    return Err(Fault::OUT_OF_MEMORY);
+                }
+                place.lines[index] = text;
+                self.content = content;
+            }
+            Op::Method(object, method) => self.call_method(object as usize, method)?,
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    /// Carries out a method of a list.
+    fn call_method(&mut self, object: usize, method: Method) -> Result<(), Fault> {
+        match method {
+            Method::AddItem => {
+                let (index, text) = (self.pop_long()?, self.pop().to_text()?);
+                let list = &mut self.objects[object];
+                let index = line(index, list, 1)?;
+                let content = self.content + LINE_CONTENT + text.len();
+                if list.lines.len() >= MAX_LINES || content > MAX_CONTENT {
+                    return Err(Fault::OUT_OF_MEMORY);
+                }
+
+                list.lines.insert(index, text);
+                if let Some(selected) = list.selected().filter(|selected| *selected >= index) {
+                    list.select(Some(selected + 1));
+                }
+                self.content = content;
+            }
+            Method::RemoveItem => {
+                let index = self.pop_long()?;
+                let list = &mut self.objects[object];
+                let index = line(index, list, 0)?;
+
+                let text = list.lines.remove(index);
+                match list.selected() {
+                    Some(selected) if selected == index => list.select(None),
+                    Some(selected) if selected > index => list.select(Some(selected - 1)),
+                    _ => {}
+                }
+                self.content -= LINE_CONTENT + text.len();
+            }
+            Method::Clear => {
+                let list = &mut self.objects[object];
+                let lines = std::mem::take(&mut list.lines);
+                list.select(None);
+                let freed: usize = lines.iter().map(|line| LINE_CONTENT + line.len()).sum();
+                self.content -= freed;
+            }
+        }
+
+        // The lines behind have to move.
+        let count = self.objects[object].lines.len();
+        self.charge(count / 16);
+
+        Ok(())
+    }
+}
+
+/// The index of a line in a list, or of one of `more` lines behind the last one.
+fn line(index: i32, list: &Object, more: usize) -> Result<usize, Fault> {
+    usize::try_from(index)
+        .ok()
+        .filter(|index| *index < list.lines.len() + more)
+        .ok_or(Fault::INVALID_INDEX)
+}

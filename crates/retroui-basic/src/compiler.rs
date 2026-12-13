@@ -12,6 +12,7 @@ mod builtin;
 mod call;
 mod declare;
 mod expression;
+mod object;
 mod scope;
 mod statement;
 mod variable;
@@ -21,6 +22,7 @@ use std::collections::BTreeMap;
 use crate::{
     Kind, Problem, Value,
     image::{Image, Op, Procedure},
+    object::Object,
     parser,
     problem::{Position, Wrong, wrong},
     syntax,
@@ -33,8 +35,19 @@ use scope::{Record, Scope, Shape, Signature, Symbol, UnitScope};
 pub struct Source<'a> {
     /// Its text.
     pub text: &'a str,
-    /// Whether it is a form. What a form contains is only known there.
-    pub is_form: bool,
+    /// The number of its first line, usually 1. All other lines are counted from there.
+    pub line: u32,
+    /// The form, and then its controls. Empty for a module.
+    pub items: &'a [Item],
+}
+
+/// A form or a control with its name.
+#[derive(Clone, Debug)]
+pub struct Item {
+    /// The name.
+    pub name: String,
+    /// What it is at first.
+    pub object: Object,
 }
 
 /// Compiles the units of a program.
@@ -44,10 +57,16 @@ pub struct Source<'a> {
 pub fn compile(sources: &[Source<'_>]) -> Result<Image, Problem> {
     let mut units = Vec::new();
     for (index, source) in sources.iter().enumerate() {
-        units.push(parser::parse(source.text).map_err(in_unit(index))?);
+        units.push(parser::parse(source.text, source.line).map_err(in_unit(index))?);
     }
 
     let mut compiler = Compiler::new(sources);
+    for (index, source) in sources.iter().enumerate() {
+        compiler.unit = index;
+        compiler
+            .declare_items(source.items)
+            .map_err(in_unit(index))?;
+    }
     for (index, unit) in units.iter().enumerate() {
         compiler.enter(index, unit);
         compiler.declare_records(unit).map_err(in_unit(index))?;
@@ -81,6 +100,8 @@ struct Compiler {
     shared: BTreeMap<String, Symbol>,
     /// Procedures that all units know, by name.
     shared_procedures: BTreeMap<String, u32>,
+    /// The units of all forms, by the name of the form.
+    forms: BTreeMap<String, usize>,
     /// The names of each unit.
     units: Vec<UnitScope>,
     /// All procedures, in the same order as in the image.
@@ -100,10 +121,8 @@ impl Compiler {
             image: Image::default(),
             shared: BTreeMap::new(),
             shared_procedures: BTreeMap::new(),
-            units: sources
-                .iter()
-                .map(|source| UnitScope::new(source.is_form))
-                .collect(),
+            forms: BTreeMap::new(),
+            units: sources.iter().map(|_| UnitScope::default()).collect(),
             signatures: Vec::new(),
             records: Vec::new(),
             unit: 0,
