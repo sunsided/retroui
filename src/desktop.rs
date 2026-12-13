@@ -91,11 +91,10 @@ impl Desktop {
         let screen = ui.max_rect();
         theme::fill(ui.painter(), screen, theme::FACE);
 
-        let tasks = self.tasks();
         let mut shell = Shell {
             window: self.program_manager,
             active: true,
-            tasks: &tasks,
+            tasks: &[],
             services: self.services(),
             commands: Vec::new(),
         };
@@ -109,6 +108,9 @@ impl Desktop {
         self.launch_arrivals(&mut shell);
 
         self.deliver(&mut shell);
+        // Workers may have finished just now, and nothing else leads to another frame.
+        let tasks = self.tasks();
+        shell.tasks = &tasks;
         self.handle_keys(ui, &mut shell);
         frame::show(&mut self.windows, ui, screen, &mut shell);
 
@@ -443,9 +445,10 @@ impl Desktop {
         while let Some(window) = next {
             let workers = self.workers.iter();
             for worker in workers.filter(|worker| worker.owner() == window.number()) {
+                let state = if worker.is_busy() { " (busy)" } else { "" };
                 tasks.push(Task {
                     window,
-                    title: format!("    Worker {}", tasks.len() + 1),
+                    title: format!("    Worker {}{state}", tasks.len() + 1),
                     worker: Some(worker.peer().clone()),
                 });
             }

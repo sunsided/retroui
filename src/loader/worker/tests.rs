@@ -84,7 +84,7 @@ fn long_work() {
     let sizes: Vec<_> = messages.iter().map(|m| m.data.len()).collect();
     assert_eq!(sizes, [3, 4]);
     assert_eq!(messages[0].from, peer(8));
-    assert_eq!(worker.waiting, 0);
+    assert!(!worker.is_busy());
     wait(|| is_awake.load(Ordering::Relaxed));
 }
 
@@ -100,6 +100,7 @@ fn endless_work() {
 
     thread::sleep(Duration::from_millis(50));
     assert!(worker.receive(|_| {}));
+    assert!(worker.is_busy());
     assert!(Arc::strong_count(&code) > 1);
 
     drop(worker);

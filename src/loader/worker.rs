@@ -95,6 +95,11 @@ impl Worker {
         &self.peer
     }
 
+    /// Whether it has something to do.
+    pub const fn is_busy(&self) -> bool {
+        self.waiting > 0
+    }
+
     /// Gives it work. That is lost if too much waits already.
     pub fn send(&mut self, message: Message) {
         self.call(&Call::Work(MAIN, message));

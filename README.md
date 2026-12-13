@@ -173,8 +173,8 @@ to them, and leaves drawing and input to a frontend. The one for egui is `src/fr
 Browsers reserve some of these for themselves, for example Ctrl+F4 to close the tab. The menus
 reach everything by mouse or touch as well.
 
-A double click on the desktop opens the Task List. It also shows the workers of each program, which
-"End Task" ends at once.
+A double click on the desktop opens the Task List. It also shows the workers of each program and
+whether they are busy. "End Task" ends them at once.
 
 ## License
 
