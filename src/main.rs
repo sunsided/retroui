@@ -18,6 +18,7 @@
 
 mod app;
 mod bundle;
+mod calls;
 mod controls;
 mod desktop;
 mod editor;

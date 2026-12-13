@@ -143,7 +143,7 @@ impl Ui<'_> {
         }
 
         for outline in windows.outlines() {
-            self.call(Request::DragOutline(outline.translate(offset)));
+            self.request(Request::DragOutline(outline.translate(offset)));
         }
 
         self.clip(None);
@@ -190,14 +190,14 @@ impl Ui<'_> {
             pressed,
             ..request::Window::new(window, &window.content.title, &visible)
         });
-        let Answer::Operations(operations) = self.call(request) else {
+        let Answer::Operations(operations) = self.request(request) else {
             return Vec::new();
         };
 
         let outer = self.enter(visible.client, visible.active);
         content(self, &mut window.content.content);
         self.leave(outer);
-        self.call(Request::EndWindow);
+        self.request(Request::EndWindow);
 
         operations
     }

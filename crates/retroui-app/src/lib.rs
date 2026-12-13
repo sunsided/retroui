@@ -20,6 +20,10 @@
 //! - The methods of [`Ui`] put components at fixed rectangles.
 //! - Other methods of [`Ui`] draw shapes, texts and images, and tell what the pointer does.
 //!
+//! Programs reach each other and the desktop in two ways: a call with [`System::call`] gets an
+//! answer, a message with [`System::post`] does not. [`shell`] has what the desktop can do, and
+//! [`tasks`] helps with several calls in a row.
+//!
 //! ```
 //! use retroui_app::{Application, Border, Image, Layout, Ui, elements::{button, column, label}, vec2};
 //!
@@ -53,6 +57,7 @@
 
 pub mod abi;
 mod application;
+mod call;
 mod color;
 pub mod dialogs;
 pub mod document;
@@ -66,19 +71,22 @@ mod menu;
 mod message;
 mod random;
 pub mod request;
+pub mod shell;
 mod system;
+pub mod tasks;
 mod ui;
 pub mod windows;
 
 pub use application::{Application, Closing, Reply};
+pub use call::{CallError, CallId, Handled, Invocation, MAX_METHOD, Method, Response};
 pub use color::Color;
 pub use emath::{Align2, Pos2, Rect, Vec2, pos2, vec2};
 pub use image::{Image, Pixels, TRANSPARENT};
 pub use input::{Area, Cursor, Drag, Event, Interaction, Key, Modifiers, Pointer, Role, Sense};
 pub use menu::{Entry, Menu};
-pub use message::{MAX_MESSAGE, Message, Peer, SHELL, Topic};
+pub use message::{MAX_MESSAGE, Message, Peer, Topic};
 pub use random::Random;
 pub use request::{Bars, Edit, LocalTime, Picked, TextArea, View};
 pub use retroui_wm::{Border, Layout, WindowId};
-pub use system::{Effect, FileQuery, Host, System};
+pub use system::{Effect, FileQuery, Host, MAX_EFFECTS, System, invoke};
 pub use ui::{Frame, LINE, MENU_HEIGHT, TEXT_HEIGHT, Ui, step};

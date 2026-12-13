@@ -28,7 +28,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use eframe::egui;
 use retroui_app::{
-    Closing, Host as _, Image, Layout, Message, Peer, Reply, System,
+    CallId, Closing, Host as _, Image, Invocation, Layout, MAX_EFFECTS, Message, Peer, Reply,
+    Response, System,
     abi::{Call, Effect, OLDEST, Outcome, VERSION, Window},
     dialogs::{FileDialog, MessageBox},
     files::file_name,
@@ -63,8 +64,6 @@ const BUNDLE_MEMORY: usize = 8 * MEMORY;
 const REQUEST_FUEL: u64 = 1000;
 /// The same for each byte of a request.
 const BYTE_FUEL: u64 = 64;
-/// How many messages, dialogs and the like a module may want per call. The rest is ignored.
-const MAX_EFFECTS: usize = 16;
 /// How much room the files of a module of the user may take together, in bytes.
 const MAX_FILES: usize = 1 << 20;
 /// What each of them takes at least, so that there cannot be too many.
@@ -276,7 +275,9 @@ impl Instance {
         let invalid = |_| wasmi::Error::new("it sent an invalid message");
         let limit = self.store.data().origin.fuel();
         let fuel = match call {
-            Call::Message(..) | Call::Disconnect(..) => limit / MESSAGE_SHARE,
+            Call::Message(..) | Call::Invoke(..) | Call::Response(..) | Call::Disconnect(..) => {
+                limit / MESSAGE_SHARE
+            }
             _ => limit,
         };
         let call = postcard::to_stdvec(call).map_err(invalid)?;
@@ -391,6 +392,8 @@ pub struct Loaded {
     instance: Rc<RefCell<Instance>>,
     /// Number of the program inside of the module.
     program: u32,
+    /// Number of the window, once it was used.
+    window: Option<u64>,
     /// The title after the last call.
     title: String,
     /// The icon.
@@ -428,6 +431,7 @@ impl Loaded {
         Self {
             instance,
             program: window.program,
+            window: None,
             title: check::title(window.title),
             icon: check::icon(window.icon),
             layout: check::layout(window.layout),
@@ -438,6 +442,7 @@ impl Loaded {
     /// Lets the module do something, and carries out what it wants. Returns its decision about
     /// closing.
     fn call(&mut self, call: &Call, shell: &mut Shell) -> Option<Closing> {
+        self.window = Some(shell.window.number());
         let result = {
             let mut instance = self.instance.borrow_mut();
             if instance.crashed {
@@ -445,7 +450,7 @@ impl Loaded {
                 return None;
             }
 
-            instance.store.data_mut().host.services = shell.services.clone();
+            instance.store.data_mut().host.enter(shell);
             let result = instance.call(call);
             instance.crashed = result.is_err();
             result
@@ -455,7 +460,8 @@ impl Loaded {
             Ok(outcome) => {
                 self.title = check::title(outcome.title);
                 self.start_workers(shell);
-                for effect in outcome.effects.into_iter().take(MAX_EFFECTS) {
+                // The answer to a call comes in addition.
+                for effect in outcome.effects.into_iter().take(1 + MAX_EFFECTS) {
                     self.carry_out(effect, shell);
                 }
 
@@ -490,6 +496,13 @@ impl Loaded {
         }
     }
 
+    /// Uses a number for a call, if this window has reserved it.
+    fn may_call(&self, id: CallId) -> bool {
+        let mut instance = self.instance.borrow_mut();
+
+        instance.store.data_mut().host.calls.send(id)
+    }
+
     /// Carries out what a program wants to happen to its window.
     fn carry_out(&self, effect: Effect, shell: &mut Shell) {
         match effect {
@@ -498,10 +511,19 @@ impl Loaded {
                 let dialog = Hosted::with(|system: &mut System| FileDialog::new(query, system));
                 shell.ask(dialog);
             }
-            Effect::Post { to, topic, data } if check::message(topic, &data) => {
+            Effect::Post { to, topic, data } if check::message(&data) => {
                 shell.post(self.module(), &to, topic, data);
             }
-            Effect::Post { .. } => {}
+            Effect::Call {
+                to,
+                id,
+                method,
+                data,
+            } if check::call(&method, &data) && self.may_call(id) => {
+                shell.call(self.module(), &to, id, method, data);
+            }
+            Effect::Post { .. } | Effect::Call { .. } => {}
+            Effect::Respond { id, data } => shell.respond(id, check::result(data)),
             // Only the dialog of the desktop may tell that the user has chosen a file.
             Effect::Reply(Reply::File(_)) => shell.reply(Reply::Dismissed),
             Effect::Reply(reply) => shell.reply(reply),
@@ -519,6 +541,9 @@ impl Loaded {
 impl Drop for Loaded {
     fn drop(&mut self) {
         let mut instance = self.instance.borrow_mut();
+        if let Some(window) = self.window {
+            instance.store.data_mut().host.calls.forget(window);
+        }
 
         if !instance.crashed {
             instance.crashed = instance.call(&Call::Drop(self.program)).is_err();
@@ -537,6 +562,10 @@ impl Program for Loaded {
 
     fn layout(&self) -> Layout {
         self.layout
+    }
+
+    fn on_start(&mut self, shell: &mut Shell) {
+        self.call(&Call::Started(self.program), shell);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, shell: &mut Shell) {
@@ -565,6 +594,18 @@ impl Program for Loaded {
         self.call(&Call::Message(self.program, message), shell);
     }
 
+    fn on_call(&mut self, call: Invocation, shell: &mut Shell) {
+        self.call(&Call::Invoke(self.program, call), shell);
+    }
+
+    fn on_response(&mut self, response: Response, shell: &mut Shell) {
+        let mut instance = self.instance.borrow_mut();
+        instance.store.data_mut().host.calls.finish(response.id);
+        drop(instance);
+
+        self.call(&Call::Response(self.program, response), shell);
+    }
+
     fn on_disconnect(&mut self, peer: Peer, shell: &mut Shell) {
         self.call(&Call::Disconnect(self.program, peer), shell);
     }
@@ -584,16 +625,12 @@ impl Program for Loaded {
     }
 }
 
-/// Starts a program from the contents of a file, or tells why that is not possible.
-pub fn launch(file: &str, origin: Origin, bytes: Result<&[u8], String>) -> Command {
-    match bytes.and_then(|bytes| Loaded::start(file, origin, bytes)) {
-        Ok(program) => Command::Launch(Box::new(program)),
-        Err(problem) => {
-            let file = file.to_uppercase();
-            let lines = [format!("Cannot run {file}."), problem];
-            Command::Launch(Box::new(error(&file, &lines)))
-        }
-    }
+/// The message that a file cannot run.
+pub fn refusal(file: &str, problem: String) -> Hosted<MessageBox> {
+    let file = file.to_uppercase();
+    let lines = [format!("Cannot run {file}."), problem];
+
+    error(&file, &lines)
 }
 
 /// The message after a crash, which every user of Windows 3.1 knows.
@@ -633,4 +670,4 @@ fn reason(error: &wasmi::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

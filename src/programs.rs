@@ -1,18 +1,14 @@
 //! The programs that come with the system.
 
-mod task_list;
-
 use std::borrow::Cow;
 
 use retroui_app::Image;
 
 use crate::{
-    loader::{self, Loaded, Origin},
-    program::{Command, Program as _},
+    loader::{Loaded, Origin},
+    program::Program as _,
     storage,
 };
-
-pub use task_list::TaskList;
 
 /// How to start a program.
 #[derive(Clone)]
@@ -21,19 +17,6 @@ pub enum Start {
     Bundled(&'static str),
     /// It is in this file in the folder of applications.
     Module(String),
-}
-
-impl Start {
-    /// The command that starts a new instance.
-    pub fn command(&self) -> Command {
-        match self {
-            Self::Bundled(file) => Command::Load(file),
-            Self::Module(file) => {
-                let bytes = storage::read_application(file);
-                loader::launch(file, Origin::User, bytes.as_deref().map_err(Clone::clone))
-            }
-        }
-    }
 }
 
 /// A program as it appears in a program group.

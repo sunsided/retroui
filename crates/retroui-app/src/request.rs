@@ -5,6 +5,10 @@
 //! anywhere, also outside of the process of its host.
 //!
 //! All rectangles and positions are relative to the top left corner of the window's contents.
+//!
+//! A request is for what the desktop can answer at once, and what only concerns the window, the files
+//! or the surroundings of the program itself. Whatever involves other windows, other programs or the
+//! user is a [`Method`](crate::Method) of the desktop, see [`shell`](crate::shell).
 
 use std::borrow::Cow;
 
@@ -13,7 +17,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use retroui_wm::{Border, Edge, Grip};
 
-use crate::{Area, Color, Event, Interaction, Key, Modifiers, Peer};
+use crate::{Area, CallId, Color, Event, Interaction, Key, Modifiers, Peer};
 
 /// Something a program wants from its host. Carried out at once, in order.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -215,6 +219,8 @@ pub enum Request<'a> {
     /// Start a worker. Answer: [`Answer::Peers`] with the worker alone, or [`Answer::Done`] if
     /// there are none.
     Fork,
+    /// Get a number for [`Effect::Call`](crate::abi::Effect::Call). Answer: [`Answer::Call`].
+    ReserveCall,
     /// List the files with an extension. Answer: [`Answer::Files`].
     ListFiles(&'a str),
     /// Read a file. Answer: [`Answer::File`].
@@ -268,6 +274,8 @@ pub enum Answer {
     Operations(Vec<Operation>),
     /// Windows.
     Peers(Vec<Peer>),
+    /// The number for a call, or `None` if there are too many.
+    Call(Option<CallId>),
     /// Names of files, or the problem.
     Files(Result<Vec<String>, String>),
     /// The contents of a file if it exists, or the problem.

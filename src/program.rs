@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use eframe::egui::{Ui, Vec2};
-use retroui_app::{Message, Peer, Topic};
+use retroui_app::{CallError, CallId, Invocation, Message, Peer, Response, Topic};
 
 use retroui_wm::WindowId;
 
@@ -25,6 +25,9 @@ pub trait Program {
     /// Size and border of the window. Read once, when the window opens.
     fn layout(&self) -> Layout;
 
+    /// Runs once, before anything else happens to the open window.
+    fn on_start(&mut self, _shell: &mut Shell) {}
+
     /// Draws the client area, which is the maximum rectangle of `ui`, and handles input.
     fn ui(&mut self, ui: &mut Ui, shell: &mut Shell);
 
@@ -45,6 +48,14 @@ pub trait Program {
     /// Receives a message of another window.
     fn on_message(&mut self, _message: Message, _shell: &mut Shell) {}
 
+    /// Answers a call of another window with [`Shell::respond`], now or later.
+    fn on_call(&mut self, call: Invocation, shell: &mut Shell) {
+        shell.respond(call.id, Err(CallError::Unknown));
+    }
+
+    /// Receives the answer to a call.
+    fn on_response(&mut self, _response: Response, _shell: &mut Shell) {}
+
     /// Learns that a window is gone with which this one has exchanged messages.
     fn on_disconnect(&mut self, _peer: Peer, _shell: &mut Shell) {}
 
@@ -52,17 +63,6 @@ pub trait Program {
     fn on_close(&mut self, _shell: &mut Shell) -> Closing {
         Closing::Close
     }
-}
-
-/// An open window or a worker, as listed by the Task List.
-#[derive(Clone, Debug)]
-pub struct Task {
-    /// Its window. Workers have the one that has made them.
-    pub window: WindowId,
-    /// The title of the window, or the name of the worker.
-    pub title: String,
-    /// The worker, if this is one.
-    pub worker: Option<Peer>,
 }
 
 /// A service that a window offers to others.
@@ -85,11 +85,13 @@ pub enum Command {
         /// The dialog.
         dialog: Box<dyn Program>,
     },
-    /// Load this module, which comes with retroui, and start it.
-    Load(&'static str),
     /// Hand a message to the window with this number, in the next frame.
     Post(u64, Message),
-    /// Run a program for another one, or not, after the user was asked.
+    /// Call a method of the window with this number, in the next frame.
+    Call(u64, Invocation),
+    /// Hand the answer of this window to the one that has called it.
+    Respond(WindowId, Response),
+    /// Run a program for another one, or not, as the user has decided.
     Decide(Run, bool),
     /// Close the dialog and hand its answer to its owner.
     Reply(WindowId, Reply),
@@ -120,21 +122,18 @@ pub enum Command {
 }
 
 /// The view a program has of the desktop while it is drawn.
-pub struct Shell<'a> {
+pub struct Shell {
     /// The top-level window that is being drawn.
     pub window: WindowId,
     /// Whether that window is the active one and may read the keyboard.
     pub active: bool,
-    /// All open top-level windows but dialogs with an owner, in the order they were opened. Each is
-    /// followed by its workers.
-    pub tasks: &'a [Task],
     /// The services of all windows at the beginning of the frame.
     pub services: Rc<[Service]>,
     /// Requests to the desktop, in order.
     pub commands: Vec<Command>,
 }
 
-impl Shell<'_> {
+impl Shell {
     /// Asks the desktop to carry out `command` after this frame.
     pub fn send(&mut self, command: Command) {
         self.commands.push(command);
@@ -155,6 +154,35 @@ impl Shell<'_> {
         let from = Peer { window, module };
 
         self.send(Command::Post(to.window, Message { from, topic, data }));
+    }
+
+    /// Calls a method of another window, which answers at [`Program::on_response`]. `module` is the
+    /// name of the module if this is one.
+    pub fn call(
+        &mut self,
+        module: Option<String>,
+        to: &Peer,
+        id: CallId,
+        method: String,
+        data: Vec<u8>,
+    ) {
+        let from = Peer {
+            window: self.window.number(),
+            module,
+        };
+        let call = Invocation {
+            from,
+            id,
+            method,
+            data,
+        };
+
+        self.send(Command::Call(to.window, call));
+    }
+
+    /// Answers a call to this window.
+    pub fn respond(&mut self, id: CallId, data: Result<Vec<u8>, CallError>) {
+        self.send(Command::Respond(self.window, Response { id, data }));
     }
 
     /// Closes this dialog and answers the window that opened it.

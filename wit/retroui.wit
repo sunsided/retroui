@@ -1,0 +1,737 @@
+/// What programs and the desktop say to each other, in version 8 of the interface.
+///
+/// This describes the types, so that programs can be written in other languages than Rust. Modules
+/// are no components: they have the exports and imports that are described in
+/// `crates/retroui-app/src/abi.rs`, and all values are encoded with postcard. That file also has the
+/// rules for the encoding. A test keeps the types in Rust and those in here the same.
+package retroui:desktop;
+
+/// Places, sizes and colours. All positions are in pixels and relative to the top left corner of the
+/// client area.
+interface geometry {
+  /// A position.
+  record pos { x: f32, y: f32 }
+
+  /// A distance or size.
+  record size { x: f32, y: f32 }
+
+  /// A rectangle, from the top left to the bottom right corner.
+  record rect { min: pos, max: pos }
+
+  /// A point of a text, in one direction.
+  enum align { min, center, max }
+
+  /// An opaque colour.
+  record color { red: u8, green: u8, blue: u8 }
+
+  /// An image with 16 colours: one line of text per row, with one hexadecimal digit per pixel. All
+  /// other characters are transparent.
+  type image = string;
+
+  /// The border of a window.
+  enum border {
+    /// Can be resized, minimized and maximized.
+    sizable,
+    /// Has a fixed size and can be minimized.
+    fixed,
+    /// Has a fixed size, opens centred and cannot be minimized.
+    dialog,
+  }
+
+  /// The first geometry of a window.
+  record layout {
+    border: border,
+    client: size,
+    /// The smallest client area, if the window can be resized.
+    min-client: size,
+  }
+
+  /// A part of a border: -1, 0 or 1 for left, none or right, and for top, none or bottom.
+  type edge = tuple<s8, s8>;
+
+  /// Where the user holds a window.
+  variant grip {
+    /// At the title bar.
+    caption,
+    border(edge),
+  }
+}
+
+/// Pointer and keyboard.
+interface input {
+  use geometry.{pos, rect, size};
+
+  /// A key of the keyboard.
+  variant key {
+    /// A letter in upper case or a digit.
+    %char(char),
+    /// A function key, from 1 on.
+    function(u8),
+    arrow-up,
+    arrow-down,
+    arrow-left,
+    arrow-right,
+    enter,
+    escape,
+    tab,
+    space,
+    backspace,
+    delete,
+    insert,
+    home,
+    end,
+    page-up,
+    page-down,
+  }
+
+  /// Keys that are held together with another one.
+  record modifiers {
+    shift: bool,
+    /// Ctrl, or the command key on a Mac.
+    command: bool,
+    alt: bool,
+  }
+
+  /// Something that came from the keyboard.
+  variant event {
+    /// Typed characters.
+    text(string),
+    /// A key went down, or repeats.
+    key(tuple<modifiers, key>),
+    copy,
+    cut,
+    paste(string),
+  }
+
+  /// The pointer at the beginning of a frame.
+  record pointer {
+    position: option<pos>,
+    /// Where the button went down, while it is held.
+    origin: option<pos>,
+    held: bool,
+    pressed: bool,
+    released: bool,
+  }
+
+  /// The state of a window at the beginning of a frame.
+  record frame {
+    /// Size of the client area.
+    size: size,
+    /// Whether the window has the keyboard.
+    active: bool,
+    /// Whether the clipboard can be read at any time.
+    can-paste: bool,
+    /// Seconds since some moment in the past.
+    time: f64,
+    pointer: pointer,
+  }
+
+  /// What an area reacts to.
+  enum sense { nothing, click, click-and-drag }
+
+  /// The shape of the pointer.
+  enum cursor { arrow, crosshair }
+
+  /// What an area is, for screen readers.
+  enum role { button, list-item, label, canvas, grid, group }
+
+  /// A part of the window that the program draws itself and that reacts to the pointer.
+  record area {
+    /// Unique in the window, like all of these numbers.
+    id: u64,
+    rect: rect,
+    sense: sense,
+    role: role,
+    label: string,
+    /// Whether it is selected, if it can be.
+    selected: option<bool>,
+    cursor: cursor,
+  }
+
+  /// The progress of dragging.
+  enum drag { none, started, moving, stopped }
+
+  /// What the pointer does to an area or component.
+  record interaction {
+    hovered: bool,
+    held: bool,
+    secondary-clicked: bool,
+    /// 0, or 1 or 2 if it was clicked in this frame.
+    clicks: u8,
+    drag: drag,
+    position: option<pos>,
+  }
+}
+
+/// How windows write to and call each other.
+interface messages {
+  /// A window or worker, or the desktop.
+  record peer {
+    /// Its number. That of the desktop is the largest possible one.
+    window: u64,
+    /// Name of the file without extension, if the program was loaded from one of the user.
+    module: option<string>,
+  }
+
+  /// What a message is about. The numbers belong to the programs.
+  type topic = u32;
+
+  /// Something that another window has sent. Nobody answers it or knows whether it arrives.
+  record message {
+    %from: peer,
+    topic: topic,
+    data: list<u8>,
+  }
+
+  /// Identifies a call.
+  type call-id = u64;
+
+  /// A call that has arrived.
+  record invocation {
+    %from: peer,
+    id: call-id,
+    /// The full name of the function, like `retroui:desktop/shell#run`.
+    method: string,
+    /// The encoded parameter. Several ones are a tuple.
+    data: list<u8>,
+  }
+
+  /// Why a call has no result.
+  variant call-error {
+    /// The other window does not exist, or went away.
+    gone,
+    /// There are too many calls at the moment.
+    busy,
+    /// The other side does not know the function or its parameters.
+    unknown,
+    /// The other side or the user does not want it, for this reason.
+    refused(string),
+  }
+
+  /// The encoded result of a call.
+  type call-result = result<list<u8>, call-error>;
+
+  /// The answer to a call.
+  record response {
+    id: call-id,
+    data: call-result,
+  }
+}
+
+/// What a module does when the desktop calls its export `retroui_handle`.
+interface program {
+  use geometry.{image, layout, size};
+  use input.{frame};
+  use messages.{call-id, call-result, invocation, message, peer, response, topic};
+
+  /// The number of a program inside of the module: its main window is 1, dialogs follow.
+  type program-id = u32;
+
+  /// What the module has to do.
+  variant call {
+    /// Start the main program, as a worker if it has a parent.
+    start(option<peer>),
+    /// The window is open.
+    started(program-id),
+    /// Draw the window.
+    show(tuple<program-id, frame>),
+    /// Take the answer of a dialog.
+    reply(tuple<program-id, reply>),
+    message(tuple<program-id, message>),
+    /// Answer a call. The first effect is the answer, unless it follows later.
+    invoke(tuple<program-id, invocation>),
+    /// Take the answer to an own call.
+    response(tuple<program-id, response>),
+    /// A window that this one knows is gone.
+    disconnect(tuple<program-id, peer>),
+    /// Decide about closing.
+    close(program-id),
+    /// Forget a program whose window is gone.
+    drop(program-id),
+  }
+
+  /// What came out of a call.
+  record outcome {
+    /// The current title of the window.
+    title: string,
+    /// What to do with the windows, in order. Only the first 16 count, besides an answer.
+    effects: list<effect>,
+    /// The decision, if the call was `close`.
+    closing: option<closing>,
+  }
+
+  /// What happens when the user closes a window.
+  enum closing { close, minimize, keep }
+
+  /// The answer of a dialog.
+  variant reply {
+    /// Cancelled or closed.
+    dismissed,
+    yes,
+    no,
+    /// The name of the chosen file.
+    file(string),
+    text(typed),
+  }
+
+  /// What the user has typed into a dialog.
+  record typed {
+    text: string,
+    /// The state of the check box.
+    checked: bool,
+  }
+
+  /// Something that happens to windows after the call.
+  variant effect {
+    /// Open a window, which is a dialog of this one unless the module just starts.
+    open(new-window),
+    /// Let the user choose a file.
+    ask-file(file-query),
+    post(outgoing-message),
+    call(outgoing-call),
+    /// Answer a call.
+    respond(response),
+    /// Close this dialog with an answer.
+    reply(reply),
+    /// Change the size of the client area.
+    resize(size),
+    minimize,
+    /// Close this window without asking.
+    close,
+    /// End a worker.
+    kill(peer),
+  }
+
+  /// A new window.
+  record new-window {
+    program: program-id,
+    title: string,
+    /// 32 by 32 pixels large.
+    icon: image,
+    layout: layout,
+    /// The name under which others find it.
+    service: option<string>,
+  }
+
+  /// Which file to ask for.
+  record file-query {
+    /// In lower case and without the dot.
+    extension: string,
+    /// The suggested name, if the file is going to be written.
+    save-as: option<string>,
+  }
+
+  /// A message to another window.
+  record outgoing-message {
+    to: peer,
+    topic: topic,
+    data: list<u8>,
+  }
+
+  /// A call of a function of another window.
+  record outgoing-call {
+    to: peer,
+    /// From the request `reserve-call`.
+    id: call-id,
+    method: string,
+    data: list<u8>,
+  }
+}
+
+/// What a module can ask for at any time by its import `request`. The answer is there at once. Workers
+/// always get `done`.
+interface host {
+  use geometry.{align, border, color, edge, grip, pos, rect, size};
+  use input.{area, event, interaction, key, modifiers};
+  use messages.{call-id, peer};
+
+  /// The requests. Each one tells which answer it has.
+  variant request {
+    /// Fill a rectangle: `done`.
+    fill(tuple<rect, color>),
+    /// Draw a line: `done`.
+    line(line),
+    /// Fill a convex polygon: `done`.
+    polygon(tuple<list<pos>, color>),
+    /// Draw a circle: `done`.
+    circle(circle),
+    /// Draw a text: `done`.
+    text(text),
+    /// Measure a text: `width`.
+    measure-text(string),
+    /// Draw an image at several places: `flag`, which is false if it has to be defined first.
+    image(images),
+    /// Define or replace an image: `done`.
+    define-image(image-definition),
+    /// Restrict drawing and input to a rectangle, or lift that: `done`.
+    clip(option<rect>),
+    /// Draw the face of a button: `done`.
+    bevel(bevel),
+    /// Draw an outline of one pixel: `done`.
+    outline(tuple<rect, color>),
+    /// Let a part of the window react to the pointer: `interaction`.
+    area(area),
+    /// Show a push button: `interaction`.
+    button(button),
+    /// Show a check box: `interaction`.
+    check-box(check-box),
+    /// Show a field for a line of text: `text` if it was changed.
+    text-field(text-field),
+    /// Show a text editor: `text-area`.
+    text-area(text-area),
+    /// Show a list: `picked`.
+    list-box(list-box),
+    /// Show scroll bars: `view`.
+    scroll(scroll),
+    /// Show the menu bar: `chosen`.
+    menu-bar(list<menu>),
+    /// Show an icon above its label: `interaction`, or `flag` if the image has to be defined first.
+    icon(icon),
+    /// Where a button of the pointer went down in a rectangle: `position`.
+    pressed-at(rect),
+    /// Show a window that is an icon: `operations`, or `flag` if the image has to be defined first.
+    minimized-window(minimized-window),
+    /// Show the frame of a window. Until `end-window`, everything is relative to its client area:
+    /// `operations`.
+    window(inner-window),
+    /// Go back to the surrounding window: `done`.
+    end-window,
+    /// Draw the outline of a window that is being dragged: `done`.
+    drag-outline(rect),
+    /// Take a key from the input if it was pressed: `flag`.
+    pressed(tuple<modifiers, key>),
+    /// Whether a key is held down: `flag`.
+    held(key),
+    /// Everything that came from the keyboard: `events`.
+    events,
+    /// Put a text on the clipboard: `done`.
+    copy(string),
+    /// Draw again after some seconds at the latest: `done`.
+    repaint-after(f32),
+    /// Date and time: `time`.
+    time,
+    /// An unpredictable number: `seed`.
+    seed,
+    /// Name and version of the desktop: `text`.
+    version,
+    /// The windows that offer a service: `peers`.
+    find(string),
+    /// Start a worker: `peers` with the worker, or `done` if there are none.
+    fork,
+    /// Get a number for a call: `call`.
+    reserve-call,
+    /// The files with an extension: `files`.
+    list-files(string),
+    /// Read a file: `file`.
+    read-file(string),
+    /// Create or replace a file: `written`.
+    write-file(written-file),
+    /// Delete a file: `written`.
+    remove-file(string),
+  }
+
+  /// The answers.
+  variant answer {
+    /// There is nothing to tell. Never encoded: its length is zero.
+    done,
+    flag(bool),
+    /// In pixels.
+    width(f32),
+    interaction(interaction),
+    text(option<string>),
+    text-area(edited),
+    picked(option<picked>),
+    view(view),
+    /// Indices of the menu and its entry.
+    chosen(option<tuple<u32, u32>>),
+    events(list<event>),
+    time(local-time),
+    seed(u64),
+    position(option<pos>),
+    operations(list<operation>),
+    peers(list<peer>),
+    /// The number for a call, unless there are too many.
+    call(option<call-id>),
+    /// Names of files, or the problem.
+    files(result<list<string>, string>),
+    /// The contents if the file exists, or the problem.
+    file(result<option<string>, string>),
+    /// Nothing, or the problem.
+    written(result<_, string>),
+  }
+
+  /// A line.
+  record line {
+    ends: tuple<pos, pos>,
+    width: f32,
+    color: color,
+  }
+
+  /// A circle.
+  record circle {
+    center: pos,
+    /// To the middle of the line.
+    radius: f32,
+    /// Of the line.
+    width: f32,
+    color: color,
+  }
+
+  /// A text in the system font.
+  record text {
+    position: pos,
+    /// Which point of the text is there, horizontally and vertically.
+    align: tuple<align, align>,
+    /// A whole multiple of the usual size.
+    scale: f32,
+    text: string,
+    color: color,
+  }
+
+  /// An image at several places.
+  record images {
+    key: u64,
+    /// The top left corners.
+    corners: list<pos>,
+  }
+
+  /// The pixels of an image.
+  record image-definition {
+    key: u64,
+    /// Pixels in a row.
+    width: u32,
+    /// Indices into the palette. 16 is transparent.
+    pixels: list<u8>,
+  }
+
+  /// The face of a button.
+  record bevel {
+    rect: rect,
+    /// Width of the shadow.
+    depth: u8,
+    pressed: bool,
+  }
+
+  /// A push button.
+  record button {
+    id: u64,
+    rect: rect,
+    label: string,
+    color: color,
+  }
+
+  /// A check box with its label.
+  record check-box {
+    id: u64,
+    rect: rect,
+    label: string,
+    checked: bool,
+  }
+
+  /// A field for a line of text.
+  record text-field {
+    id: u64,
+    rect: rect,
+    text: string,
+  }
+
+  /// A text editor. Positions count characters.
+  record text-area {
+    id: u64,
+    rect: rect,
+    text: string,
+    /// Whether long lines are broken.
+    wrap: bool,
+    /// Whether the text is another one, so that cursor and undo history start over.
+    replaced: bool,
+    edit: option<edit>,
+    /// Characters to select and scroll to.
+    select: option<tuple<u32, u32>>,
+  }
+
+  /// What to do with the selection of a text editor.
+  variant edit {
+    undo,
+    cut,
+    copy,
+    paste,
+    delete,
+    select-all,
+    /// Replace the selection.
+    insert(string),
+  }
+
+  /// What happened to a text editor.
+  record edited {
+    /// The new text, if it was changed.
+    text: option<string>,
+    /// The selected characters, or twice the position of the cursor.
+    selection: tuple<u32, u32>,
+  }
+
+  /// A list of lines.
+  record list-box {
+    id: u64,
+    rect: rect,
+    lines: list<string>,
+    selected: option<u32>,
+  }
+
+  /// The clicked line of a list.
+  record picked {
+    index: u32,
+    /// Whether it was a double click.
+    confirmed: bool,
+  }
+
+  /// Scroll bars.
+  record scroll {
+    id: u64,
+    rect: rect,
+    /// Size of the contents.
+    content: size,
+    /// When to show the horizontal and the vertical one.
+    bars: tuple<bars, bars>,
+  }
+
+  /// When to show a scroll bar.
+  enum bars { never, auto, always }
+
+  /// Scrolled contents.
+  record view {
+    /// The part of the window in which they are visible.
+    visible: rect,
+    /// Where their top left corner is.
+    origin: pos,
+  }
+
+  /// A menu. Texts have an `&` before their mnemonic letter.
+  record menu {
+    title: string,
+    entries: list<entry>,
+  }
+
+  /// A line of a menu, or a separator if it has no label.
+  record entry {
+    label: string,
+    shortcut: string,
+    enabled: bool,
+    checked: bool,
+  }
+
+  /// An icon.
+  record icon {
+    id: u64,
+    rect: rect,
+    /// The key of the image.
+    image: u64,
+    label: string,
+    selected: bool,
+  }
+
+  /// A window that is an icon.
+  record minimized-window {
+    id: u64,
+    rect: rect,
+    /// The key of the image.
+    image: u64,
+    title: string,
+    border: border,
+  }
+
+  /// The frame of a window inside of another one.
+  record inner-window {
+    id: u64,
+    title: string,
+    border: border,
+    maximized: bool,
+    rect: rect,
+    caption: rect,
+    client: rect,
+    active: bool,
+    /// Whether it must not react to the user.
+    blocked: bool,
+    /// The part of the border under the pointer.
+    hovered: option<edge>,
+    /// The part of the border where the button went down.
+    pressed: option<edge>,
+  }
+
+  /// Something the user did to the frame of a window.
+  variant operation {
+    restore,
+    minimize,
+    toggle-maximized,
+    close,
+    task-list,
+    /// Show where it would land, after the pointer moved this far.
+    drag(tuple<grip, size>),
+    /// Move it there.
+    drop,
+  }
+
+  /// Date and time where the user is.
+  record local-time {
+    year: s16,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+    second: u8,
+    millisecond: u16,
+  }
+
+  /// A file with its new contents.
+  record written-file {
+    name: string,
+    text: string,
+  }
+}
+
+/// The functions of the desktop itself, which programs use with a call. Those after `run` are only for
+/// programs that are a part of the desktop.
+interface shell {
+  use geometry.{image};
+  use messages.{peer};
+
+  /// A program that can be started.
+  record program {
+    /// Ascending without gaps.
+    id: u32,
+    group: string,
+    name: string,
+    icon: image,
+  }
+
+  /// An open window or a worker.
+  record task {
+    peer: peer,
+    title: string,
+    /// The window that has made the worker, if it is one.
+    owner: option<peer>,
+  }
+
+  /// At most 32 programs, beginning with the one that has this number. None if there are no more.
+  programs: func(first: u32) -> list<program>;
+
+  /// Starts a program, and returns its window as soon as that is open. The desktop may ask the user.
+  run: func(id: u32) -> peer;
+
+  /// The windows and workers without the one that asks, as soon as they differ from the known ones.
+  windows: func(known: list<task>) -> list<task>;
+
+  /// Restores a window and brings it to the front.
+  switch-to: func(window: peer);
+
+  /// Asks a window to close, or ends a worker.
+  end: func(task: peer);
+
+  /// Stacks all windows diagonally.
+  cascade: func();
+
+  /// Lays all windows out side by side.
+  tile: func();
+
+  /// Ends the session.
+  exit: func();
+}

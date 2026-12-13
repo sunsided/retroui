@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use retroui_app::Topic;
+use retroui_app::{CallId, Topic};
 
 use super::*;
 use crate::loader::tests::worker;
@@ -43,7 +43,7 @@ fn start(code: &Arc<[u8]>, ctx: &Context) -> Worker {
     let mut worker = Worker::start(fork, ctx).expect("there are threads");
     worker.send(Message {
         from: peer(OWNER),
-        topic: Topic::Custom(0),
+        topic: Topic(0),
         data: Vec::new(),
     });
 
@@ -54,7 +54,7 @@ fn start(code: &Arc<[u8]>, ctx: &Context) -> Worker {
 fn post(to: u64, size: usize) -> Effect {
     Effect::Post {
         to: peer(to),
-        topic: Topic::Custom(1),
+        topic: Topic(1),
         data: vec![0; size],
     }
 }
@@ -68,22 +68,40 @@ fn long_work() {
         (loop $again
             (local.set $count (i32.sub (local.get $count) (i32.const 1)))
             (br_if $again (local.get $count)))";
-    let effects = vec![post(OWNER, 3), post(9, 1), Effect::Minimize, post(OWNER, 4)];
+    let answer = Effect::Respond {
+        id: CallId(1),
+        data: Ok(Vec::new()),
+    };
+    let effects = vec![
+        answer,
+        post(OWNER, 3),
+        post(9, 1),
+        Effect::Minimize,
+        post(OWNER, 4),
+    ];
     let ctx = Context::default();
     let is_awake = Arc::new(AtomicBool::new(false));
     let wake = is_awake.clone();
     ctx.set_request_repaint_callback(move |_| wake.store(true, Ordering::Relaxed));
     let mut worker = start(&worker(work, effects).into(), &ctx);
 
-    let mut messages = Vec::new();
+    let mut letters = Vec::new();
     wait(|| {
-        assert!(worker.receive(|message| messages.push(message)));
-        !messages.is_empty()
+        assert!(worker.receive(|letter| letters.push(letter)));
+        !letters.is_empty()
     });
 
-    let sizes: Vec<_> = messages.iter().map(|m| m.data.len()).collect();
-    assert_eq!(sizes, [3, 4]);
-    assert_eq!(messages[0].from, peer(8));
+    let [
+        Letter::Response(response),
+        Letter::Message(first),
+        Letter::Message(second),
+    ] = &letters[..]
+    else {
+        panic!("{letters:?}");
+    };
+    assert_eq!(response.id, CallId(1));
+    assert_eq!([first.data.len(), second.data.len()], [3, 4]);
+    assert_eq!(first.from, peer(8));
     assert!(!worker.is_busy());
     wait(|| is_awake.load(Ordering::Relaxed));
 }
@@ -97,6 +115,13 @@ fn endless_work() {
         worker.call(&Call::Start(None));
     }
     assert_eq!(worker.waiting, MAX_WAITING);
+    let call = Invocation {
+        from: peer(OWNER),
+        id: CallId(1),
+        method: String::new(),
+        data: Vec::new(),
+    };
+    assert!(!worker.invoke(call), "the caller has to know that");
 
     thread::sleep(Duration::from_millis(50));
     assert!(worker.receive(|_| {}));

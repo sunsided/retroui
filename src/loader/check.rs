@@ -1,7 +1,7 @@
 //! Keeps impossible values of loaded programs away from egui.
 
 use eframe::egui::{Pos2, Rect, Vec2, vec2};
-use retroui_app::{Image, Layout, MAX_MESSAGE, SHELL, Topic, request::Request};
+use retroui_app::{CallError, Image, Layout, MAX_MESSAGE, MAX_METHOD, request::Request};
 
 use program_manager::GROUP;
 
@@ -21,6 +21,8 @@ const FRAME_FUEL: u64 = 20_000;
 const IMAGE_FUEL: u64 = 20_000;
 /// What it costs to use a file, as the desktop waits for the disk. A message leaves enough for a few.
 const FILE_FUEL: u64 = 2_000_000;
+/// Longest text of an icon, with room for line breaks.
+const MAX_ICON: usize = 32 * 34;
 /// Longest title in characters.
 const MAX_TITLE: usize = 200;
 
@@ -95,6 +97,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::Version
         | Request::Find(_)
         | Request::Fork
+        | Request::ReserveCall
         | Request::ListFiles(_)
         | Request::ReadFile(_)
         | Request::WriteFile { .. }
@@ -162,14 +165,30 @@ pub fn title(mut title: String) -> String {
     }
 }
 
-/// Whether a message is short enough, and other modules can read it.
-pub fn message(topic: Topic, data: &[u8]) -> bool {
-    data.len() <= MAX_MESSAGE && topic.is_portable()
+/// Whether a message is short enough.
+pub const fn message(data: &[u8]) -> bool {
+    data.len() <= MAX_MESSAGE
 }
 
-/// Whether a module may offer a service of this name. That of the desktop is taken.
-pub fn service(name: &str) -> bool {
-    name.len() <= MAX_TITLE && !name.eq_ignore_ascii_case(SHELL)
+/// Whether the name of a method and its arguments are short enough.
+pub const fn call(method: &str, data: &[u8]) -> bool {
+    method.len() <= MAX_METHOD && data.len() <= MAX_MESSAGE
+}
+
+/// The result of a call with a sensible length. The caller gets one in any case.
+pub fn result(result: Result<Vec<u8>, CallError>) -> Result<Vec<u8>, CallError> {
+    match result {
+        Ok(data) if data.len() > MAX_MESSAGE => {
+            Err(CallError::Refused("The answer is too long.".into()))
+        }
+        Err(CallError::Refused(reason)) => Err(CallError::Refused(title(reason))),
+        result => result,
+    }
+}
+
+/// Whether a service may have this name.
+pub const fn service(name: &str) -> bool {
+    name.len() <= MAX_TITLE
 }
 
 /// The icon if it has the right size, or else that of a window.
@@ -178,6 +197,8 @@ pub fn icon(icon: Image) -> Image {
         let pixels = icon.pixels();
         pixels.width == 32 && pixels.indices.len() == 32 * 32
     };
+    // It could have any number of empty lines, and others get to see it.
+    let is_short = String::from(icon.clone()).len() <= MAX_ICON;
 
-    if is_square { icon } else { GROUP }
+    if is_square && is_short { icon } else { GROUP }
 }

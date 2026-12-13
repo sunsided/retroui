@@ -1,5 +1,5 @@
-//! Builds all programs as modules, which retroui loads when they start. Only Program Manager becomes
-//! a part of it.
+//! Builds all programs as modules, which retroui loads when they start. Only Program Manager and
+//! the Task List become a part of it.
 
 #![forbid(unsafe_code)]
 
@@ -12,9 +12,9 @@ use std::{
 /// The target of all modules.
 const TARGET: &str = "wasm32-unknown-unknown";
 /// The modules.
-const MODULES: [&str; 13] = [
-    "calc", "pbrush", "progman", "sol", "winclock", "windung", "winmind", "winmine", "winmouse",
-    "winpad", "winrev", "wintile", "winwall",
+const MODULES: [&str; 14] = [
+    "calc", "pbrush", "progman", "sol", "taskman", "winclock", "windung", "winmind", "winmine",
+    "winmouse", "winpad", "winrev", "wintile", "winwall",
 ];
 /// Everything the modules are made of, besides their own folders.
 const SOURCES: [&str; 4] = ["Cargo.lock", "Cargo.toml", "crates", "programs"];

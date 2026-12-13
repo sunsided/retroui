@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
 
-use retroui_app::Topic;
+use retroui_app::CallError;
 
 use super::*;
 use crate::{app::App, storage, tests};
@@ -313,11 +313,23 @@ fn numbers_are_checked() {
     }
 
     assert!(check::service("ledger"));
-    assert!(!check::service("Shell"));
-    assert!(check::message(Topic::Run, &[0; 1000]));
+    assert!(check::message(&[0; 1000]));
     let too_long = vec![0; retroui_app::MAX_MESSAGE + 1];
-    assert!(!check::message(Topic::Run, &too_long));
-    assert!(!check::message(Topic::Custom(usize::MAX), &[]));
+    assert!(!check::message(&too_long));
+    assert!(!check::call("", &too_long));
+    assert!(!check::call(&"x".repeat(300), &[]));
+    assert!(matches!(
+        check::result(Ok(too_long)),
+        Err(CallError::Refused(_))
+    ));
+
+    let lines = format!("{}\n", "0".repeat(32)).repeat(32);
+    let icon = |text: &str| check::icon(Image::from(String::from(text)));
+    assert_eq!(icon(&lines), Image::from(lines.clone()));
+    assert_ne!(
+        icon(&lines.replace('\n', "\n\n\n")).key(),
+        Image::from(lines).key()
+    );
 
     assert_eq!(check::size(vec2(f32::NAN, -3.0)), vec2(1.0, 1.0));
     assert_eq!(check::size(vec2(1e9, 50.0)), vec2(4096.0, 50.0));
@@ -393,6 +405,64 @@ fn files_have_a_limit() {
     assert!(matches!(removed, Answer::Written(Ok(()))));
     let foreign = state.answer(Request::RemoveFile("letter.ini"));
     assert!(matches!(foreign, Answer::Written(Err(_))));
+}
+
+/// What a module wants after it has got a call, if every call has these effects.
+fn commands(then: &str, effects: Vec<Effect>) -> Vec<Command> {
+    let module = worker(then, effects);
+    let mut loaded = Loaded::start("evil.wasm", Origin::User, &module).expect("it can start");
+    let mut shell = Shell {
+        window: WindowId::next(),
+        active: true,
+        services: Rc::new([]),
+        commands: Vec::new(),
+    };
+    loaded.on_call(
+        Invocation {
+            from: Peer::DESKTOP,
+            id: CallId(5),
+            method: String::new(),
+            data: Vec::new(),
+        },
+        &mut shell,
+    );
+
+    shell.commands
+}
+
+/// Numbers of calls cannot be made up, as the limit for open calls depends on them. Answers go to
+/// the desktop, which knows who has to answer what.
+#[test]
+fn calls_cannot_be_forged() {
+    let forged = Effect::Call {
+        to: Peer::DESKTOP,
+        id: CallId(1 << 40),
+        method: "retroui:desktop/shell#exit".into(),
+        data: Vec::new(),
+    };
+    let answer = Effect::Respond {
+        id: CallId(5),
+        data: Ok(vec![3]),
+    };
+    let commands = commands("", vec![forged, answer]);
+
+    assert!(matches!(
+        &commands[..],
+        [Command::Respond(_, response)]
+            if response.id == CallId(5) && response.data == Ok(vec![3])
+    ));
+}
+
+/// A module that crashes during a call does not answer, but its window goes away. Whoever waits gets
+/// to know then.
+#[test]
+fn crashes_end_calls() {
+    let commands = commands("unreachable", Vec::new());
+
+    assert!(matches!(
+        &commands[..],
+        [Command::Dismiss(_), Command::Launch(_)]
+    ));
 }
 
 /// Every file that cannot run is reported.

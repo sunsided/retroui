@@ -9,9 +9,9 @@ mod search;
 mod task;
 
 use retroui_app::{
-    Align2, Application, Area, Border, Color, Cursor, Entry, Image, Key, Layout, MENU_HEIGHT, Menu,
-    Message, Modifiers, Peer, Pixels, Pos2, Random, Rect, Role, System, Topic, Ui, Vec2, pos2,
-    vec2,
+    Align2, Application, Area, Border, CallId, Color, Cursor, Entry, Handled, Image, Invocation,
+    Key, Layout, MENU_HEIGHT, Menu, Method, Modifiers, Peer, Pixels, Pos2, Random, Rect, Response,
+    Role, System, Ui, Vec2, pos2, vec2,
 };
 
 use board::{Board, CELLS, cells, count};
@@ -35,10 +35,8 @@ const DELAY: f64 = 0.7;
 /// that takes about 7 ms in a browser.
 const PACE: usize = 500;
 
-/// Asks a worker for the best move, with a [`Task`].
-const SEARCH: Topic = Topic::Custom(0);
-/// The best move, with the number of the cell. There is none without a number.
-const FOUND: Topic = Topic::Custom(1);
+/// Finds the number of the best cell, if there is one. Only workers do this.
+const SEARCH: Method<Task, Option<u8>> = Method::new("retroui:reversi/worker#search");
 
 /// How far the computer looks ahead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,8 +97,8 @@ struct Thought {
 
 /// How far a search is.
 enum State {
-    /// The worker searches.
-    Away(Task),
+    /// The worker searches, which is this call.
+    Away(CallId, Task),
     /// There is no worker. The search goes on while the window is drawn.
     Here(Search),
     /// This is the best move, if there is any.
@@ -255,13 +253,15 @@ impl Reversi {
             seed: self.random.bits(),
         };
         self.worker = self.worker.take().or_else(|| ui.fork());
-        let is_sent = |worker| ui.post(worker, SEARCH, task.to_bytes()).is_ok();
+        let call = self
+            .worker
+            .as_ref()
+            .and_then(|worker| ui.call(worker, SEARCH, &task).ok());
 
         self.thinking = Some(Thought {
-            state: if self.worker.as_ref().is_some_and(is_sent) {
-                State::Away(task)
-            } else {
-                State::Here(task.search())
+            state: match call {
+                Some(id) => State::Away(id, task),
+                None => State::Here(task.search()),
             },
             start: ui.now(),
         });
@@ -272,7 +272,7 @@ impl Reversi {
     fn stop_thinking(&mut self, system: &mut System) {
         let thought = self.thinking.take();
 
-        if thought.is_some_and(|thought| matches!(thought.state, State::Away(_)))
+        if thought.is_some_and(|thought| matches!(thought.state, State::Away(..)))
             && let Some(worker) = self.worker.take()
         {
             system.kill(worker);
@@ -297,8 +297,8 @@ impl Reversi {
         }
 
         let best = match thought.state {
-            // The message of the worker leads to a new frame.
-            State::Away(_) => return,
+            // The answer of the worker leads to a new frame.
+            State::Away(..) => return,
             State::Here(_) => {
                 ui.repaint_after(0.0);
                 return;
@@ -473,40 +473,38 @@ impl Application for Reversi {
         )
     }
 
-    fn on_work(&mut self, message: Message, system: &mut System) {
-        let Some(task) = Task::from_bytes(&message.data).filter(|_| message.topic == SEARCH) else {
-            return;
+    fn on_call(&mut self, call: Invocation, system: &mut System) -> Handled {
+        // Everyone can call the window, which must not compute for so long.
+        if system.parent().as_ref() != Some(&call.from) {
+            return Handled::Unknown;
+        }
+        // A search has to look ahead.
+        let Some(task) = call.arguments(SEARCH).filter(|task| task.depth > 0) else {
+            return Handled::Unknown;
         };
 
         let mut search = task.search();
         while !search.run(PACE) {}
 
-        // One byte is never too long.
-        let cell = search.best().and_then(|cell| u8::try_from(cell).ok());
-        let _ = system.post(&message.from, FOUND, Vec::from_iter(cell));
+        let best = search.best().and_then(|cell| u8::try_from(cell).ok());
+        SEARCH.answer(&best)
     }
 
-    fn on_message(&mut self, message: Message, _system: &mut System) {
-        if message.topic == FOUND
-            && self.worker.as_ref() == Some(&message.from)
-            && let Some(thought) = &mut self.thinking
+    fn on_response(&mut self, response: Response, _system: &mut System) {
+        if let Some(thought) = &mut self.thinking
+            && let State::Away(id, task) = &thought.state
+            && *id == response.id
         {
-            let cell = message.data.first();
-            thought.state = State::Done(cell.map(|cell| usize::from(*cell)));
+            thought.state = match response.result(SEARCH) {
+                Ok(cell) => State::Done(cell.map(usize::from)),
+                // The worker is gone, or never came.
+                Err(_) => State::Here(task.search()),
+            };
         }
     }
 
     fn on_disconnect(&mut self, peer: Peer, _system: &mut System) {
-        if self.worker.as_ref() != Some(&peer) {
-            return;
-        }
-        self.worker = None;
-
-        if let Some(thought) = &mut self.thinking
-            && let State::Away(task) = &thought.state
-        {
-            thought.state = State::Here(task.search());
-        }
+        self.worker.take_if(|worker| *worker == peer);
     }
 
     fn ui(&mut self, ui: &mut Ui) {

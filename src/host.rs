@@ -17,7 +17,12 @@ use retroui_app::{
     request::{self, Answer, Operation, Request},
 };
 
-use crate::{controls, editor, frame, icons, menu, program::Service, sprite, storage, theme};
+use crate::{
+    calls::Calls,
+    controls, editor, frame, icons, menu,
+    program::{Service, Shell},
+    sprite, storage, theme,
+};
 
 /// Longest side of an image. Graphics cards cannot show much larger ones.
 const MAX_IMAGE: usize = 2048;
@@ -37,7 +42,9 @@ pub struct EguiHost {
     /// The images of the program.
     images: HashMap<u64, TextureHandle>,
     /// The services that the program can find.
-    pub services: Rc<[Service]>,
+    services: Rc<[Service]>,
+    /// The calls that the program has made.
+    pub calls: Calls,
 }
 
 /// A window while it is drawn.
@@ -57,6 +64,12 @@ struct Window {
 }
 
 impl EguiHost {
+    /// Lets the program see what the window that is about to do something sees.
+    pub fn enter(&mut self, shell: &Shell) {
+        self.services = shell.services.clone();
+        self.calls.enter(shell.window.number());
+    }
+
     /// Begins to draw a window whose client area is the maximum rectangle of `ui`.
     pub fn begin(&mut self, ui: &mut egui::Ui, active: bool, border: Border) -> Frame {
         let client = ui.max_rect();
@@ -185,6 +198,7 @@ impl Host for EguiHost {
             }
             // Only modules have workers, and the loader takes care of them.
             Request::Fork => Answer::Done,
+            Request::ReserveCall => Answer::Call(self.calls.reserve()),
             Request::Find(name) => Answer::Peers(
                 self.services
                     .iter()
