@@ -3,6 +3,8 @@
 A desktop in the style of Windows 3.11, written in Rust with [egui](https://github.com/emilk/egui).
 It runs as a native window and in the browser, and adapts to the size and pixel density of either.
 
+**[Try it in the browser](https://sunsided.github.io/retroui/)**
+
 ```sh
 task run     # native
 task web     # browser, http://localhost:8080
