@@ -12,6 +12,7 @@ use freecell::{FreeCell, Places};
 use mahjong::Mahjong;
 use mastermind::Mastermind;
 use mouse::Mouse;
+use pinball::Pinball;
 use pipes::Pipes;
 use reversi::Reversi;
 use snake::Snake;
@@ -483,6 +484,53 @@ fn pipes_are_laid() {
     tests::press(&mut harness, Modifiers::NONE, Key::F2);
     assert_eq!((harness.state().laid(), harness.state().level()), (0, 1));
     assert!(!harness.state().is_spilled());
+}
+
+/// The ball is launched by holding a key or the pointer, which then raise the flippers.
+#[test]
+fn pinball_is_played() {
+    let mut harness = tests::program(Pinball::new(1));
+    let table = tests::find(&harness, "Table");
+    let [left, right] = [table.left_center(), table.right_center()];
+    let [left, right] = [left + vec2(40.0, 0.0), right - vec2(40.0, 0.0)];
+    assert!(harness.state().is_ready());
+
+    for by_key in [true, false] {
+        for pressed in [true, false] {
+            if by_key {
+                harness.event(Event::Key {
+                    key: Key::Space,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+            } else {
+                tests::button(&mut harness, left, pressed);
+            }
+            harness.run_steps(60);
+            assert_eq!(harness.state().is_ready(), pressed);
+        }
+        assert!(harness.state().height() > 100.0);
+
+        for (place, raised) in [(left, [true, false]), (right, [false, true])] {
+            tests::button(&mut harness, place, true);
+            harness.run_steps(15);
+            assert_eq!(harness.state().raised(), raised);
+            tests::button(&mut harness, place, false);
+            harness.run_steps(15);
+            assert_eq!(harness.state().raised(), [false; 2]);
+        }
+
+        tests::press(&mut harness, Modifiers::NONE, Key::F3);
+        let height = harness.state().height();
+        harness.run_steps(30);
+        assert!((harness.state().height() - height).abs() < f32::EPSILON);
+
+        tests::press(&mut harness, Modifiers::NONE, Key::F2);
+        harness.run_steps(5);
+        assert!(harness.state().is_ready());
+    }
 }
 
 /// Two clicks take a pair, and undoing brings it back.

@@ -258,7 +258,7 @@ impl Application for ProgramManager {
     fn layout(&self) -> Layout {
         Layout {
             border: Border::Sizable,
-            client: vec2(480.0, 372.0),
+            client: vec2(632.0, 372.0),
             min_client: vec2(160.0, 100.0),
         }
     }
