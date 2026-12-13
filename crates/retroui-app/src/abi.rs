@@ -32,16 +32,16 @@ use emath::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Application, Closing, FileQuery, Frame, Host, Image, Layout, Message, Peer, Reply, System,
-    Topic, Ui, system,
+    Application, CallError, CallId, Closing, FileQuery, Frame, Host, Image, Invocation, Layout,
+    Message, Peer, Reply, Response, System, Topic, Ui, system,
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// The oldest version that the desktop still understands. Since then, new kinds of messages were
 /// only added at the end.
-pub const OLDEST: u32 = 6;
+pub const OLDEST: u32 = 8;
 
 /// The number of the main program, which always starts first.
 pub const MAIN: u32 = 1;
@@ -55,12 +55,19 @@ pub enum Call {
     /// Start the main program, as a worker if there is a parent. The first effect is
     /// [`Effect::Open`]. It is the only one for a window, and has no meaning for a worker.
     Start(Option<Peer>),
+    /// The window is open, see [`Application::on_start`].
+    Started(u32),
     /// Draw a window, see [`Application::ui`].
     Show(u32, Frame),
     /// Receive an answer, see [`Application::on_reply`].
     Reply(u32, Reply),
     /// Receive a message, see [`Application::on_message`].
     Message(u32, Message),
+    /// Answer a call, see [`Application::on_call`]. The first effect is [`Effect::Respond`], unless
+    /// the answer follows later.
+    Invoke(u32, Invocation),
+    /// Receive the answer to a call, see [`Application::on_response`].
+    Response(u32, Response),
     /// Learn that a window is gone, see [`Application::on_disconnect`].
     Disconnect(u32, Peer),
     /// Decide about closing, see [`Application::on_close`].
@@ -97,6 +104,24 @@ pub enum Effect {
         topic: Topic,
         /// The contents.
         data: Vec<u8>,
+    },
+    /// Call a method of another window.
+    Call {
+        /// The receiver.
+        to: Peer,
+        /// The number that [`Request::ReserveCall`](crate::request::Request::ReserveCall) has given.
+        id: CallId,
+        /// The name of the method.
+        method: String,
+        /// The encoded arguments.
+        data: Vec<u8>,
+    },
+    /// Answer a call of another window.
+    Respond {
+        /// The call.
+        id: CallId,
+        /// The encoded result.
+        data: Result<Vec<u8>, CallError>,
     },
     /// Close this dialog and answer the window that opened it.
     Reply(Reply),
@@ -139,9 +164,12 @@ pub struct Programs {
 impl Programs {
     /// Carries out a call of the desktop. Calls for unknown programs do nothing.
     pub fn handle(&mut self, call: Call, start: Start, host: &mut dyn Host) -> Outcome {
-        let (Call::Show(id, _)
+        let (Call::Started(id)
+        | Call::Show(id, _)
         | Call::Reply(id, _)
         | Call::Message(id, _)
+        | Call::Invoke(id, _)
+        | Call::Response(id, _)
         | Call::Disconnect(id, _)
         | Call::Close(id)
         | Call::Work(id, _)) = call
@@ -173,14 +201,18 @@ impl Programs {
             ui.into_system().finish()
         } else {
             let mut system = System::with_parent(host, self.parent.clone());
+            let mut answer = None;
             match call {
+                Call::Started(_) => program.on_start(&mut system),
+                Call::Invoke(_, call) => answer = system::invoke(&mut **program, call, &mut system),
+                Call::Response(_, response) => program.on_response(response, &mut system),
                 Call::Reply(_, reply) => program.on_reply(reply, &mut system),
                 Call::Message(_, message) => program.on_message(message, &mut system),
                 Call::Work(_, message) => program.on_work(message, &mut system),
                 Call::Disconnect(_, peer) => program.on_disconnect(peer, &mut system),
                 _ => closing = Some(program.on_close(&mut system)),
             }
-            system.finish()
+            answer.into_iter().chain(system.finish()).collect()
         };
 
         Outcome {
@@ -225,6 +257,18 @@ impl Programs {
             system::Effect::Open(dialog) => Effect::Open(self.open(dialog)),
             system::Effect::AskFile(query) => Effect::AskFile(query),
             system::Effect::Post { to, topic, data } => Effect::Post { to, topic, data },
+            system::Effect::Call {
+                to,
+                id,
+                method,
+                data,
+            } => Effect::Call {
+                to,
+                id,
+                method,
+                data,
+            },
+            system::Effect::Respond { id, data } => Effect::Respond { id, data },
             system::Effect::Reply(reply) => Effect::Reply(reply),
             system::Effect::Resize(size) => Effect::Resize(size),
             system::Effect::Minimize => Effect::Minimize,
@@ -240,7 +284,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        Area, Bars, Border, Closing, Color, Edit, Key, Modifiers, Role, TextArea,
+        Area, Bars, Border, Closing, Color, Edit, Handled, Key, Method, Modifiers, Role, TextArea,
         request::{self, Answer, Entry, Menu, Request},
     };
 
@@ -468,6 +512,88 @@ mod tests {
         handle(Call::Drop(1));
         assert_eq!(handle(Call::Close(1)).closing, None);
         assert_eq!(handle(Call::Close(2)).title, "Asking");
+    }
+
+    /// Adds one, after asking another window to do the same.
+    const ADD: Method<u8, u8> = Method::new("test:abi/numbers#add");
+
+    /// A program that answers calls.
+    struct Adding;
+
+    impl Application for Adding {
+        fn title(&self) -> String {
+            "Adding".into()
+        }
+
+        fn icon(&self) -> Image {
+            Image::new("0")
+        }
+
+        fn layout(&self) -> Layout {
+            Layout::fixed(Border::Fixed, vec2(1.0, 1.0))
+        }
+
+        fn ui(&mut self, _ui: &mut Ui) {}
+
+        fn on_start(&mut self, system: &mut System) {
+            let to = peer();
+            for _ in 0..system::MAX_EFFECTS {
+                system.call(&to, ADD, &1).expect("there is room");
+            }
+            assert_eq!(system.call(&to, ADD, &1), Err(CallError::Busy));
+            assert!(system.post(&to, Topic::Custom(0), "").is_err());
+        }
+
+        fn on_call(&mut self, call: Invocation, system: &mut System) -> Handled {
+            system.minimize();
+
+            call.arguments(ADD)
+                .map_or(Handled::Unknown, |number| ADD.answer(&(number + 1)))
+        }
+    }
+
+    /// Gives every call the same number.
+    struct Numbers;
+
+    impl Host for Numbers {
+        fn call(&mut self, request: Request<'_>) -> Answer {
+            match request {
+                Request::ReserveCall => Answer::Call(Some(CallId(3))),
+                _ => Answer::Done,
+            }
+        }
+    }
+
+    /// Some window.
+    fn peer() -> Peer {
+        Peer {
+            window: 7,
+            module: None,
+        }
+    }
+
+    /// A program can call others as soon as its window is open, but not too many at once. Its own
+    /// answer comes before everything else.
+    #[test]
+    fn calls_and_answers() {
+        let mut programs = Programs::default();
+        let mut handle = |call| programs.handle(call, |_| Box::new(Adding), &mut Numbers);
+        handle(Call::Start(None));
+
+        let started = handle(Call::Started(MAIN));
+        assert_eq!(started.effects.len(), system::MAX_EFFECTS);
+
+        let call = Invocation {
+            from: peer(),
+            id: CallId(9),
+            method: ADD.name().into(),
+            data: vec![41],
+        };
+        let answered = handle(Call::Invoke(MAIN, call));
+        assert!(matches!(
+            &answered.effects[..],
+            [Effect::Respond { id: CallId(9), data: Ok(data) }, Effect::Minimize] if *data == [42]
+        ));
     }
 
     /// A worker knows its parent from the start, and can write to it. A window has none.

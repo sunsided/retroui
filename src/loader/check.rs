@@ -1,7 +1,9 @@
 //! Keeps impossible values of loaded programs away from egui.
 
 use eframe::egui::{Pos2, Rect, Vec2, vec2};
-use retroui_app::{Image, Layout, MAX_MESSAGE, SHELL, Topic, request::Request};
+use retroui_app::{
+    CallError, Image, Layout, MAX_MESSAGE, MAX_METHOD, SHELL, Topic, request::Request,
+};
 
 use program_manager::GROUP;
 
@@ -95,6 +97,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::Version
         | Request::Find(_)
         | Request::Fork
+        | Request::ReserveCall
         | Request::ListFiles(_)
         | Request::ReadFile(_)
         | Request::WriteFile { .. }
@@ -165,6 +168,22 @@ pub fn title(mut title: String) -> String {
 /// Whether a message is short enough, and other modules can read it.
 pub fn message(topic: Topic, data: &[u8]) -> bool {
     data.len() <= MAX_MESSAGE && topic.is_portable()
+}
+
+/// Whether the name of a method and its arguments are short enough.
+pub fn call(method: &str, data: &[u8]) -> bool {
+    method.len() <= MAX_METHOD && data.len() <= MAX_MESSAGE
+}
+
+/// The result of a call with a sensible length. The caller gets one in any case.
+pub fn result(result: Result<Vec<u8>, CallError>) -> Result<Vec<u8>, CallError> {
+    match result {
+        Ok(data) if data.len() > MAX_MESSAGE => {
+            Err(CallError::Refused("The answer is too long.".into()))
+        }
+        Err(CallError::Refused(reason)) => Err(CallError::Refused(title(reason))),
+        result => result,
+    }
 }
 
 /// Whether a module may offer a service of this name. That of the desktop is taken.

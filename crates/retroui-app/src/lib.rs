@@ -53,6 +53,7 @@
 
 pub mod abi;
 mod application;
+mod call;
 mod color;
 pub mod dialogs;
 pub mod document;
@@ -71,6 +72,7 @@ mod ui;
 pub mod windows;
 
 pub use application::{Application, Closing, Reply};
+pub use call::{CallError, CallId, Handled, Invocation, MAX_METHOD, Method, Response};
 pub use color::Color;
 pub use emath::{Align2, Pos2, Rect, Vec2, pos2, vec2};
 pub use image::{Image, Pixels, TRANSPARENT};
@@ -80,5 +82,5 @@ pub use message::{MAX_MESSAGE, Message, Peer, SHELL, Topic};
 pub use random::Random;
 pub use request::{Bars, Edit, LocalTime, Picked, TextArea, View};
 pub use retroui_wm::{Border, Layout, WindowId};
-pub use system::{Effect, FileQuery, Host, System};
+pub use system::{Effect, FileQuery, Host, MAX_EFFECTS, System, invoke};
 pub use ui::{Frame, LINE, MENU_HEIGHT, TEXT_HEIGHT, Ui, step};

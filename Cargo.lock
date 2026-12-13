@@ -2622,6 +2622,7 @@ dependencies = [
  "retroui-app",
  "retroui-wm",
  "reversi",
+ "serde",
  "solitaire",
  "tiles",
  "walls",

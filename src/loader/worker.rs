@@ -27,11 +27,12 @@ use std::sync::Arc;
 
 use eframe::egui::Context;
 use retroui_app::{
-    Message, Peer,
+    Invocation, MAX_EFFECTS, Message, Peer, Response,
     abi::{Call, Effect, MAIN, Outcome},
 };
 
-use super::{MAX_EFFECTS, Origin, check};
+use super::{Origin, check};
+use crate::mail::Letter;
 
 #[cfg(not(target_arch = "wasm32"))]
 use native::Thread;
@@ -105,18 +106,27 @@ impl Worker {
         self.call(&Call::Work(MAIN, message));
     }
 
-    /// Passes a call on.
-    fn call(&mut self, call: &Call) {
-        if self.waiting < MAX_WAITING {
+    /// Lets it answer a call. Returns `false` if too much waits already.
+    pub fn invoke(&mut self, call: Invocation) -> bool {
+        self.call(&Call::Invoke(MAIN, call))
+    }
+
+    /// Passes a call on. Returns `false` if too many wait already.
+    fn call(&mut self, call: &Call) -> bool {
+        let has_room = self.waiting < MAX_WAITING;
+
+        if has_room {
             self.waiting += 1;
             self.thread
                 .send(&postcard::to_stdvec(call).expect("calls can be encoded"));
         }
+
+        has_room
     }
 
-    /// Hands all messages for its window to `post`. Returns `false` once it has crashed or closed
+    /// Hands all messages and answers for its window to `post`. Returns `false` once it has crashed or closed
     /// itself.
-    pub fn receive(&mut self, mut post: impl FnMut(Message)) -> bool {
+    pub fn receive(&mut self, mut post: impl FnMut(Letter)) -> bool {
         while let Some(result) = self.thread.receive() {
             let decode = |bytes: Vec<u8>| postcard::from_bytes::<Outcome>(&bytes).ok();
             let Some(outcome) = result.ok().and_then(decode) else {
@@ -124,13 +134,17 @@ impl Worker {
             };
             self.waiting = self.waiting.saturating_sub(1);
 
-            for effect in outcome.effects.into_iter().take(MAX_EFFECTS) {
+            for effect in outcome.effects.into_iter().take(1 + MAX_EFFECTS) {
                 match effect {
                     Effect::Post { to, topic, data }
                         if to.window == self.owner && check::message(topic, &data) =>
                     {
                         let from = self.peer.clone();
-                        post(Message { from, topic, data });
+                        post(Letter::Message(Message { from, topic, data }));
+                    }
+                    Effect::Respond { id, data } => {
+                        let data = check::result(data);
+                        post(Letter::Response(Response { id, data }));
                     }
                     Effect::Close => return false,
                     _ => {}

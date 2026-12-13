@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use eframe::egui::{Ui, Vec2};
-use retroui_app::{Message, Peer, Topic};
+use retroui_app::{CallError, CallId, Invocation, Message, Peer, Response, Topic};
 
 use retroui_wm::WindowId;
 
@@ -25,6 +25,9 @@ pub trait Program {
     /// Size and border of the window. Read once, when the window opens.
     fn layout(&self) -> Layout;
 
+    /// Runs once, before anything else happens to the open window.
+    fn on_start(&mut self, _shell: &mut Shell) {}
+
     /// Draws the client area, which is the maximum rectangle of `ui`, and handles input.
     fn ui(&mut self, ui: &mut Ui, shell: &mut Shell);
 
@@ -44,6 +47,14 @@ pub trait Program {
 
     /// Receives a message of another window.
     fn on_message(&mut self, _message: Message, _shell: &mut Shell) {}
+
+    /// Answers a call of another window with [`Shell::respond`], now or later.
+    fn on_call(&mut self, call: Invocation, shell: &mut Shell) {
+        shell.respond(call.id, Err(CallError::Unknown));
+    }
+
+    /// Receives the answer to a call.
+    fn on_response(&mut self, _response: Response, _shell: &mut Shell) {}
 
     /// Learns that a window is gone with which this one has exchanged messages.
     fn on_disconnect(&mut self, _peer: Peer, _shell: &mut Shell) {}
@@ -89,6 +100,10 @@ pub enum Command {
     Load(&'static str),
     /// Hand a message to the window with this number, in the next frame.
     Post(u64, Message),
+    /// Call a method of the window with this number, in the next frame.
+    Call(u64, Invocation),
+    /// Hand the answer of this window to the one that has called it.
+    Respond(WindowId, Response),
     /// Run a program for another one, or not, after the user was asked.
     Decide(Run, bool),
     /// Close the dialog and hand its answer to its owner.
@@ -155,6 +170,35 @@ impl Shell<'_> {
         let from = Peer { window, module };
 
         self.send(Command::Post(to.window, Message { from, topic, data }));
+    }
+
+    /// Calls a method of another window, which answers at [`Program::on_response`]. `module` is the
+    /// name of the module if this is one.
+    pub fn call(
+        &mut self,
+        module: Option<String>,
+        to: &Peer,
+        id: CallId,
+        method: String,
+        data: Vec<u8>,
+    ) {
+        let from = Peer {
+            window: self.window.number(),
+            module,
+        };
+        let call = Invocation {
+            from,
+            id,
+            method,
+            data,
+        };
+
+        self.send(Command::Call(to.window, call));
+    }
+
+    /// Answers a call to this window.
+    pub fn respond(&mut self, id: CallId, data: Result<Vec<u8>, CallError>) {
+        self.send(Command::Respond(self.window, Response { id, data }));
     }
 
     /// Closes this dialog and answers the window that opened it.

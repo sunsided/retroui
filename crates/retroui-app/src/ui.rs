@@ -162,7 +162,7 @@ impl Ui<'_> {
             })
             .collect();
 
-        let chosen = match self.call(Request::MenuBar(list)) {
+        let chosen = match self.request(Request::MenuBar(list)) {
             Answer::Chosen(Some((menu, entry))) => menus
                 .get(menu)
                 .and_then(|menu| menu.entries.get(entry)?.action.clone()),
@@ -216,7 +216,7 @@ impl Ui<'_> {
             text,
         };
 
-        match self.call(request) {
+        match self.request(request) {
             Answer::Text(Some(changed)) => {
                 *text = changed;
                 true
@@ -227,7 +227,7 @@ impl Ui<'_> {
 
     /// Shows a text editor. Returns the new text if it was changed, and the selected characters.
     pub fn text_area(&mut self, area: TextArea<'_>) -> (Option<String>, [usize; 2]) {
-        match self.call(Request::TextArea(area)) {
+        match self.request(Request::TextArea(area)) {
             Answer::TextArea { text, selection } => (text, selection),
             _ => (None, [0, 0]),
         }
@@ -248,7 +248,7 @@ impl Ui<'_> {
             selected,
         };
 
-        match self.call(request) {
+        match self.request(request) {
             Answer::Picked(picked) => picked,
             _ => None,
         }
@@ -257,7 +257,7 @@ impl Ui<'_> {
     /// Where a button of the pointer just went down in `rect`, unless a menu or the like lies above.
     /// Unlike [`Ui::area`], this is known before anything is drawn there.
     pub fn pressed_at(&mut self, rect: Rect) -> Option<Pos2> {
-        match self.call(Request::PressedAt(rect)) {
+        match self.request(Request::PressedAt(rect)) {
             Answer::Position(position) => position,
             _ => None,
         }
@@ -298,7 +298,7 @@ impl Ui<'_> {
             bars,
         };
 
-        match self.call(request) {
+        match self.request(request) {
             Answer::View(view) => view,
             _ => View {
                 visible: rect,
@@ -312,7 +312,7 @@ impl Ui<'_> {
 impl Ui<'_> {
     /// A request that is answered by an interaction.
     fn interaction(&mut self, request: Request<'_>) -> Interaction {
-        match self.call(request) {
+        match self.request(request) {
             Answer::Interaction(interaction) => interaction,
             _ => Interaction::default(),
         }
@@ -328,7 +328,7 @@ impl Ui<'_> {
     /// while the window is not active, or a menu is open.
     pub fn pressed(&mut self, modifiers: Modifiers, key: Key) -> bool {
         matches!(
-            self.call(Request::Pressed(modifiers, key)),
+            self.request(Request::Pressed(modifiers, key)),
             Answer::Flag(true)
         )
     }
@@ -337,13 +337,13 @@ impl Ui<'_> {
     /// long as the user wants, see [`Ui::pressed`] for everything else. Never while the window is not
     /// active, or a menu is open.
     pub fn held(&mut self, key: Key) -> bool {
-        matches!(self.call(Request::Held(key)), Answer::Flag(true))
+        matches!(self.request(Request::Held(key)), Answer::Flag(true))
     }
 
     /// Everything that came from the keyboard since the last frame. Empty while the window is
     /// not active, or a menu is open.
     pub fn events(&mut self) -> Vec<Event> {
-        match self.call(Request::Events) {
+        match self.request(Request::Events) {
             Answer::Events(events) => events,
             _ => Vec::new(),
         }
@@ -376,7 +376,7 @@ pub fn step(selected: Option<usize>, count: usize, [up, down]: [bool; 2]) -> Opt
 impl Ui<'_> {
     /// Fills a rectangle.
     pub fn fill(&mut self, rect: Rect, color: Color) {
-        self.call(Request::Fill(rect, color));
+        self.request(Request::Fill(rect, color));
     }
 
     /// Draws a line of one pixel from `from` to the right.
@@ -391,17 +391,17 @@ impl Ui<'_> {
 
     /// Draws a smooth line in any direction.
     pub fn line(&mut self, ends: [Pos2; 2], width: f32, color: Color) {
-        self.call(Request::Line { ends, width, color });
+        self.request(Request::Line { ends, width, color });
     }
 
     /// Fills a convex polygon.
     pub fn polygon(&mut self, corners: &[Pos2], color: Color) {
-        self.call(Request::Polygon(Cow::Borrowed(corners), color));
+        self.request(Request::Polygon(Cow::Borrowed(corners), color));
     }
 
     /// Draws a circle with a line of the given width.
     pub fn circle(&mut self, center: Pos2, radius: f32, width: f32, color: Color) {
-        self.call(Request::Circle {
+        self.request(Request::Circle {
             center,
             radius,
             width,
@@ -411,12 +411,12 @@ impl Ui<'_> {
 
     /// Draws the outline of a rectangle, one pixel wide and just inside of it.
     pub fn outline(&mut self, rect: Rect, color: Color) {
-        self.call(Request::Outline(rect, color));
+        self.request(Request::Outline(rect, color));
     }
 
     /// Draws the face of a button. A raised one casts a shadow `depth` pixels wide.
     pub fn bevel(&mut self, rect: Rect, depth: u8, pressed: bool) {
-        self.call(Request::Bevel {
+        self.request(Request::Bevel {
             rect,
             depth,
             pressed,
@@ -443,7 +443,7 @@ impl Ui<'_> {
         text: &str,
         color: Color,
     ) {
-        self.call(Request::Text {
+        self.request(Request::Text {
             position,
             align,
             scale,
@@ -454,7 +454,7 @@ impl Ui<'_> {
 
     /// Width of a text in pixels. Its height is [`TEXT_HEIGHT`].
     pub fn text_width(&mut self, text: &str) -> f32 {
-        match self.call(Request::MeasureText(text)) {
+        match self.request(Request::MeasureText(text)) {
             Answer::Width(width) => width,
             _ => 0.0,
         }
@@ -502,11 +502,11 @@ impl Ui<'_> {
         pixels: impl FnOnce() -> Pixels,
         request: impl Fn() -> Request<'r>,
     ) -> Answer {
-        let answer = self.call(request());
+        let answer = self.request(request());
 
         if matches!(answer, Answer::Flag(false)) {
             self.define_image(key, &pixels());
-            return self.call(request());
+            return self.request(request());
         }
 
         answer
@@ -519,7 +519,7 @@ impl Ui<'_> {
 
     /// Hands an image to the host.
     fn define_image(&mut self, key: u64, pixels: &Pixels) {
-        self.call(Request::DefineImage {
+        self.request(Request::DefineImage {
             key,
             width: pixels.width,
             pixels: &pixels.indices,
@@ -529,6 +529,6 @@ impl Ui<'_> {
     /// Restricts what is drawn from now on, and where it reacts to the pointer, to a rectangle.
     /// `None` takes that back.
     pub fn clip(&mut self, rect: Option<Rect>) {
-        self.call(Request::Clip(rect));
+        self.request(Request::Clip(rect));
     }
 }

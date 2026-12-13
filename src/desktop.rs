@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 use eframe::egui::{Context, CursorIcon, Key, Modifiers, Sense, Ui};
 
 use program_manager::ProgramManager;
-use retroui_app::{Message, Peer, Topic};
+use retroui_app::{CallError, Invocation, Message, Peer, Topic};
 use retroui_wm::{Window, WindowId};
 
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
         self, Loaded, Origin,
         worker::{Fork, MAX_WORKERS, Worker},
     },
-    mail::Mail,
+    mail::{Letter, Mail},
     menu,
     program::{Border, Command, Program, Reply, Service, Shell, Task},
     programs::{self, Entry, TaskList},
@@ -34,6 +34,8 @@ pub struct Desktop {
     ending: Option<Ending>,
     /// The program that was last ended in the Task List, and may have refused.
     ended: Option<WindowId>,
+    /// Windows that were just opened, see [`Program::on_start`].
+    starting: Vec<WindowId>,
     /// The messages between windows.
     mail: Mail,
     /// All programs, each with the name of its group. Messages refer to them by their index.
@@ -67,6 +69,7 @@ impl Desktop {
             program_manager,
             ending: None,
             ended: None,
+            starting: vec![program_manager],
             mail: Mail::default(),
             programs: programs::all(),
             refused: BTreeSet::new(),
@@ -194,17 +197,27 @@ impl Desktop {
 
     /// Takes a message for a window if that exists. Programs can make up numbers.
     fn post(&mut self, to: u64, message: Message) {
-        let receiver = if to == service::DESKTOP {
+        if let Some(receiver) = self.reachable(to, message.from.window) {
+            self.mail.post(&receiver, message);
+        }
+    }
+
+    /// Takes a call for a window. If that does not exist, the caller gets to know.
+    fn call(&mut self, to: u64, call: Invocation) {
+        let receiver = self.reachable(to, call.from.window);
+
+        self.mail.call(receiver.map(|peer| peer.window), call);
+    }
+
+    /// The receiver with this number, if it exists and the window `from` can write to it.
+    fn reachable(&mut self, to: u64, from: u64) -> Option<Peer> {
+        if to == service::DESKTOP {
             Some(service::peer())
         } else if let Some(worker) = self.worker(to) {
             // Workers only work for their own window.
-            (worker.owner() == message.from.window).then(|| worker.peer().clone())
+            (worker.owner() == from).then(|| worker.peer().clone())
         } else {
             self.window(to).map(peer)
-        };
-
-        if let Some(receiver) = receiver {
-            self.mail.post(&receiver, message);
         }
     }
 
@@ -232,8 +245,12 @@ impl Desktop {
         workers.retain(|worker| self.window(worker.owner()).is_some());
 
         workers.retain_mut(|worker| {
-            let owner = worker.owner();
-            worker.receive(|message| self.post(owner, message))
+            let (owner, number) = (worker.owner(), worker.peer().window);
+            worker.receive(|letter| match letter {
+                Letter::Message(message) => self.post(owner, message),
+                Letter::Response(response) => self.mail.respond(number, response),
+                Letter::Call(_) => {}
+            })
         });
         self.workers = workers;
     }
@@ -242,13 +259,23 @@ impl Desktop {
     fn deliver(&mut self, shell: &mut Shell) {
         self.collect_work();
 
-        for (number, message) in self.mail.take() {
+        for id in std::mem::take(&mut self.starting) {
+            if let Some(window) = self.receiver(id.number(), shell) {
+                window.content.on_start(shell);
+            }
+        }
+
+        for (number, letter) in self.mail.take() {
             if number == service::DESKTOP {
-                self.serve(&message, shell);
-            } else if let Some(worker) = self.worker(number) {
-                worker.send(message);
+                self.serve_letter(letter, shell);
+            } else if self.worker(number).is_some() {
+                self.hand_to_worker(number, letter);
             } else if let Some(window) = self.receiver(number, shell) {
-                window.content.on_message(message, shell);
+                match letter {
+                    Letter::Message(message) => window.content.on_message(message, shell),
+                    Letter::Call(call) => window.content.on_call(call, shell),
+                    Letter::Response(response) => window.content.on_response(response, shell),
+                }
             }
         }
 
@@ -264,6 +291,34 @@ impl Desktop {
         }
 
         shell.window = self.program_manager;
+    }
+
+    /// Gives a worker something to do.
+    fn hand_to_worker(&mut self, number: u64, letter: Letter) {
+        let Some(worker) = self.worker(number) else {
+            return;
+        };
+
+        match letter {
+            Letter::Message(message) => worker.send(message),
+            Letter::Call(call) => {
+                let id = call.id;
+                if !worker.invoke(call) {
+                    self.mail.fail(id, CallError::Busy);
+                }
+            }
+            // Workers cannot call anyone.
+            Letter::Response(_) => {}
+        }
+    }
+
+    /// Does what a window wants from the desktop itself.
+    fn serve_letter(&mut self, letter: Letter, shell: &mut Shell) {
+        match letter {
+            Letter::Message(message) => self.serve(&message, shell),
+            Letter::Call(call) => self.mail.fail(call.id, CallError::Unknown),
+            Letter::Response(_) => {}
+        }
     }
 
     /// The window with this number, ready to send commands.
@@ -485,11 +540,13 @@ impl Desktop {
             Command::Ask { owner, dialog } => {
                 self.windows.switch_to(owner);
                 if self.windows.dialog_of(owner).is_none() {
-                    frame::open(&mut self.windows, dialog, Some(owner));
+                    self.open(dialog, Some(owner));
                 }
             }
             Command::Load(file) => self.load(file, shell),
             Command::Post(to, message) => self.post(to, message),
+            Command::Call(to, call) => self.call(to, call),
+            Command::Respond(from, response) => self.mail.respond(from.number(), response),
             Command::Decide(run, allowed) => self.decide(run, allowed, shell),
             Command::Reply(dialog, reply) => self.reply(dialog, reply, shell),
             Command::Resize(window, client) => self.windows.resize(window, client),
@@ -518,7 +575,7 @@ impl Desktop {
         self.windows.remove(id);
 
         if id == self.program_manager {
-            self.program_manager = frame::open(&mut self.windows, spare_shell(), None);
+            self.program_manager = self.open(spare_shell(), None);
             self.post_programs(self.program_manager.number());
         }
     }
@@ -573,8 +630,16 @@ impl Desktop {
         if let Some(id) = open.map(Window::id) {
             self.windows.switch_to(id);
         } else {
-            frame::open(&mut self.windows, program, None);
+            self.open(program, None);
         }
+    }
+
+    /// Opens a window in any case.
+    fn open(&mut self, program: Box<dyn Program>, owner: Option<WindowId>) -> WindowId {
+        let id = frame::open(&mut self.windows, program, owner);
+        self.starting.push(id);
+
+        id
     }
 }
 
@@ -643,12 +708,17 @@ fn read_dropped(ui: &Ui, inbox: &Inbox) {
 #[cfg(test)]
 mod tests {
     use eframe::egui::vec2;
-    use retroui_app::{Application, Image, Layout, SHELL, System, Ui};
+    use retroui_app::{
+        Application, CallId, Handled, Image, Layout, Method, Response, SHELL, System, Ui,
+    };
 
     use super::*;
 
     /// What a window got, for the test to look at.
     type Log = Rc<RefCell<Vec<String>>>;
+
+    /// Answers with the same text, or never if that is empty.
+    const ECHO: Method<String, String> = Method::new("test:echo/echo#echo");
 
     /// Writes down all messages, and answers each of them with the same topic.
     struct Echo(Log);
@@ -684,6 +754,23 @@ mod tests {
             }
         }
 
+        fn on_start(&mut self, _system: &mut System) {
+            self.0.borrow_mut().push("start".into());
+        }
+
+        fn on_call(&mut self, call: Invocation, _system: &mut System) -> Handled {
+            match call.arguments(ECHO) {
+                Some(text) if text.is_empty() => Handled::Later,
+                Some(text) => ECHO.answer(&text),
+                None => Handled::Unknown,
+            }
+        }
+
+        fn on_response(&mut self, response: Response, _system: &mut System) {
+            let result = response.result(ECHO);
+            self.0.borrow_mut().push(format!("{result:?}"));
+        }
+
         fn on_disconnect(&mut self, peer: Peer, _system: &mut System) {
             self.0.borrow_mut().push(format!("gone {}", peer.window));
         }
@@ -714,6 +801,21 @@ mod tests {
                 logs,
                 windows,
             }
+        }
+
+        /// Calls a method from the first window.
+        fn call<A: serde::Serialize, R>(&mut self, to: u64, method: Method<A, R>, arguments: &A) {
+            let call = Invocation {
+                from: Peer {
+                    window: self.windows[0].number(),
+                    module: None,
+                },
+                id: CallId(WindowId::next().number()),
+                method: method.name().into(),
+                data: postcard::to_stdvec(arguments).expect("it can be encoded"),
+            };
+
+            self.step(vec![Command::Call(to, call)]);
         }
 
         /// What happens in a frame besides drawing, after the commands.
@@ -774,6 +876,32 @@ mod tests {
         let gone = format!("gone {}", second.number());
         assert_eq!(fixture.logs[0].borrow().last(), Some(&gone));
         fixture.step(vec![Command::Dismiss(first)]);
+    }
+
+    /// A window starts once. The first call gets its answer in the next frame, the others fail: one
+    /// with a wrong type, one to a window that is not there, and one to a window that closes.
+    #[test]
+    fn calls_are_answered() {
+        let mut fixture = Fixture::new();
+        let id = fixture.desktop.open(
+            Box::new(Hosted::new(Box::new(Echo(fixture.logs[0].clone())))),
+            None,
+        );
+        fixture.windows[0] = id;
+        let second = fixture.windows[1];
+
+        fixture.call(second.number(), ECHO, &"hello".into());
+        fixture.call(second.number(), Method::<u8, u8>::new(ECHO.name()), &200);
+        fixture.call(1 << 40, ECHO, &"nobody".into());
+        fixture.call(second.number(), ECHO, &String::new());
+        fixture.step(Vec::new());
+        let mut expected = vec!["start", r#"Ok("hello")"#, "Err(Unknown)", "Err(Gone)"];
+        assert_eq!(*fixture.logs[0].borrow(), expected);
+
+        fixture.step(vec![Command::Dismiss(second)]);
+        fixture.step(Vec::new());
+        expected.push("Err(Gone)");
+        assert_eq!(*fixture.logs[0].borrow(), expected);
     }
 
     /// Messages to windows that do not exist leave nothing behind. Otherwise a program could answer

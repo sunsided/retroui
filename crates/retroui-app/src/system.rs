@@ -4,13 +4,17 @@ use emath::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Application, MAX_MESSAGE, Peer, Reply, Topic,
+    Application, CallError, CallId, Invocation, MAX_MESSAGE, Method, Peer, Reply, Topic, call,
     dialogs::MessageBox,
     request::{Answer, LocalTime, Request},
 };
 
 /// The copyright of the desktop and its programs.
 const COPYRIGHT: &str = "Copyright © 2026 Markus Mayer";
+
+/// How many messages, calls, dialogs and the like a program may want each time it is called. The
+/// desktop ignores the rest.
+pub const MAX_EFFECTS: usize = 16;
 
 /// Carries out the requests of a program.
 pub trait Host {
@@ -43,6 +47,24 @@ pub enum Effect {
         topic: Topic,
         /// The contents.
         data: Vec<u8>,
+    },
+    /// Call a method of another window.
+    Call {
+        /// The receiver.
+        to: Peer,
+        /// The number that [`Request::ReserveCall`] has given.
+        id: CallId,
+        /// The name of the method.
+        method: String,
+        /// The encoded arguments.
+        data: Vec<u8>,
+    },
+    /// Answer a call of another window.
+    Respond {
+        /// The call.
+        id: CallId,
+        /// The encoded result.
+        data: Result<Vec<u8>, CallError>,
     },
     /// Close this dialog and answer the window that opened it.
     Reply(Reply),
@@ -91,7 +113,7 @@ impl<'a> System<'a> {
     }
 
     /// Passes a request on.
-    pub(crate) fn call(&mut self, request: Request<'_>) -> Answer {
+    pub(crate) fn request(&mut self, request: Request<'_>) -> Answer {
         self.host.call(request)
     }
 
@@ -119,7 +141,7 @@ impl<'a> System<'a> {
 
     /// Name and version of the desktop, separated by a space.
     pub fn version(&mut self) -> String {
-        match self.call(Request::Version) {
+        match self.request(Request::Version) {
             Answer::Text(Some(version)) => version,
             _ => String::new(),
         }
@@ -135,7 +157,7 @@ impl<'a> System<'a> {
     /// All windows that offer a service, starting with those of the desktop itself. Upper and
     /// lower case do not matter. While a program starts, it does not find anything yet.
     pub fn find(&mut self, service: &str) -> Vec<Peer> {
-        match self.call(Request::Find(service)) {
+        match self.request(Request::Find(service)) {
             Answer::Peers(peers) => peers,
             _ => Vec::new(),
         }
@@ -145,8 +167,8 @@ impl<'a> System<'a> {
     /// order. They are lost if the receiver is gone, or cannot keep up with them.
     ///
     /// # Errors
-    /// Describes the problem if the data is longer than [`MAX_MESSAGE`], or the number of the
-    /// topic does not fit into 32 bits.
+    /// Describes the problem if the data is longer than [`MAX_MESSAGE`], the number of the topic
+    /// does not fit into 32 bits, or the program has done [`MAX_EFFECTS`] such things at once.
     pub fn post(
         &mut self,
         to: &Peer,
@@ -160,6 +182,9 @@ impl<'a> System<'a> {
         if !topic.is_portable() {
             return Err("The number of the topic is too large.".into());
         }
+        if self.is_full() {
+            return Err(CallError::Busy.to_string());
+        }
 
         self.effects.push(Effect::Post {
             to: to.clone(),
@@ -168,6 +193,73 @@ impl<'a> System<'a> {
         });
 
         Ok(())
+    }
+
+    /// Calls a method of another window. The answer arrives at [`Application::on_response`], in a
+    /// later frame and with the returned number. There always is one, also if the other window does
+    /// not exist or closes.
+    ///
+    /// # Errors
+    /// Nothing was sent, and nothing will arrive:
+    ///
+    /// - [`CallError::Refused`] if the arguments are longer than [`MAX_MESSAGE`].
+    /// - [`CallError::Busy`] if the program waits for 256 answers already, or has done
+    ///   [`MAX_EFFECTS`] such things at once. It is always so while a program starts, and in
+    ///   workers.
+    pub fn call<A: Serialize, R>(
+        &mut self,
+        to: &Peer,
+        method: Method<A, R>,
+        arguments: &A,
+    ) -> Result<CallId, CallError> {
+        let data = call::encode(arguments)
+            .ok_or_else(|| CallError::Refused("The message is too long.".into()))?;
+        if self.is_full() {
+            return Err(CallError::Busy);
+        }
+        let Answer::Call(Some(id)) = self.request(Request::ReserveCall) else {
+            return Err(CallError::Busy);
+        };
+
+        self.effects.push(Effect::Call {
+            to: to.clone(),
+            id,
+            method: method.name().into(),
+            data,
+        });
+
+        Ok(id)
+    }
+
+    /// Answers a call that was left open with [`Handled::Later`](crate::Handled::Later). Only the
+    /// first answer to a call counts.
+    ///
+    /// # Errors
+    /// [`CallError::Busy`] if the program has done [`MAX_EFFECTS`] such things at once. The call is
+    /// still open then.
+    pub fn respond<A, R: Serialize>(
+        &mut self,
+        id: CallId,
+        method: Method<A, R>,
+        result: Result<&R, CallError>,
+    ) -> Result<(), CallError> {
+        if self.is_full() {
+            return Err(CallError::Busy);
+        }
+
+        let data = match result {
+            Ok(result) => method.answer(result).into_result(),
+            Err(error) => Some(Err(error)),
+        };
+        self.effects
+            .extend(data.map(|data| Effect::Respond { id, data }));
+
+        Ok(())
+    }
+
+    /// Whether the desktop would ignore another effect.
+    const fn is_full(&self) -> bool {
+        self.effects.len() >= MAX_EFFECTS
     }
 
     /// Starts a worker: a second copy of this program without a window, which computes in the
@@ -182,7 +274,7 @@ impl<'a> System<'a> {
     /// modules, and while a program starts. If the worker cannot start or crashes,
     /// [`Application::on_disconnect`] tells. So be prepared to do without.
     pub fn fork(&mut self) -> Option<Peer> {
-        match self.call(Request::Fork) {
+        match self.request(Request::Fork) {
             Answer::Peers(peers) => peers.into_iter().next(),
             _ => None,
         }
@@ -235,17 +327,17 @@ impl<'a> System<'a> {
 
     /// Draws the window again after some seconds, or earlier if something happens.
     pub fn repaint_after(&mut self, seconds: f32) {
-        self.call(Request::RepaintAfter(seconds));
+        self.request(Request::RepaintAfter(seconds));
     }
 
     /// Puts a text on the clipboard.
     pub fn copy(&mut self, text: &str) {
-        self.call(Request::Copy(text));
+        self.request(Request::Copy(text));
     }
 
     /// Date and time where the user is.
     pub fn time(&mut self) -> LocalTime {
-        match self.call(Request::Time) {
+        match self.request(Request::Time) {
             Answer::Time(time) => time,
             _ => LocalTime::default(),
         }
@@ -253,7 +345,7 @@ impl<'a> System<'a> {
 
     /// A number that is different every time, for [`Random::new`](crate::Random::new).
     pub fn seed(&mut self) -> u64 {
-        match self.call(Request::Seed) {
+        match self.request(Request::Seed) {
             Answer::Seed(seed) => seed,
             _ => 0,
         }
@@ -267,7 +359,7 @@ impl<'a> System<'a> {
     /// # Errors
     /// Describes the problem if the storage cannot be read.
     pub fn list_files(&mut self, extension: &str) -> Result<Vec<String>, String> {
-        match self.call(Request::ListFiles(extension)) {
+        match self.request(Request::ListFiles(extension)) {
             Answer::Files(files) => files,
             _ => Err(unavailable()),
         }
@@ -278,7 +370,7 @@ impl<'a> System<'a> {
     /// # Errors
     /// Describes the problem if the file exists but cannot be read as text.
     pub fn read_file(&mut self, name: &str) -> Result<Option<String>, String> {
-        match self.call(Request::ReadFile(name)) {
+        match self.request(Request::ReadFile(name)) {
             Answer::File(file) => file,
             _ => Err(unavailable()),
         }
@@ -289,7 +381,7 @@ impl<'a> System<'a> {
     /// # Errors
     /// Describes the problem if there is no permission.
     pub fn remove_file(&mut self, name: &str) -> Result<(), String> {
-        match self.call(Request::RemoveFile(name)) {
+        match self.request(Request::RemoveFile(name)) {
             Answer::Written(result) => result,
             _ => Err(unavailable()),
         }
@@ -303,11 +395,24 @@ impl<'a> System<'a> {
     /// Describes the problem if there is no room or no permission. The old contents are kept
     /// then.
     pub fn write_file(&mut self, name: &str, text: &str) -> Result<(), String> {
-        match self.call(Request::WriteFile { name, text }) {
+        match self.request(Request::WriteFile { name, text }) {
             Answer::Written(result) => result,
             _ => Err(unavailable()),
         }
     }
+}
+
+/// Only for those who run programs: lets a program answer a call. Returns the answer, unless it
+/// follows later.
+pub fn invoke(
+    program: &mut (impl Application + ?Sized),
+    call: Invocation,
+    system: &mut System,
+) -> Option<Effect> {
+    let id = call.id;
+    let data = program.on_call(call, system).into_result()?;
+
+    Some(Effect::Respond { id, data })
 }
 
 /// The problem if the host has no files at all.

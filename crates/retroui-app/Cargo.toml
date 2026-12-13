@@ -14,12 +14,6 @@ publish = false
 emath = { version = "0.38", features = ["serde"] }
 retroui-wm = { path = "../retroui-wm", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-
-# Only modules encode their requests.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-postcard = { version = "1", default-features = false, features = ["use-std"] }
-
-[dev-dependencies]
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 
 # The same as for the workspace, but `guest` needs unsafe code to talk to its host.

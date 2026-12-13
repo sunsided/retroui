@@ -53,6 +53,7 @@ reversi = { path = "programs/reversi" }
 solitaire = { path = "programs/solitaire" }
 tiles = { path = "programs/tiles" }
 walls = { path = "programs/walls" }
+serde = "1"
 wat = "1"
 egui_kittest = { version = "0.38", features = ["eframe"] }
 
