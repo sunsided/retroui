@@ -180,7 +180,7 @@ impl Parser {
 
         // In `Show (a), b` the brackets belong to the first argument only.
         self.at = start;
-        let mut path = self.plain_path()?;
+        let mut path = self.called_path()?;
         let arguments = self.open_arguments()?;
         if !arguments.is_empty()
             && let Some(last) = path.parts.last_mut()

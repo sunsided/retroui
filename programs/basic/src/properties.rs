@@ -1,7 +1,8 @@
 //! The list of properties of the selected object.
 
-use retroui_app::{Align2, Color, LINE, Rect, Ui, pos2, vec2};
+use retroui_app::{Align2, Color, Key, LINE, Modifiers, Rect, Ui, pos2, vec2};
 use retroui_basic::{
+    Value,
     object::Property,
     project::{shown, typed},
 };
@@ -67,13 +68,20 @@ impl Properties {
             self.known = current;
         }
 
+        let is_confirmed =
+            self.property.is_none() && ui.is_active() && ui.pressed(Modifiers::NONE, Key::Enter);
         let id = (
             "property",
             editor.selection.unit,
             editor.selection.item,
             self.property,
         );
-        if !ui.text_field(id, field, &mut self.text) {
+        let is_changed = ui.text_field(id, field, &mut self.text);
+        if is_confirmed {
+            // Not while it is typed, as the name may go on.
+            editor.join_array(self.text.trim());
+        }
+        if !is_changed {
             return;
         }
 
@@ -82,11 +90,8 @@ impl Properties {
                 editor.rename(self.text.trim());
             }
             Some(property) => {
-                if let Some(value) = typed(property, &self.text)
-                    && let Some(item) = editor.item_mut()
-                {
-                    // A number that is too large only is in the field.
-                    let _ = item.object.set(property, value);
+                if let Some(value) = typed(property, &self.text) {
+                    editor.set(property, value);
                 }
             }
         }
@@ -136,10 +141,10 @@ fn value(editor: &Editor, row: Option<Property>) -> String {
 
 /// Turns a property on or off, if it can only be that.
 fn toggle(editor: &mut Editor, row: Option<Property>) {
-    if let (Some(item), Some(property)) = (editor.item_mut(), row)
+    if let (Some(item), Some(property)) = (editor.item(), row)
         && property.is_flag()
     {
-        let value = retroui_basic::Value::flag(!item.object.is(property));
-        let _ = item.object.set(property, value);
+        let value = Value::flag(!item.object.is(property));
+        editor.set(property, value);
     }
 }

@@ -149,7 +149,9 @@ impl Session {
         }
         for form in &changes.closed {
             self.windows.remove(form);
-            self.timers.forget(form::controls(&self.machine, *form));
+        }
+        if !changes.closed.is_empty() {
+            self.timers.clean(&self.machine);
         }
 
         changes

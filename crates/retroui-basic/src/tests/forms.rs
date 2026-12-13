@@ -414,7 +414,10 @@ fn dialogs() {
 /// Only forms can be loaded.
 #[test]
 fn wrong_forms() {
-    assert_eq!(problem("Load Text1"), "20:1: Expected: form");
+    assert_eq!(
+        problem("Load Text1"),
+        "20:1: Expected: form or element of a control array"
+    );
     let many = |count| {
         let forms = (0..count).map(|index| format!("Begin Form Form{index}\nEnd\n"));
         let project = Project::parse(&forms.collect::<String>()).unwrap();
@@ -425,7 +428,10 @@ fn wrong_forms() {
     };
     assert_eq!(many(24), Ok(()));
     assert_eq!(many(25), Err("Too many forms".into()));
-    assert_eq!(problem("Unload"), "20:1: Expected: form");
+    assert_eq!(
+        problem("Unload"),
+        "20:1: Expected: form or element of a control array"
+    );
     assert_eq!(problem("Text1.Show"), "20:1: Method not found: Show");
     assert_eq!(problem("Show 1, 2"), "20:1: Wrong number of arguments");
 }
@@ -539,4 +545,122 @@ fn parameters_of_events() {
             "This event needs a Sub with numbers as parameters: 2"
         );
     }
+}
+
+/// A form with two texts in an array and a list in another one.
+fn with_arrays(code: &str) -> Machine {
+    let text = |index: u8| {
+        format!("Begin TextBox Text1\nIndex = {index}\nLeft = 5\nText = \"t{index}\"\nEnd\n")
+    };
+    let text = format!(
+        "Begin Form Form1\n{}{}Begin ListBox List1\nIndex = 3\nEnd\n\
+         Begin TextBox Other\nText = \"9\"\nEnd\nEnd\n{code}",
+        text(1),
+        text(0)
+    );
+    let project = Project::parse(&text).unwrap();
+    assert_eq!(
+        Project::parse(&project.to_text()).unwrap().to_text(),
+        project.to_text()
+    );
+
+    let image = project.compile();
+    let mut machine = Machine::new(image.unwrap_or_else(|problem| panic!("{problem}\n{text}")));
+    machine.open(0);
+
+    machine
+}
+
+/// Elements of control arrays are found by their number, which can be any expression.
+#[test]
+fn control_arrays() {
+    let mut machine = with_arrays(
+        "Sub Form_Load ()\nOn Error Resume Next\nFor i = 0 To 1: ? Text1(i); Text1(1 - i).Index;: Next: ?\n\
+         Text1(Text1(0).Index + 1) = Text1(0) & Form1.Text1(1).Text: ? Text1(1)\n\
+         ? Text1(2): ? Err\n\
+         List1(3).AddItem \"b\": List1(3).AddItem \"a\", 0: List1(3).List(1) = \"c\"\n\
+         ? List1(3).List(0); List1(3).List(Val(\"1\")); List1(3).ListCount\nEnd Sub\n\
+         Sub Text1_Change (Index As Integer)\n? \"change\"; Index\nEnd Sub",
+    );
+    let mut screen = Screen::default();
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, "t0 1 t1 0 \nt0t1\n 340 \nac 2 \nchange 1 \n");
+}
+
+/// Programs can make elements, which are gone again with their form.
+#[test]
+fn loaded_elements() {
+    let mut machine = with_arrays(
+        "Sub Form_Load ()\nOn Error Resume Next\nText1(0).Left = 7\nLoad Text1(5)\n\
+         ? Text1(5); Text1(5).Left; Text1(5).Visible; Text1(5).Index\n\
+         On Error Resume Next: Load Text1(5): ? Err;: Unload Text1(0): ? Err;: Unload Text1(6): ? Err;: Load Text1(-1): ? Err\n\
+         Text1(5) = \"new\"\nEnd Sub\n\
+         Sub Text1_Change (Index As Integer)\n? \"change\"; Index\nUnload Text1(5): Load Text1(6): Load Text1(7)\nEnd Sub\n\
+         Sub Other_Change ()\nUnload Form1\nLoad Form1\nEnd Sub",
+    );
+    let mut screen = Screen::default();
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, "t0 7  0  5 \n 360  362  340  5 \nchange 5 \n");
+    // The first one uses the place of the removed one.
+    assert_eq!(machine.controls(0), [1, 2, 3, 4, 5, 6]);
+    assert!(machine.is_there(6) && !machine.is_there(7));
+
+    screen.0.clear();
+    machine.fire(4, Event::Change);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(machine.controls(0).len(), 5 + 1);
+}
+
+/// Nobody can make more controls than fit on a form.
+#[test]
+fn elements_are_limited() {
+    let mut machine = with_arrays(
+        "Sub Form_Load ()\nOn Error GoTo Full\nFor i = 2 To 1000: Load Text1(i): Next\n\
+         Full: ? Err; i\nEnd Sub",
+    );
+    let mut screen = Screen::default();
+    while finish(&mut machine, &mut screen) == Pause::Budget {}
+    assert_eq!(screen.0, " 7  254 \n");
+}
+
+/// Names can only be the same in an array.
+#[test]
+fn wrong_arrays() {
+    let control = |class: &str, index: &str| format!("Begin {class} Same\n{index}\nEnd\n");
+    for (first, second, works) in [
+        (("Label", "Index = 0"), ("Label", "Index = 1"), true),
+        (("Label", "Index = 0"), ("Label", "Index = 0"), false),
+        (("Label", "Index = 0"), ("Label", ""), false),
+        (("Label", "Index = 0"), ("TextBox", "Index = 1"), false),
+    ] {
+        let text = [
+            "Begin Form Form1\n",
+            &control(first.0, first.1),
+            &control(second.0, second.1),
+            "End",
+        ];
+        let result = Project::parse(&text.concat());
+        let problem = "5:1: Duplicate definition: Same";
+        match result {
+            Ok(_) => assert!(works, "{text:?}"),
+            Err(error) => assert_eq!((error.to_string().as_str(), works), (problem, false)),
+        }
+    }
+
+    let problem = |line: &str| {
+        let text = format!(
+            "Begin Form Form1\n{}End\nSub Form_Load ()\n{line}\nEnd Sub",
+            control("TextBox", "Index = 0")
+        );
+        let project = Project::parse(&text).unwrap();
+        project.compile().map(|_| ()).unwrap_err().text
+    };
+    assert_eq!(problem("Same = 1"), "Subscript missing");
+    assert_eq!(problem("Same(1, 2) = 1"), "Subscript missing");
+    assert_eq!(
+        problem("Same(0).Index = 1"),
+        "This property cannot be changed here"
+    );
+    assert_eq!(problem("Form1(0).Same(0) = 1"), "No array: Form1");
+    assert_eq!(problem("Load Same"), "Subscript missing");
 }

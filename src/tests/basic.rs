@@ -340,3 +340,21 @@ fn more_controls() {
     drag(&mut harness, thumb, thumb + vec2(200.0, 0.0));
     assert!(exists(&harness, "At 100"));
 }
+
+/// Controls that the program has made are drawn and react, and know their number.
+#[test]
+fn control_arrays() {
+    let text = "Begin Form Form1\nCaption = \"Demo\"\nWidth = 320\nHeight = 200\n\
+                Begin CommandButton Command1\nCaption = \"Button 0\"\nIndex = 0\nEnd\nEnd\n\
+                Sub Form_Load ()\nFor i = 1 To 3\nLoad Command1(i)\nCommand1(i).Top = i * 40\n\
+                Command1(i).Caption = \"Button\" & Str$(i)\nCommand1(i).Visible = True\nNext\nEnd Sub\n\
+                Sub Command1_Click (Index As Integer)\nIf Index > 0 Then Unload Command1(Index)\n\
+                Caption = \"Was\" & Str$(Index)\nEnd Sub";
+    let mut harness = run(text);
+    click_on(&mut harness, "Button 2");
+    assert!(exists(&harness, "Was 2"));
+    assert!(!exists(&harness, "Button 2"));
+    assert!(exists(&harness, "Button 3"));
+    click_on(&mut harness, "Button 0");
+    assert!(exists(&harness, "Was 0"));
+}

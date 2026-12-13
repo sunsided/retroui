@@ -38,12 +38,11 @@ impl Compiler {
         } else if let Some(form) = self.own_method(&part.name.key) {
             return self.call_method(path, form);
         } else {
-            let op = match &*part.name.key {
-                "load" => Op::LoadForm,
-                "unload" => Op::UnloadForm,
-                _ => return undefined(),
+            return match &*part.name.key {
+                "load" => self.load_object(path.position, arguments, true),
+                "unload" => self.load_object(path.position, arguments, false),
+                _ => undefined(),
             };
-            return self.load_form(path.position, arguments, op);
         };
         if result.is_some() {
             self.emit(Op::Drop);

@@ -21,6 +21,7 @@ pub const LABEL: &[P] = &[
     P::Enabled,
     P::ForeColor,
     P::Height,
+    P::Index,
     P::Left,
     P::Tag,
     P::Top,
@@ -32,6 +33,7 @@ pub const LABEL: &[P] = &[
 pub const TEXT_BOX: &[P] = &[
     P::Enabled,
     P::Height,
+    P::Index,
     P::Left,
     P::MultiLine,
     P::Tag,
@@ -46,6 +48,7 @@ pub const BUTTON: &[P] = &[
     P::Caption,
     P::Enabled,
     P::Height,
+    P::Index,
     P::Left,
     P::Tag,
     P::Top,
@@ -58,6 +61,7 @@ pub const CHECK_BOX: &[P] = &[
     P::Caption,
     P::Enabled,
     P::Height,
+    P::Index,
     P::Left,
     P::Tag,
     P::Top,
@@ -70,6 +74,7 @@ pub const CHECK_BOX: &[P] = &[
 pub const LIST_BOX: &[P] = &[
     P::Enabled,
     P::Height,
+    P::Index,
     P::Left,
     P::ListCount,
     P::ListIndex,
@@ -87,6 +92,7 @@ pub const FRAME: &[P] = &[
     P::Enabled,
     P::ForeColor,
     P::Height,
+    P::Index,
     P::Left,
     P::Tag,
     P::Top,
@@ -98,6 +104,7 @@ pub const FRAME: &[P] = &[
 pub const COMBO_BOX: &[P] = &[
     P::Enabled,
     P::Height,
+    P::Index,
     P::Left,
     P::ListCount,
     P::ListIndex,
@@ -113,6 +120,7 @@ pub const COMBO_BOX: &[P] = &[
 pub const SCROLL_BAR: &[P] = &[
     P::Enabled,
     P::Height,
+    P::Index,
     P::LargeChange,
     P::Left,
     P::Max,
@@ -126,4 +134,4 @@ pub const SCROLL_BAR: &[P] = &[
 ];
 
 /// Those of a timer.
-pub const TIMER: &[P] = &[P::Enabled, P::Interval, P::Left, P::Tag, P::Top];
+pub const TIMER: &[P] = &[P::Enabled, P::Index, P::Interval, P::Left, P::Tag, P::Top];

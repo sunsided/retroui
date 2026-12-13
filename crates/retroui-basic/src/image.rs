@@ -24,9 +24,25 @@ pub struct Image {
     pub procedures: Vec<Procedure>,
     /// The forms and controls, as they are at first. A form is in front of its controls.
     pub objects: Vec<Object>,
-    /// The procedures that run when something happens to an object.
+    /// The control arrays.
+    pub controls: Vec<ControlArray>,
+    /// The procedures that run when something happens to an object. All elements of a control array
+    /// have those of its first one.
     pub handlers: BTreeMap<(u32, Event), u32>,
 }
+
+/// Controls with the same name.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ControlArray {
+    /// The object whose procedures all of them share.
+    pub origin: u32,
+    /// The objects by the numbers that the code has for them.
+    pub elements: BTreeMap<i16, u32>,
+}
+
+/// The object of an operation that takes it from the last value, where [`Op::Select`] has put it, instead
+/// of always using the same one. Other values that the operation takes come after it.
+pub const SELECTED: u32 = u32::MAX;
 
 /// A compiled `Sub` or `Function`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -185,7 +201,13 @@ pub enum Op {
     Input,
     /// Let other things happen, and push the number of open forms.
     DoEvents,
-    /// Push the value of a property of an object.
+    /// Take a number and push the object of a control array that has it.
+    Select(u32),
+    /// Take a number and make such an element of a control array.
+    LoadElement(u32),
+    /// Take a number and remove that element of a control array.
+    UnloadElement(u32),
+    /// Push the value of a property of an object, which can be [`SELECTED`] as for the next ones.
     Get(u32, Property),
     /// Take a value and change a property of an object.
     Set(u32, Property),

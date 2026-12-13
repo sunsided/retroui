@@ -188,10 +188,10 @@ impl Reader<'_> {
             object: Object::new(Class::Form),
         }];
         // The objects that are not at their end yet. The form is always there.
-        let mut open = vec![0];
+        let mut open = vec![(0, self.position())];
 
         while let Some((position, line)) = self.line()? {
-            let current = open[open.len() - 1];
+            let (current, begin) = open[open.len() - 1];
             match line {
                 Line::Begin(class, name) => {
                     if !items[current].object.class.is_container() {
@@ -199,7 +199,7 @@ impl Reader<'_> {
                     }
                     let mut item = control(position, &class, name, &items)?;
                     item.object.parent = u32::try_from(current).unwrap_or(0);
-                    open.push(items.len());
+                    open.push((items.len(), position));
                     items.push(item);
                 }
                 Line::Assign(property, value) => {
@@ -207,6 +207,10 @@ impl Reader<'_> {
                 }
                 Line::End => {
                     open.pop();
+                    if !is_unique(&items, current) {
+                        let text = format!("Duplicate definition: {}", items[current].name);
+                        return wrong(begin, text);
+                    }
                     if open.is_empty() {
                         return Ok(items);
                     }
@@ -324,14 +328,36 @@ pub fn is_name(text: &str) -> bool {
     }
 }
 
-/// A new control, whose name must not be in use.
+/// Whether nothing on a form has the same name as an object, or they are in the same control array.
+#[must_use]
+pub fn is_unique(items: &[Item], index: usize) -> bool {
+    let Item { name, object } = &items[index];
+    let number = |object: &Object| object.number(Property::Index);
+    let is_conflict = |other: &Item| {
+        #[expect(clippy::float_cmp, reason = "they are whole numbers")]
+        let is_same = number(&other.object) == number(object);
+        let is_array = number(object) >= 0.0 && number(&other.object) >= 0.0;
+
+        other.name.to_lowercase() == name.to_lowercase()
+            && (!is_array || is_same || other.object.class != object.class)
+    };
+    let others = items
+        .iter()
+        .enumerate()
+        .filter(|(other, _)| *other != index);
+
+    !others.map(|(_, other)| other).any(is_conflict)
+}
+
+/// A new control, whose name must not be that of the form.
 fn control(position: Position, class: &Word, name: Word, others: &[Item]) -> Result<Item, Wrong> {
     let found = Class::named(&class.key).filter(|class| *class != Class::Form);
     let Some(class) = found else {
         return wrong(position, format!("Unknown control: {}", class.text));
     };
-    let is_taken = |other: &Item| other.name.to_lowercase() == name.key;
-    if name.key == "form" || others.iter().any(is_taken) {
+    // The others may have the same name if they are in an array, but not the form.
+    let form = others.first().map(|form| form.name.to_lowercase());
+    if name.key == "form" || form.as_ref() == Some(&name.key) {
         return wrong(position, format!("Duplicate definition: {}", name.text));
     }
     if others.len() >= MAX_ITEMS {

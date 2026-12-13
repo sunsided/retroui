@@ -1,13 +1,11 @@
 //! The control `Timer`.
 
-use std::{collections::BTreeMap, ops::Range};
+use std::collections::BTreeMap;
 
 use retroui_basic::{
     Machine,
     object::{Class, Event, Property},
 };
-
-use crate::form;
 
 /// When each timer makes its next event.
 #[derive(Debug, Default)]
@@ -17,9 +15,9 @@ pub struct Timers {
 }
 
 impl Timers {
-    /// Forgets the timers among these objects, whose form is gone.
-    pub fn forget(&mut self, controls: Range<u32>) {
-        self.running.retain(|index, _| !controls.contains(index));
+    /// Forgets all timers that are gone.
+    pub fn clean(&mut self, machine: &Machine) {
+        self.running.retain(|index, _| machine.is_there(*index));
     }
 
     /// Makes the events of all timers whose time is over. `now` is in seconds. Returns how long the
@@ -29,7 +27,7 @@ impl Timers {
     pub fn advance(&mut self, machine: &mut Machine, form: u32, now: f64) -> Option<f32> {
         let mut next: Option<f64> = None;
 
-        for index in form::controls(machine, form) {
+        for index in machine.controls(form) {
             let timer = &machine.objects()[index as usize];
             let interval = timer.number(Property::Interval);
             if timer.class != Class::Timer || !timer.is(Property::Enabled) || interval <= 0.0 {

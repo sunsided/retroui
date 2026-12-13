@@ -59,6 +59,8 @@ pub enum Property {
     ForeColor,
     /// Height in pixels, without the frame of a window.
     Height,
+    /// The number of a control in an array of controls with the same name, or -1 if it is on its own.
+    Index,
     /// Milliseconds between two events of a timer, or 0 for none.
     Interval,
     /// How much a click between arrow and thumb changes a scroll bar.
@@ -288,7 +290,7 @@ impl Class {
 
 impl Property {
     /// All of them with their names, and the type of their values.
-    const NAMES: [(Self, &'static str, Kind); 23] = [
+    const NAMES: [(Self, &'static str, Kind); 24] = [
         (Self::Alignment, "Alignment", Kind::Integer),
         (Self::BackColor, "BackColor", Kind::Long),
         (Self::BorderStyle, "BorderStyle", Kind::Integer),
@@ -296,6 +298,7 @@ impl Property {
         (Self::Enabled, "Enabled", Kind::Integer),
         (Self::ForeColor, "ForeColor", Kind::Long),
         (Self::Height, "Height", Kind::Single),
+        (Self::Index, "Index", Kind::Integer),
         (Self::Interval, "Interval", Kind::Long),
         (Self::LargeChange, "LargeChange", Kind::Integer),
         (Self::Left, "Left", Kind::Single),
@@ -373,19 +376,32 @@ impl Property {
     /// Whether it stays as the form was designed.
     #[must_use]
     pub const fn is_fixed(self) -> bool {
-        matches!(self, Self::BorderStyle | Self::MultiLine | Self::Style)
+        matches!(
+            self,
+            Self::BorderStyle | Self::Index | Self::MultiLine | Self::Style
+        )
     }
 }
 
 impl Event {
-    /// How many whole numbers its procedure can have as parameters.
+    /// The whole numbers that its procedure can have as parameters.
     #[must_use]
-    pub const fn parameters(self) -> usize {
+    pub const fn parameters(self) -> &'static [&'static str] {
         match self {
-            Self::KeyDown => 2,
-            Self::KeyPress | Self::Unload => 1,
-            _ => 0,
+            Self::KeyDown => &["KeyCode", "Shift"],
+            Self::KeyPress => &["KeyAscii"],
+            Self::Unload => &["Cancel"],
+            _ => &[],
         }
+    }
+
+    /// Whether only forms have it.
+    #[must_use]
+    pub const fn is_of_form(self) -> bool {
+        matches!(
+            self,
+            Self::KeyDown | Self::KeyPress | Self::Load | Self::Resize | Self::Unload
+        )
     }
 
     /// All of them with their names.
@@ -486,7 +502,7 @@ impl Object {
             Property::Enabled | Property::Visible => Value::flag(true),
             Property::Height => Value::Single(height),
             Property::LargeChange | Property::SmallChange => Value::Integer(1),
-            Property::ListIndex => Value::Integer(-1),
+            Property::Index | Property::ListIndex => Value::Integer(-1),
             Property::Max => Value::Integer(i16::MAX),
             Property::Width => Value::Single(width),
             _ => property.kind().initial(),
@@ -579,6 +595,7 @@ impl Object {
             Property::BorderStyle if self.class == Class::Form => 1.0..=3.0,
             Property::BorderStyle => 0.0..=1.0,
             Property::Height | Property::Width => 0.0..=MAX_SIZE,
+            Property::Index => -1.0..=f64::from(i16::MAX),
             Property::Interval => 0.0..=65535.0,
             Property::ListIndex => -1.0..=self.get(Property::ListCount).to_double()? - 1.0,
             _ => -MAX_SIZE..=MAX_SIZE,

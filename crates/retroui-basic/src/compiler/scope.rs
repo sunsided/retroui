@@ -93,13 +93,22 @@ impl Signature {
     }
 }
 
+/// What the name of a control stands for.
+#[derive(Clone, Copy, Debug)]
+pub enum Control {
+    /// An object, by its index.
+    Single(u32),
+    /// A control array, by its index.
+    Array(u32),
+}
+
 /// The names of a unit.
 #[derive(Debug, Default)]
 pub struct UnitScope {
     /// The form, if it is one. Its procedures are its own then.
     pub form: Option<u32>,
     /// The controls of the form.
-    pub controls: BTreeMap<String, u32>,
+    pub controls: BTreeMap<String, Control>,
     /// Variables and constants.
     pub names: BTreeMap<String, Symbol>,
     /// Its own procedures.

@@ -6,7 +6,7 @@ use retroui_app::document::Content;
 use retroui_basic::{
     Item, Object, Place, Project, Value,
     object::{Class, Event, Property},
-    project::{MAX_ITEMS, Unit, is_name},
+    project::{MAX_ITEMS, Unit, is_name, is_unique},
 };
 
 /// The form or module, and the object on it, that all windows are about.
@@ -168,6 +168,65 @@ impl Editor {
         true
     }
 
+    /// Puts the selected control into an array with those that have this name. Returns whether there is
+    /// another one, and all of them are of the same kind.
+    pub fn join_array(&mut self, name: &str) -> bool {
+        let Selection { unit, item } = self.selection;
+        let items = &mut self.project.units[unit].items;
+        let Some(class) = items.get(item).map(|item| item.object.class) else {
+            return false;
+        };
+        let is_same = |item: &Item| item.name.to_lowercase() == name.to_lowercase();
+        let others: Vec<_> = (0..items.len())
+            .filter(|index| *index != item && is_same(&items[*index]))
+            .collect();
+        let is_possible = others
+            .iter()
+            .all(|index| items[*index].object.class == class);
+        if item == 0 || others.is_empty() || !is_possible {
+            return false;
+        }
+
+        let number = |items: &[Item], index: usize| {
+            let number = items[index].object.get(Property::Index).to_long();
+            number.unwrap_or(-1)
+        };
+        let set = |items: &mut [Item], index: usize, number: i32| {
+            let value = Value::Long(number);
+            items[index].object.set(Property::Index, value).is_ok()
+        };
+        for index in &others {
+            if number(items, *index) < 0 {
+                set(items, *index, 0);
+            }
+        }
+        let last = others.iter().map(|index| number(items, *index)).max();
+        if !set(items, item, last.unwrap_or(0) + 1) {
+            return false;
+        }
+        let name = items[others[0]].name.clone();
+        items[item].name = name;
+
+        true
+    }
+
+    /// Changes a property of the selected object, if it can have this value.
+    pub fn set(&mut self, property: Property, value: Value) {
+        let Selection { unit, item } = self.selection;
+        let items = &mut self.project.units[unit].items;
+        let Some(selected) = items.get_mut(item) else {
+            return;
+        };
+
+        let before = selected.object.clone();
+        // A number that is too large only is in the field.
+        let _ = selected.object.set(property, value);
+        // A file with the same control twice cannot be opened again.
+        if property == Property::Index && !is_unique(items, item) {
+            items[item].object = before;
+        }
+    }
+
     /// Puts a new control on the selected form, and selects it. `parent` is the object that contains it, or
     /// 0 for the form. Returns whether there was room.
     pub fn add_control(&mut self, class: Class, [left, top]: [f32; 2], parent: usize) -> bool {
@@ -279,6 +338,7 @@ impl Editor {
     /// Shows the procedure for an event of the selected object, which is added if there is none.
     pub fn open_handler(&mut self, event: Event) {
         let name = self.handler(event);
+        let parameters = self.parameters(event);
         let unit = self.selection.unit;
         let code = &mut self.project.units[unit].code;
 
@@ -287,11 +347,25 @@ impl Editor {
                 code.push('\n');
             }
             let line = code.lines().count();
-            code.extend(["\nSub ", &name, " ()\n\nEnd Sub\n"]);
+            code.extend(["\nSub ", &name, " (", &parameters, ")\n\nEnd Sub\n"]);
             line + 1
         });
         let inside = line_range(code, line + 1);
         self.wish = Some(Wish::Code(unit, Some([inside[0]; 2])));
+    }
+
+    /// The parameters that such a procedure has.
+    fn parameters(&self, event: Event) -> String {
+        let is_element = self
+            .item()
+            .is_some_and(|item| item.object.get(Property::Index) != Value::Integer(-1));
+        let number = is_element
+            .then_some("Index")
+            .filter(|_| self.selection.item > 0);
+        let names = number.into_iter().chain(event.parameters().iter().copied());
+        let names: Vec<_> = names.map(|name| format!("{name} As Integer")).collect();
+
+        names.join(", ")
     }
 
     /// Whether the selected object has a procedure for an event.
@@ -443,6 +517,48 @@ mod tests {
         assert_eq!(editor.remove_unit(), None);
         editor.remove_control();
         assert_eq!(editor.unit().items.len(), 3);
+    }
+
+    /// Controls with the same name are in an array, and cannot leave it without another name.
+    #[test]
+    fn control_arrays() {
+        let mut editor = Editor::default();
+        for class in [Class::Label, Class::Label, Class::Label, Class::TextBox] {
+            assert!(editor.add_control(class, [8.0, 8.0], 0));
+        }
+        assert!(!editor.join_array("Label1"));
+        for item in [2, 3] {
+            editor.select(0, item);
+            assert!(!editor.rename("LABEL1"));
+            assert!(editor.join_array("LABEL1"));
+        }
+        editor.set(Property::Index, Value::Integer(1));
+        editor.set(Property::Index, Value::Integer(-1));
+
+        let items = editor.unit().items.iter().skip(1);
+        let seen: Vec<_> = items
+            .map(|item| (item.name.as_str(), item.object.number(Property::Index)))
+            .collect();
+        let expected = [
+            ("Label1", 0.0),
+            ("Label1", 1.0),
+            ("Label1", 2.0),
+            ("Text1", -1.0),
+        ];
+        assert_eq!(seen, expected);
+
+        editor.open_handler(Event::Click);
+        assert!(
+            editor
+                .unit()
+                .code
+                .contains("Sub Label1_Click (Index As Integer)")
+        );
+        editor.select(0, 0);
+        editor.open_handler(Event::KeyDown);
+        let code = &editor.unit().code;
+        assert!(code.contains("Sub Form_KeyDown (KeyCode As Integer, Shift As Integer)"));
+        assert!(Project::parse(&editor.encode()).unwrap().compile().is_ok());
     }
 
     /// A frame takes its controls with it, and the numbers of others stay right.

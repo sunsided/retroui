@@ -53,6 +53,7 @@ mod value;
 pub use compiler::{Debugger, Item, Snippet, Source, compile, compile_for_debugger};
 pub use fault::Fault;
 pub use image::Image;
+pub(crate) use machine::BEHIND;
 pub use machine::{Machine, Moment, NotStarted, Outside, Pause, Place, Question, Reply, Step};
 pub use object::Object;
 pub use problem::{Position, Problem};

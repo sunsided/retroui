@@ -2,13 +2,13 @@
 
 use super::{
     Compiler, Item,
-    scope::{Parameter, Shape, UnitScope},
+    scope::{Control, Parameter, Shape, UnitScope},
     small,
 };
 use crate::{
-    Kind, Value,
-    image::Op,
-    object::{Class, Event, Method, Property},
+    BEHIND, Kind, Value,
+    image::{ControlArray, Op, SELECTED},
+    object::{Class, Event, Method, Object, Property},
     problem::{Position, Wrong, wrong},
     syntax::{Expression, Part, Path, Term},
 };
@@ -16,8 +16,8 @@ use crate::{
 /// An object that a path begins with.
 #[derive(Clone, Copy, Debug)]
 pub struct Found {
-    /// Index of the object.
-    object: u32,
+    /// What it is.
+    control: Control,
     /// How many names lead to it. There are none for `Caption` alone, which belongs to the form.
     names: usize,
 }
@@ -47,11 +47,73 @@ impl Compiler {
                     return wrong(position, format!("Duplicate definition: {}", item.name));
                 }
             } else {
-                self.units[self.unit].controls.insert(key, object);
+                let control = self.control(&key, object, &item.object);
+                self.units[self.unit].controls.insert(key, control);
             }
         }
 
         Ok(())
+    }
+
+    /// What a control is. It joins the array of those with the same name if it has a number.
+    fn control(&mut self, key: &str, object: u32, item: &Object) -> Control {
+        let Ok(number @ 0..) = i16::try_from(item.get(Property::Index).to_long().unwrap_or(-1))
+        else {
+            return Control::Single(object);
+        };
+
+        if let Some(Control::Array(array)) = self.units[self.unit].controls.get(key) {
+            let elements = &mut self.image.controls[*array as usize].elements;
+            elements.insert(number, object);
+            return Control::Array(*array);
+        }
+        self.image.controls.push(ControlArray {
+            origin: object,
+            elements: [(number, object)].into(),
+        });
+
+        Control::Array(small(self.image.controls.len() - 1))
+    }
+
+    /// The object that tells what all elements of an array have in common.
+    fn origin(&self, control: Control) -> u32 {
+        match control {
+            Control::Single(object) => object,
+            Control::Array(array) => self.image.controls[array as usize].origin,
+        }
+    }
+
+    /// Adds what finds an element, if an object is one. Returns the object for other operations.
+    fn select_object(&mut self, path: &Path, found: Found) -> Result<u32, Wrong> {
+        self.element_number(path, found)?;
+
+        Ok(match found.control {
+            Control::Single(object) => object,
+            Control::Array(array) => {
+                self.emit(Op::Select(array));
+                SELECTED
+            }
+        })
+    }
+
+    /// Pushes the number of an element, if an object is one.
+    fn element_number(&mut self, path: &Path, found: Found) -> Result<(), Wrong> {
+        let (before, last) = path.parts[..found.names].split_at(found.names.saturating_sub(1));
+        if let Some(part) = before.iter().find(|part| part.arguments.is_some()) {
+            return wrong(path.position, format!("No array: {}", part.name.text));
+        }
+        let Some(last) = last.first() else {
+            return Ok(());
+        };
+
+        match (found.control, last.arguments.as_deref()) {
+            (Control::Single(_), None) => Ok(()),
+            (Control::Single(_), Some(_)) => {
+                wrong(path.position, format!("No array: {}", last.name.text))
+            }
+            (Control::Array(_), Some([number])) => self.expression_as(number, Kind::Long),
+            (Control::Array(_), _) => wrong(path.position, "Subscript missing"),
+        }
     }
 
     /// Lets a procedure run when the event happens after which it is named.
@@ -68,12 +130,17 @@ impl Compiler {
         let object = if name == "form" {
             unit.form
         } else {
-            unit.controls.get(name).copied()
+            unit.controls.get(name).map(|control| self.origin(*control))
         };
+        let is_array = matches!(unit.controls.get(name), Some(Control::Array(_)));
         let (Some(object), Some(event)) = (object, Event::named(event)) else {
             return Ok(());
         };
-        if !self.class(object).events().contains(&event) {
+        if !self
+            .class(Control::Single(object))
+            .events()
+            .contains(&event)
+        {
             return Ok(());
         }
 
@@ -82,11 +149,12 @@ impl Compiler {
             matches!(parameter.shape, Shape::Plain(kind) if kind.is_number()) && !parameter.is_array
         };
         let count = signature.parameters.len();
-        if (count > 0 && count != event.parameters())
+        let expected = event.parameters().len() + usize::from(is_array);
+        if (count > 0 && count != expected)
             || !signature.parameters.iter().all(is_number)
             || signature.result.is_some()
         {
-            let expected = match event.parameters() {
+            let expected = match expected {
                 0 => "An event needs a Sub without parameters".into(),
                 count => format!("This event needs a Sub with numbers as parameters: {count}"),
             };
@@ -98,8 +166,8 @@ impl Compiler {
     }
 
     /// What an object is.
-    fn class(&self, object: u32) -> Class {
-        self.image.objects[object as usize].class
+    fn class(&self, control: Control) -> Class {
+        self.image.objects[self.origin(control) as usize].class
     }
 
     /// The object that a path begins with, if it does. Variables and procedures come first.
@@ -116,9 +184,9 @@ impl Compiler {
         if first.key == "me" && unit.form.is_some() {
             return object_of(unit, path.parts.get(1));
         }
-        if let Some(object) = unit.controls.get(&first.key) {
+        if let Some(control) = unit.controls.get(&first.key) {
             return Some(Found {
-                object: *object,
+                control: *control,
                 names: 1,
             });
         }
@@ -130,20 +198,24 @@ impl Compiler {
             .is_some_and(|property| Class::Form.properties().contains(&property));
         let is_plain = path.parts.len() == 1 && path.parts[0].arguments.is_none();
 
-        unit.form
-            .filter(|_| is_own && is_plain)
-            .map(|object| Found { object, names: 0 })
+        unit.form.filter(|_| is_own && is_plain).map(|form| Found {
+            control: Control::Single(form),
+            names: 0,
+        })
     }
 
-    /// What the rest of a path stands for. An index is pushed.
-    fn member(&mut self, path: &Path, found: Found) -> Result<Member, Wrong> {
-        let class = self.class(found.object);
+    /// The object of a path, and what the rest of that stands for. An index is pushed.
+    fn member(&mut self, path: &Path, found: Found) -> Result<(u32, Member), Wrong> {
+        let object = self.select_object(path, found)?;
+        let member = self.member_of(path, found)?;
+
+        Ok((object, member))
+    }
+
+    /// The second part of that.
+    fn member_of(&mut self, path: &Path, found: Found) -> Result<Member, Wrong> {
+        let class = self.class(found.control);
         let rest = &path.parts[found.names..];
-        for part in &path.parts[..found.names] {
-            if part.arguments.is_some() {
-                return wrong(path.position, format!("No array: {}", part.name.text));
-            }
-        }
 
         let part = match rest {
             [] => {
@@ -183,9 +255,9 @@ impl Compiler {
 
     /// Pushes a value of an object. Returns its type.
     pub fn read_object(&mut self, path: &Path, found: Found) -> Result<Kind, Wrong> {
-        let object = found.object;
+        let (object, member) = self.member(path, found)?;
 
-        Ok(match self.member(path, found)? {
+        Ok(match member {
             Member::Property(property) => {
                 self.emit(Op::Get(object, property));
                 property.kind()
@@ -204,11 +276,11 @@ impl Compiler {
         found: Found,
         value: &Expression,
     ) -> Result<(), Wrong> {
-        let object = found.object;
+        let (object, member) = self.member(path, found)?;
 
-        match self.member(path, found)? {
+        match member {
             Member::Property(property) => {
-                if property.is_computed(self.class(object)) || property.is_fixed() {
+                if property.is_computed(self.class(found.control)) || property.is_fixed() {
                     return wrong(path.position, "This property cannot be changed here");
                 }
                 self.expression_as(value, property.kind())?;
@@ -223,24 +295,43 @@ impl Compiler {
         Ok(())
     }
 
-    /// Adds `Load` or `Unload`, whose only argument is a form.
-    pub fn load_form(
+    /// Adds `Load`, or `Unload` unless it `is_new`. The only argument is a form, or an element of a control
+    /// array.
+    pub fn load_object(
         &mut self,
         position: Position,
         arguments: &[Expression],
-        op: fn(u32) -> Op,
+        is_new: bool,
     ) -> Result<(), Wrong> {
-        let found = match arguments {
-            [argument] => match &argument.term {
-                Term::Path(path) => self.object(path).filter(|f| f.names == path.parts.len()),
-                _ => None,
+        let expected = || wrong(position, "Expected: form or element of a control array");
+        let [
+            Expression {
+                term: Term::Path(path),
+                ..
             },
-            _ => None,
+        ] = arguments
+        else {
+            return expected();
         };
-        let Some(form) = found.filter(|found| self.class(found.object) == Class::Form) else {
-            return wrong(position, "Expected: form");
+        let found = self.object(path);
+        let Some(found) = found.filter(|found| found.names == path.parts.len()) else {
+            return expected();
         };
-        self.emit(op(form.object));
+
+        self.element_number(path, found)?;
+        let op = match (found.control, is_new) {
+            (Control::Array(array), true) => Op::LoadElement(array),
+            (Control::Array(array), false) => Op::UnloadElement(array),
+            (Control::Single(form), _) if self.class(found.control) == Class::Form => {
+                if is_new {
+                    Op::LoadForm(form)
+                } else {
+                    Op::UnloadForm(form)
+                }
+            }
+            _ => return expected(),
+        };
+        self.emit(op);
 
         Ok(())
     }
@@ -248,9 +339,12 @@ impl Compiler {
     /// The form of this unit, if it has a method with this name, which then can stand alone.
     pub fn own_method(&self, key: &str) -> Option<Found> {
         Method::named(key).filter(|method| Class::Form.methods().contains(method))?;
-        let object = self.units[self.unit].form?;
+        let form = self.units[self.unit].form?;
 
-        Some(Found { object, names: 0 })
+        Some(Found {
+            control: Control::Single(form),
+            names: 0,
+        })
     }
 
     /// Adds a call of a method.
@@ -258,7 +352,7 @@ impl Compiler {
         let [part] = &path.parts[found.names..] else {
             return wrong(path.position, "Expected: method");
         };
-        let class = self.class(found.object);
+        let class = self.class(found.control);
         let method = Method::named(&part.name.key).filter(|m| class.methods().contains(m));
         let Some(method) = method else {
             return wrong(
@@ -267,11 +361,12 @@ impl Compiler {
             );
         };
 
+        let object = self.select_object(path, found)?;
         let arguments = part.arguments.as_deref().unwrap_or_default();
         match (method, arguments) {
             (Method::AddItem, [text]) => {
                 self.expression_as(text, Kind::Text)?;
-                self.emit(Op::Get(found.object, Property::ListCount));
+                self.constant(Value::Long(BEHIND));
             }
             (Method::AddItem, [text, index]) => {
                 self.expression_as(text, Kind::Text)?;
@@ -280,7 +375,7 @@ impl Compiler {
             (Method::RemoveItem, [index]) => self.expression_as(index, Kind::Long)?,
             (Method::Clear, []) => {}
             (Method::Hide, []) => {
-                self.emit(Op::Hide(found.object));
+                self.emit(Op::Hide(object));
                 return Ok(());
             }
             (Method::Show, [] | [_]) => {
@@ -288,12 +383,12 @@ impl Compiler {
                     Some(is_dialog) => self.expression_as(is_dialog, Kind::Integer)?,
                     None => self.constant(Value::Integer(0)),
                 }
-                self.emit(Op::Show(found.object));
+                self.emit(Op::Show(object));
                 return Ok(());
             }
             _ => return wrong(path.position, "Wrong number of arguments"),
         }
-        self.emit(Op::Method(found.object, method));
+        self.emit(Op::Method(object, method));
 
         Ok(())
     }
@@ -305,9 +400,12 @@ fn object_of(form: &UnitScope, next: Option<&Part>) -> Option<Found> {
 
     match control {
         Some(control) => Some(Found {
-            object: *control,
+            control: *control,
             names: 2,
         }),
-        None => form.form.map(|object| Found { object, names: 1 }),
+        None => form.form.map(|form| Found {
+            control: Control::Single(form),
+            names: 1,
+        }),
     }
 }

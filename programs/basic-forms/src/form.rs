@@ -6,7 +6,7 @@ mod label;
 mod scroll_bar;
 pub mod still;
 
-use std::{collections::BTreeMap, hash::Hash, ops::Range, rc::Rc};
+use std::{collections::BTreeMap, hash::Hash, rc::Rc};
 
 use retroui_app::{Area, Color, Rect, Role, Sense, TextArea, Ui, Vec2, pos2, vec2};
 use retroui_basic::{
@@ -34,17 +34,6 @@ enum Input {
     Set(Property, Value),
     /// An event without any change.
     Fire(Event),
-}
-
-/// The indices of all controls on a form.
-#[must_use]
-pub fn controls(machine: &Machine, form: u32) -> Range<u32> {
-    let objects = machine.objects().iter().skip(form as usize + 1);
-    let count = objects
-        .take_while(|object| object.class != Class::Form)
-        .count();
-
-    form + 1..form + 1 + u32::try_from(count).unwrap_or(0)
 }
 
 /// What the containers of a control mean for it.
@@ -77,7 +66,7 @@ pub fn show(machine: &mut Machine, form: u32, view: &mut View, is_blocked: bool,
         is_enabled: true,
     }];
     let mut opened = None;
-    for index in controls(machine, form) {
+    for index in machine.controls(form) {
         let object = &machine.objects()[index as usize];
         let around = known.get(object.parent as usize).unwrap_or(&known[0]);
         let rect = place(object).translate(around.origin);

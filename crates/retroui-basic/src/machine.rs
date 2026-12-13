@@ -16,6 +16,7 @@
 //!     Running --> Ended: End
 //! ```
 
+mod elements;
 mod execute;
 mod flow;
 mod forms;
@@ -33,10 +34,11 @@ use std::{
 
 use crate::{
     Binary, Fault, Kind, Unary, Value,
-    image::{Function, Image, Op, Passing},
+    image::{Function, Image, Op, Passing, SELECTED},
     object::{Event, Object},
 };
 
+use elements::Elements;
 use flow::Frame;
 use forms::Forms;
 use memory::{Memory, Reference};
@@ -44,6 +46,7 @@ use print::Line;
 use random::Random;
 use trace::Trace;
 
+pub(crate) use object::BEHIND;
 pub use trace::{Place, Step};
 
 /// What a call of a function costs in addition. Those that turn numbers into texts take long.
@@ -186,6 +189,8 @@ pub struct Machine {
     events: VecDeque<Happening>,
     /// Which forms are loaded and visible.
     forms: Forms,
+    /// The control arrays.
+    elements: Elements,
     /// The last error, for `Err`.
     fault: Fault,
     /// The random numbers.
@@ -212,6 +217,7 @@ impl Machine {
             yielding: None,
             content: object::contents(&image.objects),
             forms: Forms::new(&image.objects),
+            elements: Elements::new(&image.controls, &image.objects),
             objects: std::mem::take(&mut image.objects),
             events: VecDeque::new(),
             fault: Fault(0),
@@ -405,12 +411,15 @@ impl Machine {
             | Op::Method(object, _)
             | Op::Hide(object)
             | Op::LoadForm(object) => {
-                if self.is_loading(object)? {
+                if object != SELECTED && self.is_loading(object)? {
                     return Ok(());
                 }
                 self.use_object(op)
             }
             Op::UnloadForm(_) => self.use_form(op),
+            Op::Select(array) => self.select_element(array),
+            Op::LoadElement(array) => self.load_element(array),
+            Op::UnloadElement(array) => self.unload_element(array),
             Op::Refer(_)
             | Op::ReferArray(_)
             | Op::Element { .. }

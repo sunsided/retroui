@@ -144,6 +144,25 @@ impl Parser {
         self.path_with(|_| Ok(None))
     }
 
+    /// Reads the names of a call without `Call`. Brackets belong to them only in front of a point, as in
+    /// `List1(2).AddItem (a)`.
+    pub(super) fn called_path(&mut self) -> Result<Path, Wrong> {
+        self.path_with(|parser| {
+            let start = parser.at;
+            if !parser.take_symbol("(") {
+                return Ok(None);
+            }
+
+            let arguments = parser.arguments(")")?;
+            if parser.is_symbol(".") {
+                Ok(Some(arguments))
+            } else {
+                parser.at = start;
+                Ok(None)
+            }
+        })
+    }
+
     /// Reads names with points between them. `arguments` reads what follows each name.
     fn path_with(
         &mut self,

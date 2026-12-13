@@ -31,6 +31,12 @@ impl Fault {
     /// Too many procedures have called each other.
     pub const STACK: Self = Self(28);
 
+    /// A control array has no such element.
+    pub const NO_ELEMENT: Self = Self(340);
+    /// A control array has this element already.
+    pub const ELEMENT_LOADED: Self = Self(360);
+    /// A control that was designed cannot be unloaded.
+    pub const DESIGNED_ELEMENT: Self = Self(362);
     /// A property cannot have this value.
     pub const INVALID_PROPERTY: Self = Self(380);
     /// A list has no such line.
@@ -55,6 +61,9 @@ impl Fault {
             Self::STRING_SPACE => "Out of string space",
             Self::RESUME => "Resume without error",
             Self::STACK => "Out of stack space",
+            Self::NO_ELEMENT => "Control array element doesn't exist",
+            Self::ELEMENT_LOADED => "Control already loaded",
+            Self::DESIGNED_ELEMENT => "Can't unload controls created at design time",
             Self::INVALID_PROPERTY => "Invalid property value",
             Self::INVALID_INDEX => "Invalid property array index",
             Self::ALREADY_VISIBLE => "Form already displayed; can't show modally",

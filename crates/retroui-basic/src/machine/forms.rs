@@ -21,8 +21,10 @@ use crate::{
 /// What is known of a form.
 #[derive(Debug)]
 struct Form {
-    /// The form and its controls.
+    /// The form and its controls as they were designed.
     objects: Range<usize>,
+    /// Controls that the program has made.
+    added: Vec<u32>,
     /// Whether `Form_Load` has begun, and it was not unloaded since.
     is_loaded: bool,
     /// Whether the user can see it, or is about to.
@@ -54,6 +56,7 @@ impl Forms {
                 Some(form) if object.class != Class::Form => form.objects.end = index + 1,
                 _ => all.push(Form {
                     objects: index..index + 1,
+                    added: Vec::new(),
                     is_loaded: false,
                     is_visible: false,
                 }),
@@ -77,6 +80,31 @@ impl Forms {
     /// The same for changing it.
     fn owner_mut(&mut self, object: u32) -> &mut Form {
         &mut self.all[self.owners[object as usize]]
+    }
+
+    /// Puts a new object on the form to which `other` belongs.
+    pub fn add(&mut self, object: u32, other: u32) {
+        let owner = self.owners[other as usize];
+        self.all[owner].added.push(object);
+
+        let place = object as usize;
+        if place < self.owners.len() {
+            self.owners[place] = owner;
+        } else {
+            self.owners.push(owner);
+        }
+    }
+
+    /// Takes such an object away again.
+    pub fn remove(&mut self, object: u32) {
+        self.owner_mut(object)
+            .added
+            .retain(|added| *added != object);
+    }
+
+    /// Whether the form is loaded to which an object belongs.
+    pub fn is_loaded(&self, object: u32) -> bool {
+        self.owner(object).is_loaded
     }
 
     /// How many forms are loaded.
@@ -107,9 +135,14 @@ impl Machine {
         }
     }
 
-    /// The objects of the form to which an object belongs.
-    pub(super) fn form_of(&self, object: u32) -> Range<usize> {
-        self.forms.owner(object).objects.clone()
+    /// All controls on the form to which an object belongs. Those that were designed come first.
+    #[must_use]
+    pub fn controls(&self, object: u32) -> Vec<u32> {
+        let form = self.forms.owner(object);
+        let designed = form.objects.clone().skip(1);
+        let designed = designed.filter_map(|index| u32::try_from(index).ok());
+
+        designed.chain(form.added.iter().copied()).collect()
     }
 
     /// The forms that the user can see. If there is none any more, a program is over as soon as it has
@@ -261,6 +294,9 @@ impl Machine {
         state.is_loaded = false;
         state.is_visible = false;
         let objects = state.objects.clone();
+        for added in std::mem::take(&mut state.added) {
+            self.release(added);
+        }
 
         self.objects[objects.clone()].clone_from_slice(&self.forms.designed[objects.clone()]);
         self.content = object::contents(&self.objects);

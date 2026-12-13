@@ -3,7 +3,7 @@
 use super::{Happening, Machine};
 use crate::{
     Fault, Kind, Value,
-    image::{Op, Passing},
+    image::{Op, Passing, SELECTED},
     object::{Class, Event, Method, Object, Property},
 };
 
@@ -11,9 +11,11 @@ use crate::{
 const MAX_LINES: usize = 10_000;
 /// How much all texts and lines of all objects can take together. They are drawn in every frame, for
 /// which a module only has limited time.
-const MAX_CONTENT: usize = 256 << 10;
+pub const MAX_CONTENT: usize = 256 << 10;
 /// What a line counts in addition to its text.
 const LINE_CONTENT: usize = 32;
+/// The index for a line behind all others.
+pub const BEHIND: i32 = i32::MAX;
 /// Most events that can wait. Nobody clicks faster.
 const MAX_EVENTS: usize = 64;
 
@@ -34,7 +36,7 @@ fn length(object: &Object, property: Property) -> usize {
 }
 
 /// The same for a whole object.
-fn content(object: &Object) -> usize {
+pub fn content(object: &Object) -> usize {
     let properties = object.class.properties().iter();
     let texts = properties
         .filter(|property| property.kind() == Kind::Text)
@@ -103,13 +105,10 @@ impl Machine {
     /// Makes an option the only one of its form or frame that is chosen.
     fn clear_other_options(&mut self, chosen: u32) {
         let parent = self.objects[chosen as usize].parent;
-        let siblings = self.form_of(chosen);
-
-        for index in siblings {
-            let object = &mut self.objects[index];
-            let is_other = object.class == Class::OptionButton
-                && object.parent == parent
-                && index != chosen as usize;
+        for index in self.controls(chosen) {
+            let object = &mut self.objects[index as usize];
+            let is_other =
+                object.class == Class::OptionButton && object.parent == parent && index != chosen;
             if is_other {
                 // Nobody gets to know, as in Visual Basic.
                 let _ = object.set(Property::Value, Value::flag(false));
@@ -120,7 +119,9 @@ impl Machine {
     /// Whether there is a procedure for an event.
     #[must_use]
     pub fn handles(&self, object: u32, event: Event) -> bool {
-        self.image.handlers.contains_key(&(object, event))
+        let origin = self.elements.origin(object);
+
+        self.image.handlers.contains_key(&(origin, event))
     }
 
     /// Lets the procedure for an event run as soon as possible, if there is one.
@@ -182,11 +183,13 @@ impl Machine {
         mut arguments: Vec<Value>,
     ) -> Result<bool, Fault> {
         let image = self.image.clone();
-        let Some(index) = image.handlers.get(&(object, event)) else {
+        let origin = self.elements.origin(object);
+        let Some(index) = image.handlers.get(&(origin, event)) else {
             return Ok(false);
         };
         let procedure = &image.procedures[*index as usize];
 
+        arguments.splice(..0, self.number(object, event));
         // The parameters can be left out.
         arguments.truncate(procedure.parameters.len());
         for (argument, passing) in arguments.iter_mut().zip(&procedure.parameters) {
@@ -206,6 +209,7 @@ impl Machine {
     pub(super) fn use_object(&mut self, op: Op) -> Result<(), Fault> {
         match op {
             Op::Get(object, property) => {
+                let object = self.object(object)?;
                 let value = self.objects[object as usize].get(property);
                 self.charge_text(&value);
                 self.values.push(value);
@@ -213,16 +217,19 @@ impl Machine {
             Op::Set(object, property) => {
                 let value = self.pop();
                 self.charge_text(&value);
+                let object = self.object(object)?;
                 self.set(object, property, value)?;
             }
             Op::GetLine(object) => {
                 let index = self.pop_long()?;
+                let object = self.object(object)?;
                 let index = line(index, &self.objects[object as usize], 0)?;
                 let text = self.objects[object as usize].lines[index].clone();
                 self.values.push(Value::Text(text));
             }
             Op::SetLine(object) => {
                 let (text, index) = (self.pop().to_text()?, self.pop_long()?);
+                let object = self.object(object)?;
                 let place = &mut self.objects[object as usize];
                 let index = line(index, place, 0)?;
                 let content = self.content - place.lines[index].len() + text.len();
@@ -232,20 +239,45 @@ impl Machine {
                 place.lines[index] = text;
                 self.content = content;
             }
-            Op::Method(object, method) => self.call_method(object as usize, method)?,
+            Op::Method(object, method) => self.call_method(object, method)?,
             _ => self.use_form(op)?,
         }
 
         Ok(())
     }
 
+    /// The object of an operation that has taken everything else already, see [`SELECTED`].
+    fn object(&mut self, object: u32) -> Result<u32, Fault> {
+        if object == SELECTED {
+            self.pop_element()
+        } else {
+            Ok(object)
+        }
+    }
+
     /// Carries out a method of a list.
-    fn call_method(&mut self, object: usize, method: Method) -> Result<(), Fault> {
+    fn call_method(&mut self, object: u32, method: Method) -> Result<(), Fault> {
+        // These have their own operations.
+        if matches!(method, Method::Hide | Method::Show) {
+            return Ok(());
+        }
+        let count = match method {
+            Method::AddItem => 2,
+            Method::RemoveItem => 1,
+            _ => 0,
+        };
+        let mut arguments = self.take(count).into_iter();
+        let object = self.object(object)? as usize;
+        let mut next = || arguments.next().ok_or(Fault::ILLEGAL_CALL);
+
         match method {
             Method::AddItem => {
-                let (index, text) = (self.pop_long()?, self.pop().to_text()?);
+                let (text, index) = (next()?.to_text()?, next()?.to_long()?);
                 let list = &mut self.objects[object];
-                let index = line(index, list, 1)?;
+                let index = match index {
+                    BEHIND => list.lines.len(),
+                    index => line(index, list, 1)?,
+                };
                 let content = self.content + LINE_CONTENT + text.len();
                 if list.lines.len() >= MAX_LINES || content > MAX_CONTENT {
                     return Err(Fault::OUT_OF_MEMORY);
@@ -258,7 +290,7 @@ impl Machine {
                 self.content = content;
             }
             Method::RemoveItem => {
-                let index = self.pop_long()?;
+                let index = next()?.to_long()?;
                 let list = &mut self.objects[object];
                 let index = line(index, list, 0)?;
 
@@ -277,7 +309,6 @@ impl Machine {
                 let freed: usize = lines.iter().map(|line| LINE_CONTENT + line.len()).sum();
                 self.content -= freed;
             }
-            // These have their own operations.
             Method::Hide | Method::Show => {}
         }
 

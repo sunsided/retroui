@@ -127,6 +127,9 @@ A program can have several forms. The first one opens at the start, and `Form2.S
 or `Form2.Show 1` as a dialog that has to be closed first. `Hide`, `Load` and `Unload` work as well, and
 the program ends with its last visible form.
 
+If a control gets the name of another one of its kind, confirmed with Enter, both are in a control array:
+the code finds them with `Label1(i)`, and can make more with `Load Label1(i)`.
+
 Such a module is a copy of `basrun.wasm` with the compiled program in a custom section, which it gets
 with `System::resource`. It has the same limits as any other loaded program.
 

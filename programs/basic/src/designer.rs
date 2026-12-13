@@ -129,7 +129,7 @@ impl Designer {
         draw_grid(ui);
 
         let places = places(items);
-        for (item, rect) in items.iter().zip(&places).skip(1) {
+        for (index, (item, rect)) in items.iter().zip(&places).enumerate().skip(1) {
             let rect = *rect;
             if item.object.class == Class::Timer {
                 ui.bevel(rect, 1, false);
@@ -137,7 +137,7 @@ impl Designer {
             } else {
                 still::show(ui, rect, &item.object, Color::BLACK);
             }
-            let area = Area::new(("item", &item.name), rect, Role::Label, &item.name);
+            let area = Area::new(("item", index), rect, Role::Label, &item.name);
             ui.area(area.sense(Sense::Nothing));
         }
 
