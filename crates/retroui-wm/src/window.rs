@@ -2,12 +2,12 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use emath::{Pos2, Rect, Vec2, pos2};
+use emath::{Rect, Vec2, pos2};
 
-use crate::Metrics;
-
-/// Part of a title bar that has to stay inside of the area, so that the user can grab it.
-pub const REACHABLE: f32 = 60.0;
+use crate::{
+    Metrics,
+    layout::{Item, reachable},
+};
 
 /// Identifies a window for as long as the program runs, across all managers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -147,25 +147,27 @@ impl<T> Window<T> {
         matches!(self.show, Show::Minimized { .. })
     }
 
-    /// The outer rectangle to draw in an area of size `area`, relative to the area.
-    pub(crate) fn rect(&self, area: Vec2, caption: f32) -> Rect {
-        if self.show == Show::Maximized {
-            return Rect::from_min_size(Pos2::ZERO, area);
-        }
-
+    /// Describes the window for the layout in an area of size `area`.
+    pub(crate) fn item(&self, area: Vec2, metrics: &Metrics) -> Item {
         let rect = self.placement.rect;
+        let is_sizable = self.layout.border == Border::Sizable;
+        let is_dialog = self.layout.border == Border::Dialog;
 
-        match self.placement.chosen_in {
-            Some(chosen_in) if chosen_in == area => rect,
-            None if self.layout.border == Border::Dialog => {
+        // As long as nobody chose a place, it depends on nothing but the area.
+        let rect = match self.placement.chosen_in {
+            Some(_) => rect,
+            None if is_dialog => {
                 let corner = ((area - rect.size()) / 2.0).floor().max(Vec2::ZERO);
                 Rect::from_min_size(corner.to_pos2(), rect.size())
             }
-            Some(chosen_in) => {
-                let is_sizable = self.layout.border == Border::Sizable;
-                follow(rect, chosen_in, area, is_sizable, caption)
-            }
-            None => contain(rect, area, self.layout.border == Border::Sizable),
+            None => contain(rect, area, is_sizable),
+        };
+
+        Item {
+            rect,
+            chosen_in: self.placement.chosen_in.unwrap_or(area),
+            min: is_sizable.then(|| metrics.outer_size(self.layout.border, self.layout.min_client)),
+            magnetic: !is_dialog,
         }
     }
 
@@ -191,7 +193,15 @@ impl<T> Window<T> {
         self.place(contain(rect, area, false), area, caption);
     }
 
-    /// Takes the current place as chosen in an area of size `area`.
+    /// Takes `rect`, where the window is now, as chosen in an area of size `area`.
+    pub(crate) const fn settle(&mut self, rect: Rect, area: Vec2) {
+        self.placement = Placement {
+            rect,
+            chosen_in: Some(area),
+        };
+    }
+
+    /// Takes the chosen place as chosen in an area of size `area`.
     pub(crate) const fn rechoose(&mut self, area: Vec2) {
         self.placement.chosen_in = Some(area);
     }
@@ -207,48 +217,4 @@ fn contain(rect: Rect, area: Vec2, sizable: bool) -> Rect {
     let corner = rect.min.to_vec2().min(area - size).max(Vec2::ZERO);
 
     Rect::from_min_size(corner.to_pos2(), size)
-}
-
-/// The corner of `rect`, moved so that enough of the title bar is inside of the area.
-fn reachable(rect: Rect, area: Vec2, caption: f32) -> Pos2 {
-    pos2(
-        rect.left()
-            .min(area.x - REACHABLE)
-            .max(REACHABLE - rect.width()),
-        rect.top().min(area.y - caption).max(0.0),
-    )
-}
-
-/// Fits a `rect` that was chosen in an area of another size into `area`.
-fn follow(rect: Rect, chosen_in: Vec2, area: Vec2, sizable: bool, caption: f32) -> Rect {
-    let size = if sizable {
-        rect.size().min(area)
-    } else {
-        rect.size()
-    };
-    let before = chosen_in - rect.size();
-    let after = area - size;
-    let corner = pos2(
-        follow_axis(rect.left(), before.x, after.x),
-        follow_axis(rect.top(), before.y, after.y),
-    );
-    let moved = Rect::from_min_size(corner.round(), size);
-
-    Rect::from_min_size(reachable(moved, area, caption), size)
-}
-
-/// Moves a coordinate of a window when the free space along its axis changes.
-///
-/// The window keeps its share of the free space on both sides, so the closer it is to an edge,
-/// the more it follows that edge. If it hangs over an edge, it keeps doing so by the same length.
-fn follow_axis(position: f32, free_before: f32, free_after: f32) -> f32 {
-    let (before, after) = (free_before.max(0.0), free_after.max(0.0));
-
-    if position <= 0.0 {
-        position
-    } else if position >= before {
-        after + position - before
-    } else {
-        position / before * after
-    }
 }

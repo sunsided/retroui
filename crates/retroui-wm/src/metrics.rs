@@ -19,6 +19,8 @@ pub struct Metrics {
     pub dialog_border: f32,
     /// Size of a minimized window.
     pub icon: Vec2,
+    /// Distance at which a dragged edge snaps to other edges. Zero turns that off.
+    pub magnet: f32,
 }
 
 impl Metrics {
@@ -121,6 +123,7 @@ pub mod tests {
         fixed_border: 1.0,
         dialog_border: 5.0,
         icon: vec2(76.0, 72.0),
+        magnet: 8.0,
     };
 
     /// The window of the tests.

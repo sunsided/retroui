@@ -27,6 +27,7 @@ const METRICS: Metrics = Metrics {
     fixed_border: 1.0,
     dialog_border: 5.0,
     icon: icons::CELL,
+    magnet: 8.0,
 };
 
 /// Windows that contain programs.

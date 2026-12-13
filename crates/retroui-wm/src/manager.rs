@@ -2,7 +2,12 @@
 
 use emath::{Pos2, Rect, Vec2, pos2, vec2};
 
-use crate::{Border, Edge, Grip, Layout, Metrics, Show, Window, WindowId, metrics::resize};
+use crate::{
+    Border, Edge, Grip, Layout, Metrics, Show, Window, WindowId,
+    layout::{Item, group, layout},
+    magnet::{pull_edge, pull_window},
+    metrics::resize,
+};
 
 /// A window that is not minimized, and where its parts are.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +86,73 @@ impl<T> Manager<T> {
         id
     }
 
+    /// What the layout needs to know of the windows, from back to front.
+    fn items(&self) -> Vec<Item> {
+        let item = |window: &Window<T>| window.item(self.area, &self.metrics);
+
+        self.windows.iter().map(item).collect()
+    }
+
+    /// Where the windows belong while [`Show::Normal`], from back to front.
+    fn places(&self) -> Vec<Rect> {
+        layout(&self.items(), self.area, self.metrics.caption)
+    }
+
+    /// Where a window is now, not counting that it may be an icon.
+    fn rect(&self, id: WindowId) -> Option<Rect> {
+        let position = self.position(id)?;
+
+        if self.windows[position].show == Show::Maximized {
+            return Some(Rect::from_min_size(Pos2::ZERO, self.area));
+        }
+
+        self.places().get(position).copied()
+    }
+
+    /// Moves a window to the rectangle that the user chose. What was attached to it before stays
+    /// where it is, and what it touches now is attached.
+    fn place(&mut self, id: WindowId, rect: Rect) {
+        self.detach(id);
+        let (area, caption) = (self.area, self.metrics.caption);
+
+        if let Some(window) = self.get_mut(id) {
+            window.place(rect, area, caption);
+        }
+
+        self.attach(id);
+    }
+
+    /// Makes a window and those attached to it independent of how they were placed together, so
+    /// that the others do not move when it leaves.
+    fn detach(&mut self, id: WindowId) {
+        self.settle_group(id, &self.items());
+    }
+
+    /// Attaches a window to all that it touches now. Only windows that were placed in an area of
+    /// the same size can be attached.
+    fn attach(&mut self, id: WindowId) {
+        let mut items = self.items();
+
+        for (item, rect) in items.iter_mut().zip(self.places()) {
+            item.rect = rect;
+            item.chosen_in = self.area;
+        }
+
+        self.settle_group(id, &items);
+    }
+
+    /// Records the current places of the group of a window as chosen in the current area.
+    fn settle_group(&mut self, id: WindowId, items: &[Item]) {
+        let Some(position) = self.position(id) else {
+            return;
+        };
+        let places = self.places();
+
+        for member in group(items, position) {
+            self.windows[member].settle(places[member], self.area);
+        }
+    }
+
     /// The windows to draw, from back to front.
     #[must_use]
     pub fn visible(&self) -> Vec<Visible> {
@@ -88,13 +160,13 @@ impl<T> Manager<T> {
 
         self.windows
             .iter()
-            .filter(|window| !window.is_minimized())
-            .map(|window| {
-                let rect = window.rect(self.area, self.metrics.caption);
-                let border = if window.show == Show::Maximized {
-                    0.0
+            .zip(self.places())
+            .filter(|(window, _)| !window.is_minimized())
+            .map(|(window, place)| {
+                let (rect, border) = if window.show == Show::Maximized {
+                    (Rect::from_min_size(Pos2::ZERO, self.area), 0.0)
                 } else {
-                    self.metrics.border(window.border())
+                    (place, self.metrics.border(window.border()))
                 };
                 let (caption, client) = self.metrics.split(rect.shrink(border));
 
@@ -124,16 +196,11 @@ impl<T> Manager<T> {
     /// The topmost window at a position, not counting icons.
     #[must_use]
     pub fn window_at(&self, position: Pos2) -> Option<WindowId> {
-        self.windows
+        self.visible()
             .iter()
             .rev()
-            .find(|window| {
-                !window.is_minimized()
-                    && window
-                        .rect(self.area, self.metrics.caption)
-                        .contains(position)
-            })
-            .map(Window::id)
+            .find(|window| window.rect.contains(position))
+            .map(|window| window.id)
     }
 
     /// The part of the border at a position by which the user can resize the window, if any.
@@ -142,12 +209,11 @@ impl<T> Manager<T> {
         let window = self.get(id)?;
         let is_sizable = window.border() == Border::Sizable && window.show == Show::Normal;
 
-        is_sizable
-            .then(|| {
-                self.metrics
-                    .edge_at(window.rect(self.area, self.metrics.caption), position)
-            })
-            .flatten()
+        if !is_sizable {
+            return None;
+        }
+
+        self.metrics.edge_at(self.rect(id)?, position)
     }
 
     /// Moves or resizes the outline of a window, where `delta` is the way of the pointer since
@@ -158,20 +224,41 @@ impl<T> Manager<T> {
         let Some(window) = self.get(id).filter(|window| window.show == Show::Normal) else {
             return;
         };
-        let rect = window.rect(self.area, self.metrics.caption);
+        let Some(rect) = self.rect(id) else {
+            return;
+        };
+        let (area, reach) = (self.area, self.metrics.magnet);
+        let others = self.magnets(id);
 
         let outline = match grip {
-            Grip::Caption => rect.translate(delta),
+            // Dialogs do not attach to anything.
+            Grip::Caption if window.border() == Border::Dialog => rect.translate(delta),
+            Grip::Caption => pull_window(rect.translate(delta), &others, area, reach),
             Grip::Border(edge) if window.border() == Border::Sizable => {
                 let min = window.layout.min_client;
                 let min = self.metrics.outer_size(Border::Sizable, min);
                 // On a small area the window may be smaller than that already.
-                resize(rect, edge, delta, min.min(rect.size()))
+                let min = min.min(rect.size());
+                let resized = resize(rect, edge, delta, min);
+                pull_edge(resized, edge, &others, area, min, reach)
             }
             Grip::Border(_) => return,
         };
 
         self.dragged = Some((id, outline));
+    }
+
+    /// The windows that attract a dragged one.
+    fn magnets(&self, dragged: WindowId) -> Vec<Rect> {
+        self.visible()
+            .into_iter()
+            .filter(|window| window.id != dragged)
+            .filter(|window| {
+                let window = self.get(window.id);
+                window.is_some_and(|w| w.show == Show::Normal && w.border() != Border::Dialog)
+            })
+            .map(|window| window.rect)
+            .collect()
     }
 
     /// Where the window that is being dragged would land if the user let go now.
@@ -182,12 +269,8 @@ impl<T> Manager<T> {
 
     /// Ends [`Manager::drag`] and moves the window to its outline.
     pub fn drop_dragged(&mut self) {
-        let (area, caption) = (self.area, self.metrics.caption);
-
-        if let Some((id, outline)) = self.dragged.take()
-            && let Some(window) = self.get_mut(id)
-        {
-            window.place(outline, area, caption);
+        if let Some((id, outline)) = self.dragged.take() {
+            self.place(id, outline);
         }
     }
 
@@ -260,14 +343,16 @@ impl<T> Manager<T> {
 
     /// Changes the size of the client area and keeps the corner where it is.
     pub fn resize(&mut self, id: WindowId, client: Vec2) {
-        let (area, metrics) = (self.area, self.metrics);
+        let Some(corner) = self.rect(id).map(|rect| rect.min) else {
+            return;
+        };
+        let metrics = self.metrics;
 
         if let Some(window) = self.get_mut(id) {
-            let corner = window.rect(area, metrics.caption).min;
             window.layout.client = client;
             window.layout.min_client = client;
             let size = metrics.outer_size(window.border(), client);
-            window.place(Rect::from_min_size(corner, size), area, metrics.caption);
+            self.place(id, Rect::from_min_size(corner, size));
         }
     }
 
@@ -342,6 +427,7 @@ impl<T> Manager<T> {
     /// Removes a window and drops its contents.
     pub fn remove(&mut self, id: WindowId) {
         self.cancel_drag(id);
+        self.detach(id);
         self.windows.retain(|window| window.id() != id);
     }
 
@@ -381,9 +467,14 @@ impl<T> Manager<T> {
             let column = index % columns;
             // The last columns have one window less if the grid is not full.
             let rows = (count - column).div_ceil(columns);
-            let cell = vec2(area.x / small(columns), area.y / small(rows)).floor();
-            let corner = pos2(cell.x * small(column), cell.y * small(index / columns));
-            window.arrange(Rect::from_min_size(corner, cell), area, caption);
+            let row = index / columns;
+            // The corners are rounded, not the sizes, so that the tiles touch and fill the area.
+            let corner = |column, row| {
+                let share = vec2(small(column) / small(columns), small(row) / small(rows));
+                (area * share).round().to_pos2()
+            };
+            let cell = Rect::from_min_max(corner(column, row), corner(column + 1, row + 1));
+            window.arrange(cell, area, caption);
         }
 
         self.rechoose();
@@ -442,7 +533,7 @@ mod tests {
     use emath::pos2;
 
     use super::*;
-    use crate::{metrics::tests::METRICS, window::REACHABLE};
+    use crate::{layout::REACHABLE, metrics::tests::METRICS};
 
     /// The area most tests use.
     const AREA: Vec2 = vec2(800.0, 600.0);
@@ -457,6 +548,25 @@ mod tests {
         let mut manager = Manager::new(METRICS);
         manager.set_area(AREA);
         let ids = borders.map(|border| manager.open((), layout(border), None));
+
+        (manager, ids)
+    }
+
+    /// Where a window is once the area has the given size.
+    fn rect_in(manager: &mut Manager<()>, id: WindowId, area: Vec2) -> Rect {
+        manager.set_area(area);
+
+        manager.rect(id).unwrap()
+    }
+
+    /// Places windows that can become as small as 50x50.
+    fn row<const N: usize>(rects: [Rect; N]) -> (Manager<()>, [WindowId; N]) {
+        let (mut manager, ids) = manager([Border::Sizable; N]);
+
+        for (id, rect) in ids.into_iter().zip(rects) {
+            manager.get_mut(id).unwrap().layout.min_client = vec2(42.0, 23.0);
+            manager.place(id, rect);
+        }
 
         (manager, ids)
     }
@@ -520,29 +630,22 @@ mod tests {
     #[test]
     fn windows_follow_the_area() {
         let (mut manager, [sizable, fixed]) = manager([Border::Sizable, Border::Fixed]);
-        let chosen = Rect::from_min_size(pos2(450.0, 350.0), vec2(308.0, 227.0));
+        let corner = pos2(450.0, 350.0);
         let phone = vec2(200.0, 400.0);
 
         for id in [sizable, fixed] {
-            let window = manager.get_mut(id).unwrap();
-            let size = window.rect(AREA, METRICS.caption).size();
-            window.place(Rect::from_min_size(chosen.min, size), AREA, METRICS.caption);
+            let size = manager.rect(id).unwrap().size();
+            manager.place(id, Rect::from_min_size(corner, size));
         }
 
-        let window = manager.get_mut(sizable).unwrap();
         let area = Rect::from_min_size(Pos2::ZERO, phone);
-        assert!(area.contains_rect(window.rect(phone, METRICS.caption)));
-        assert_eq!(window.rect(AREA, METRICS.caption).min, chosen.min);
+        assert!(area.contains_rect(rect_in(&mut manager, sizable, phone)));
+        assert_eq!(rect_in(&mut manager, sizable, AREA).min, corner);
 
-        let window = manager.get_mut(fixed).unwrap();
-        assert_eq!(
-            window.rect(phone, METRICS.caption).size(),
-            window.rect(AREA, METRICS.caption).size()
-        );
-        assert!(
-            window.rect(phone, METRICS.caption).left() >= 0.0,
-            "control box is reachable"
-        );
+        let large = rect_in(&mut manager, fixed, AREA);
+        let small = rect_in(&mut manager, fixed, phone);
+        assert_eq!(small.size(), large.size());
+        assert!(small.left() >= 0.0, "control box is reachable");
     }
 
     /// Dragging moves only an outline until the user lets go, and respects the border style.
@@ -590,7 +693,6 @@ mod tests {
     fn windows_keep_their_share_of_the_free_space() {
         let size = vec2(300.0, 200.0);
         let (mut manager, [id]) = manager([Border::Sizable]);
-        let window = manager.get_mut(id).unwrap();
 
         // In the area of 800x600, 500x400 are free. Afterwards it is 1000x100.
         for (chosen, expected) in [
@@ -601,10 +703,11 @@ mod tests {
             (pos2(650.0, 500.0), pos2(1150.0, 200.0)),
             (pos2(-100.0, 0.0), pos2(-100.0, 0.0)),
         ] {
-            window.place(Rect::from_min_size(chosen, size), AREA, METRICS.caption);
-            let rect = window.rect(vec2(1300.0, 300.0), METRICS.caption);
+            manager.set_area(AREA);
+            manager.place(id, Rect::from_min_size(chosen, size));
+            let rect = rect_in(&mut manager, id, vec2(1300.0, 300.0));
             assert_eq!(rect, Rect::from_min_size(expected, size));
-            assert_eq!(window.rect(AREA, METRICS.caption).min, chosen);
+            assert_eq!(rect_in(&mut manager, id, AREA).min, chosen);
         }
     }
 
@@ -613,15 +716,15 @@ mod tests {
     #[test]
     fn windows_do_not_jump() {
         let (mut manager, [id]) = manager([Border::Sizable]);
-        let window = manager.get_mut(id).unwrap();
 
         for corner in [pos2(650.0, 500.0), pos2(120.0, 90.0), pos2(-200.0, 399.0)] {
             let chosen = Rect::from_min_size(corner, vec2(300.0, 200.0));
-            window.place(chosen, AREA, METRICS.caption);
+            manager.set_area(AREA);
+            manager.place(id, chosen);
             let mut last = None;
 
             for side in (100..1500).map(small) {
-                let rect = window.rect(vec2(side, side), METRICS.caption);
+                let rect = rect_in(&mut manager, id, vec2(side, side));
                 assert!(rect.left() <= side - REACHABLE && rect.right() >= REACHABLE);
                 assert!(rect.top() >= 0.0 && rect.top() <= side - METRICS.caption);
 
@@ -632,19 +735,94 @@ mod tests {
         }
     }
 
+    /// Tiles touch, so they keep filling an area that changes its size, however odd it is.
+    #[test]
+    fn tiles_stay_tiled() {
+        let (mut manager, [left, right]) = row([Rect::ZERO; 2]);
+        manager.set_area(vec2(477.0, 278.0));
+        manager.tile();
+
+        for (width, height) in [(477.0, 278.0), (1000.0, 601.0), (333.0, 150.0)] {
+            let area = vec2(width, height);
+            let left = rect_in(&mut manager, left, area);
+            let right = rect_in(&mut manager, right, area);
+
+            assert_eq!(left.right(), right.left());
+            assert_eq!(left.union(right), Rect::from_min_size(Pos2::ZERO, area));
+        }
+    }
+
+    /// On a small area, attached windows give up their smallest sizes to stay visible, like a
+    /// single window does. They get them back with the area.
+    #[test]
+    fn tiles_fit_small_areas() {
+        let (mut manager, _) = manager([Border::Sizable; 5]);
+        manager.set_area(vec2(1300.0, 800.0));
+        manager.tile();
+        let before = manager.places();
+        let phone = vec2(200.0, 400.0);
+
+        manager.set_area(phone);
+        for place in manager.places() {
+            let area = Rect::from_min_size(Pos2::ZERO, phone);
+            assert!(area.contains_rect(place), "{place}");
+            assert!(place.is_positive());
+        }
+
+        manager.set_area(vec2(1300.0, 800.0));
+        assert_eq!(manager.places(), before);
+    }
+
+    /// A window snaps to its neighbour, is attached from then on, and can be pulled off again.
+    #[test]
+    fn dragging_attaches_and_detaches() {
+        let (mut manager, [left, right]) = row([
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(300.0, 600.0)),
+            Rect::from_min_max(pos2(100.0, 0.0), pos2(600.0, 600.0)),
+        ]);
+        let wide = vec2(1600.0, 600.0);
+
+        manager.drag(right, Grip::Caption, vec2(195.0, 3.0));
+        manager.drop_dragged();
+        assert_eq!(manager.rect(right).unwrap().min, pos2(300.0, 0.0));
+        assert_eq!(rect_in(&mut manager, left, wide).right(), 600.0);
+        assert_eq!(rect_in(&mut manager, right, wide).left(), 600.0);
+        assert_eq!(rect_in(&mut manager, right, wide).right(), 1600.0);
+
+        let before = manager.rect(left).unwrap();
+        manager.drag(right, Grip::Caption, vec2(50.0, 0.0));
+        manager.drop_dragged();
+        assert_eq!(manager.rect(left).unwrap(), before, "must not jump");
+        assert_eq!(manager.rect(right).unwrap().left(), 650.0);
+        assert_eq!(
+            rect_in(&mut manager, left, AREA).right(),
+            600.0,
+            "keeps its size"
+        );
+    }
+
+    /// What was attached to a closed window stays where it is.
+    #[test]
+    fn closing_does_not_move_others() {
+        let (mut manager, [left, right]) = row([
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(300.0, 600.0)),
+            Rect::from_min_max(pos2(300.0, 0.0), pos2(800.0, 600.0)),
+        ]);
+        let before = rect_in(&mut manager, right, vec2(1600.0, 900.0));
+
+        manager.remove(left);
+
+        assert_eq!(manager.rect(right), Some(before));
+    }
+
     /// Windows can be dragged over the edge, but never so far that they get lost.
     #[test]
     fn title_bar_stays_reachable() {
         let (mut manager, [id]) = manager([Border::Sizable]);
-        let window = manager.get_mut(id).unwrap();
 
         for corner in [pos2(-5000.0, -5000.0), pos2(5000.0, 5000.0)] {
-            window.place(
-                Rect::from_min_size(corner, vec2(300.0, 200.0)),
-                AREA,
-                METRICS.caption,
-            );
-            let rect = window.rect(AREA, METRICS.caption);
+            manager.place(id, Rect::from_min_size(corner, vec2(300.0, 200.0)));
+            let rect = manager.rect(id).unwrap();
             assert!(rect.right() >= REACHABLE && rect.left() <= AREA.x - REACHABLE);
             assert!(rect.top() >= 0.0 && rect.top() <= AREA.y - METRICS.caption);
         }
@@ -656,11 +834,7 @@ mod tests {
         let (mut manager, _) = manager([Border::Sizable; 5]);
         manager.tile();
 
-        let rects: Vec<_> = manager
-            .windows
-            .iter()
-            .map(|w| w.rect(AREA, METRICS.caption))
-            .collect();
+        let rects = manager.places();
         for (index, a) in rects.iter().enumerate() {
             assert!(Rect::from_min_size(Pos2::ZERO, AREA).contains_rect(*a));
             assert!(rects[..index].iter().all(|b| !a.shrink(0.5).intersects(*b)));
@@ -677,12 +851,7 @@ mod tests {
         manager.cascade();
 
         let area = Rect::from_min_size(Pos2::ZERO, AREA);
-        assert!(
-            manager
-                .windows
-                .iter()
-                .all(|w| area.contains_rect(w.rect(AREA, METRICS.caption)))
-        );
+        assert!(manager.places().iter().all(|w| area.contains_rect(*w)));
     }
 
     /// Icons fill rows from the bottom and wrap on narrow areas.

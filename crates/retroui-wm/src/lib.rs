@@ -21,6 +21,11 @@
 //! stays centred. If necessary, it also shrinks. With the old size of the area it is back at its
 //! old place.
 //!
+//! Edges are magnetic: a dragged window snaps to the area and to other windows. Windows that touch
+//! are attached, and follow the area as one. If they reach from one side of it to the other, they
+//! are stretched with it. Dragging a window away detaches it. Whenever a group changes, its windows
+//! are taken as placed where they are at that moment, and no longer return to older places.
+//!
 //! ```
 //! use emath::{pos2, vec2};
 //! use retroui_wm::{Border, Grip, Layout, Manager, Metrics};
@@ -32,6 +37,7 @@
 //!     fixed_border: 1.0,
 //!     dialog_border: 5.0,
 //!     icon: vec2(76.0, 72.0),
+//!     magnet: 8.0,
 //! });
 //! windows.set_area(vec2(800.0, 600.0));
 //! let editor = windows.open("text", Layout::fixed(Border::Sizable, vec2(300.0, 200.0)), None);
@@ -48,6 +54,8 @@
 //! ```
 #![forbid(unsafe_code)]
 
+mod layout;
+mod magnet;
 mod manager;
 mod metrics;
 mod window;
