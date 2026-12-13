@@ -254,8 +254,17 @@ impl Ui<'_> {
         }
     }
 
+    /// Where a button of the pointer just went down in `rect`, unless a menu or the like lies above.
+    /// Unlike [`Ui::area`], this is known before anything is drawn there.
+    pub fn pressed_at(&mut self, rect: Rect) -> Option<Pos2> {
+        match self.call(Request::PressedAt(rect)) {
+            Answer::Position(position) => position,
+            _ => None,
+        }
+    }
+
     /// Shows an icon above its label, usually [`ICON_CELL`](crate::windows::ICON_CELL) large. The
-    /// label is highlighted if it is `selected`.
+    /// label is highlighted if it is `selected`. It can be clicked and dragged.
     pub fn icon(
         &mut self,
         id: impl Hash,

@@ -257,7 +257,9 @@ impl Window {
                 ..
             } => {
                 let (id, cell) = (self.id(id), self.place(rect));
-                let response = icons::labelled(&self.ui, id, cell, texture, label, selected);
+                let sense = egui::Sense::CLICK | egui::Sense::DRAG;
+                let response =
+                    icons::labelled(&self.ui, (id, sense), cell, texture, label, selected);
                 Answer::Interaction(self.interaction(&response))
             }
             Request::MinimizedWindow {

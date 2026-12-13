@@ -18,6 +18,9 @@ The commands behind these [tasks](https://taskfile.dev) are in `Taskfile.dist.ya
 It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind and
 Solitaire.
 
+In Program Manager you can drag icons to any place in their group, where they stay also after a
+restart. "Arrange Icons" in the menu "Window" lines up the active group again.
+
 ## Files
 
 Notepad and Paintbrush save into a storage of their own. Natively that is the folder `retroui` in

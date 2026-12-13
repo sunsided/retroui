@@ -5,11 +5,13 @@
 
 mod group;
 
+use std::{collections::BTreeMap, fmt::Write as _};
+
 use retroui_app::{
-    Application, Border, Closing, Entry, Image, Key, Layout, Menu, Message, Modifiers, Reply,
+    Application, Border, Closing, Entry, Image, Key, Layout, Menu, Message, Modifiers, Pos2, Reply,
     SHELL, System, Ui, WindowId,
     dialogs::MessageBox,
-    vec2,
+    pos2, vec2,
     windows::{self, Child, Window, Windows},
 };
 
@@ -19,6 +21,12 @@ use group::{Group, Program};
 pub const ICON: Image = Image::new(include_str!("../assets/program_manager.txt"));
 /// A program group.
 pub const GROUP: Image = Image::new(include_str!("../assets/group.txt"));
+
+/// Keeps the places of icons that the user has arranged, one `group/program=x,y` per line.
+const SETTINGS: &str = "progman.ini";
+
+/// No icon is further away from the corner of its group, so that a damaged file cannot hide it.
+const FAR: f32 = 4096.0;
 
 /// The entries of the menu bar.
 #[derive(Clone, Copy)]
@@ -33,6 +41,8 @@ enum Action {
     Cascade,
     /// Lay the groups out side by side.
     Tile,
+    /// Line up the icons of the active group.
+    ArrangeIcons,
     /// Activate a group.
     Switch(WindowId),
     /// Show the version.
@@ -49,6 +59,8 @@ pub struct ProgramManager {
     arranged: bool,
     /// Name of the desktop, once it is known.
     system: String,
+    /// The saved places of icons by group and program, once they were read.
+    places: Option<BTreeMap<String, Pos2>>,
 }
 
 impl Default for ProgramManager {
@@ -58,6 +70,7 @@ impl Default for ProgramManager {
             minimize_on_use: false,
             arranged: false,
             system: String::new(),
+            places: None,
         }
     }
 }
@@ -98,6 +111,7 @@ impl ProgramManager {
         let mut window = vec![
             Entry::new("&Cascade", Action::Cascade).shortcut("Shift+F5"),
             Entry::new("&Tile", Action::Tile).shortcut("Shift+F4"),
+            Entry::new("&Arrange Icons", Action::ArrangeIcons).enabled(active.is_some()),
             Entry::separator(),
         ];
         window.extend(self.groups.by_age().into_iter().map(|group| {
@@ -159,6 +173,13 @@ impl ProgramManager {
             Action::ToggleMinimizeOnUse => self.minimize_on_use = !self.minimize_on_use,
             Action::Cascade => self.groups.cascade(),
             Action::Tile => self.groups.tile(),
+            Action::ArrangeIcons => {
+                if let Some(id) = self.groups.active().map(Window::id)
+                    && let Some(window) = self.groups.get_mut(id)
+                {
+                    window.content.content.arrange();
+                }
+            }
             Action::Switch(group) => self.groups.switch_to(group),
             Action::About => system.about("Program Manager"),
         }
@@ -171,6 +192,21 @@ impl ProgramManager {
         if self.minimize_on_use {
             system.minimize();
         }
+    }
+
+    /// Saves where the user has put the icons.
+    fn save(&self, system: &mut System) {
+        let mut text = String::new();
+
+        for group in self.groups.by_age() {
+            let Child { title, content, .. } = &group.content;
+            for (name, place) in content.arranged() {
+                let _ = writeln!(text, "{}={},{}", key(title, name), place.x, place.y);
+            }
+        }
+
+        // Without storage the icons only stay until the end of the session.
+        let _ = system.write_file(SETTINGS, &text);
     }
 
     /// Asks before ending the session.
@@ -213,10 +249,14 @@ impl Application for ProgramManager {
             self.run(action, ui);
         }
 
-        let mut started = None;
+        let (mut started, mut changed) = (None, false);
         let closing = ui.windows(workspace, &mut self.groups, |ui, group| {
             started = started.or(group.show(ui));
+            changed |= group.take_changed();
         });
+        if changed {
+            self.save(ui);
+        }
 
         // Groups never go away, they only shrink to an icon.
         for group in closing {
@@ -240,7 +280,9 @@ impl Application for ProgramManager {
             && system.find(SHELL).first() == Some(&message.from)
             && let Some((program, group)) = message.text().and_then(Program::parse)
         {
-            self.add(program, group);
+            let places = self.places.get_or_insert_with(|| load(system));
+            let place = places.get(&key(group, program.name())).copied();
+            self.add(program.at(place), group);
         }
     }
 
@@ -257,6 +299,27 @@ impl Application for ProgramManager {
 
         Closing::Keep
     }
+}
+
+/// Identifies an icon in the settings.
+fn key(group: &str, program: &str) -> String {
+    format!("{group}/{program}")
+}
+
+/// The saved places of icons. Damaged lines are ignored.
+fn load(system: &mut System) -> BTreeMap<String, Pos2> {
+    let text = system.read_file(SETTINGS).ok().flatten();
+
+    text.unwrap_or_default().lines().filter_map(parse).collect()
+}
+
+/// A line of the settings.
+fn parse(line: &str) -> Option<(String, Pos2)> {
+    let (key, place) = line.rsplit_once('=')?;
+    let (x, y) = place.split_once(',')?;
+    let [x, y] = [x, y].map(|number| number.parse().ok().filter(|n| (0.0..=FAR).contains(n)));
+
+    Some((key.into(), pos2(x?, y?)))
 }
 
 /// Sends a message to the desktop.

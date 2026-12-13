@@ -15,15 +15,16 @@ pub const TASK_LIST: Image = Image::new(include_str!("../assets/icons/task_list.
 /// An icon above its label, as in program groups and for minimized windows.
 ///
 /// `cell` is usually [`ICON_CELL`](retroui_app::windows::ICON_CELL) large; the icon sits centred at its top.
+/// `sense` is what it reacts to.
 pub fn labelled(
     ui: &Ui,
-    id: Id,
+    (id, sense): (Id, Sense),
     cell: Rect,
     icon: &TextureHandle,
     label: &str,
     selected: bool,
 ) -> Response {
-    let response = ui.interact(cell, id, Sense::CLICK);
+    let response = ui.interact(cell, id, sense);
     response
         .widget_info(|| WidgetInfo::selected(egui::accesskit::Role::Button, true, selected, label));
 

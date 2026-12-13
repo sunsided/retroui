@@ -153,7 +153,7 @@ impl Ui<'_> {
 
     /// Activates the window under the pointer when a button goes down.
     fn raise_pressed<T>(&mut self, area: Rect, windows: &mut Windows<T>) {
-        if let Answer::Position(Some(position)) = self.call(Request::PressedAt(area))
+        if let Some(position) = self.pressed_at(area)
             && let Some(id) = windows.window_at(position - area.min.to_vec2())
         {
             windows.raise(id);

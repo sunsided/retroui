@@ -166,7 +166,7 @@ pub fn show_icon(
 ) -> Vec<Operation> {
     let mut operations = Vec::new();
     let selected = menu::is_open_for(ui.ctx(), id);
-    let response = icons::labelled(ui, id, cell, icon, title, selected);
+    let response = icons::labelled(ui, (id, Sense::CLICK), cell, icon, title, selected);
 
     if response.double_clicked() {
         menu::close(ui.ctx());
