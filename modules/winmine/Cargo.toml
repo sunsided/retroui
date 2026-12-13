@@ -1,6 +1,6 @@
 [package]
 name = "winmine"
-description = "Minesweeper as a program that retroui loads from a file."
+description = "Minesweeper as a module, which build.rs puts into retroui."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

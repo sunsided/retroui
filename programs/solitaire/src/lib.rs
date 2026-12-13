@@ -1,8 +1,10 @@
 //! Solitaire: Klondike with cards that can be dragged.
 
+#![forbid(unsafe_code)]
+
 mod cards;
 mod cascade;
-mod game;
+pub mod game;
 
 use retroui_app::{
     Application, Area, Border, Color, Drag, Entry, Image, Interaction, Key, Layout, Menu,
@@ -12,7 +14,8 @@ use retroui_app::{
 use cascade::Cascade;
 use game::{Card, Source, Suit, Table, Target};
 
-use crate::icons;
+/// The icon of the program: two playing cards.
+pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
 
 /// The table.
 const GREEN: Color = Color::rgb(0x00, 0x80, 0x00);
@@ -55,23 +58,24 @@ struct Held {
 /// The game program.
 pub struct Solitaire {
     /// The cards.
-    table: Table,
+    pub table: Table,
     /// The table before each move, the last one at the end.
     history: Vec<Table>,
     /// How many cards are turned over at once.
-    draw: usize,
+    pub draw: usize,
     /// The cards that are being moved.
     drag: Option<Held>,
     /// The animation after winning.
     cascade: Option<Cascade>,
     /// Whether the player was asked to deal again.
-    asking: bool,
+    pub asking: bool,
     /// Shuffles the cards.
     random: Random,
 }
 
 impl Solitaire {
     /// A new game. The cards are shuffled depending on `seed`.
+    #[must_use]
     pub fn new(seed: u64) -> Self {
         let mut random = Random::new(seed);
 
@@ -90,16 +94,17 @@ impl Solitaire {
 /// Places of the piles. They move together on narrow windows, where cards overlap sideways and
 /// still show their ranks.
 #[derive(Clone, Copy)]
-struct Places {
+pub struct Places {
     /// The green area on the screen.
-    table: Rect,
+    pub table: Rect,
     /// Distance between the left edges of two columns.
     step: f32,
 }
 
 impl Places {
     /// Fits seven columns into `table`.
-    fn new(table: Rect) -> Self {
+    #[must_use]
+    pub fn new(table: Rect) -> Self {
         let room = table.width() - 2.0 * MARGIN - cards::SIZE.x;
 
         Self {
@@ -109,19 +114,22 @@ impl Places {
     }
 
     /// The place of a card in the upper row, above the column with the same index.
-    fn top(&self, column: u8) -> Rect {
+    #[must_use]
+    pub fn top(&self, column: u8) -> Rect {
         let left = MARGIN + f32::from(column) * self.step;
 
         Rect::from_min_size(self.table.min + vec2(left, MARGIN), cards::SIZE)
     }
 
     /// The place of a foundation.
-    fn foundation(&self, index: usize) -> Rect {
+    #[must_use]
+    pub fn foundation(&self, index: usize) -> Rect {
         self.top(u8::try_from(index + 3).unwrap_or(6))
     }
 
     /// The place of the top card on the waste if `fanned` cards are visible.
-    fn waste(&self, fanned: usize) -> Rect {
+    #[must_use]
+    pub fn waste(&self, fanned: usize) -> Rect {
         // Narrow tables have no room for a fan before the first foundation.
         let room = ((2.0 * self.step - cards::SIZE.x) / 2.0).clamp(4.0, WASTE_STEP);
         let covered = fanned.saturating_sub(1);
@@ -131,7 +139,8 @@ impl Places {
     }
 
     /// The places of all cards in a column: those face down, then those face up.
-    fn column(&self, table: &Table, index: usize) -> (Vec<Rect>, Vec<Rect>) {
+    #[must_use]
+    pub fn column(&self, table: &Table, index: usize) -> (Vec<Rect>, Vec<Rect>) {
         let column = &table.columns[index];
         let (hidden, shown) = (column.hidden.len(), column.shown.len());
         let base = self
@@ -153,7 +162,8 @@ impl Places {
     }
 
     /// The place where the next card of a column would go, roughly.
-    fn column_end(&self, table: &Table, index: usize) -> Rect {
+    #[must_use]
+    pub fn column_end(&self, table: &Table, index: usize) -> Rect {
         let (_, shown) = self.column(table, index);
 
         shown.last().copied().unwrap_or_else(|| {
@@ -427,7 +437,7 @@ impl Application for Solitaire {
     }
 
     fn icon(&self) -> Image {
-        icons::SOLITAIRE
+        ICON
     }
 
     fn layout(&self) -> Layout {
@@ -480,71 +490,9 @@ impl Application for Solitaire {
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Key, Modifiers};
     use retroui_app::pos2;
 
     use super::*;
-    use crate::tests;
-
-    /// Drawing, dragging, playing home by double click and undoing, as a user would do it.
-    #[test]
-    fn plays_by_pointer() {
-        let card = |rank, suit| Card { rank, suit };
-        let mut game = Solitaire {
-            draw: 1,
-            ..Solitaire::new(1)
-        };
-        game.table = Table {
-            stock: vec![card(1, Suit::Hearts)],
-            ..Table::default()
-        };
-        game.table.columns[0].hidden = vec![card(5, Suit::Clubs)];
-        game.table.columns[0].shown = vec![card(8, Suit::Hearts), card(7, Suit::Spades)];
-        game.table.columns[1].shown = vec![card(9, Suit::Clubs)];
-
-        let mut harness = tests::program(game);
-        let area = tests::find(&harness, "Card table");
-        let places = Places::new(area);
-        tests::click(&mut harness, places.top(0).center(), 1);
-        assert_eq!(harness.state().table.waste, [card(1, Suit::Hearts)]);
-
-        tests::click(&mut harness, places.waste(1).center(), 2);
-        assert_eq!(harness.state().table.foundations[0].len(), 1);
-
-        let (_, shown) = places.column(&harness.state().table, 0);
-        let target = places.column_end(&harness.state().table, 1).center();
-        tests::drag(&mut harness, shown[0].min + vec2(30.0, 6.0), target);
-        assert_eq!(harness.state().table.columns[1].shown.len(), 3);
-        assert_eq!(
-            harness.state().table.columns[0].shown,
-            [card(5, Suit::Clubs)]
-        );
-
-        tests::press(&mut harness, Modifiers::COMMAND, Key::Z);
-        assert_eq!(harness.state().table.columns[0].shown.len(), 2);
-    }
-
-    /// The last card starts the cascade, and the next game starts after the answer.
-    #[test]
-    fn winning() {
-        let mut game = Solitaire {
-            table: Table::default(),
-            ..Solitaire::new(1)
-        };
-        for (pile, suit) in game.table.foundations.iter_mut().zip(Suit::ALL) {
-            pile.extend((1..=13).map(|rank| Card { rank, suit }));
-        }
-        let last = game.table.foundations[3].pop().expect("the king");
-        game.table.columns[6].shown = vec![last];
-
-        let mut harness = tests::program(game);
-        let places = Places::new(tests::find(&harness, "Card table"));
-        tests::click(&mut harness, places.top(6).center() + vec2(0.0, 107.0), 2);
-        assert!(harness.state().cascade.is_some());
-
-        tests::click(&mut harness, places.table.center(), 1);
-        assert!(harness.state().asking);
-    }
 
     /// All places of a fresh game are on the table, from a phone to a large window.
     #[test]

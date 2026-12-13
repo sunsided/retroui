@@ -5,13 +5,15 @@
 #![forbid(unsafe_code)]
 
 mod board;
+mod search;
 
 use retroui_app::{
     Align2, Application, Area, Border, Color, Cursor, Entry, Image, Key, Layout, MENU_HEIGHT, Menu,
-    Modifiers, Pixels, Pos2, Random, Rect, Role, System, Ui, Vec2, pos2, vec2,
+    Modifiers, Pixels, Pos2, Random, Rect, Role, Ui, Vec2, pos2, vec2,
 };
 
 use board::{Board, CELLS, cells, count};
+use search::Search;
 
 /// The icon of the program.
 pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
@@ -26,6 +28,9 @@ const MARGIN: f32 = 12.0;
 const STATUS: f32 = 22.0;
 /// Seconds that the computer waits, so that the player sees what happens.
 const DELAY: f64 = 0.7;
+/// How many moves the computer tries per frame. Modules are interpreted, so that takes about 7 ms in
+/// a browser.
+const PACE: usize = 500;
 
 /// How far the computer looks ahead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +81,14 @@ enum Side {
     Computer,
 }
 
+/// A search that goes on while the window is drawn.
+struct Thought {
+    /// When it began, in the time of [`Ui::now`].
+    start: f64,
+    /// The search, for whoever's turn it is.
+    search: Search,
+}
+
 /// The game program.
 pub struct Reversi {
     /// The discs, as seen by `turn`.
@@ -90,8 +103,8 @@ pub struct Reversi {
     hint: Option<usize>,
     /// Who could not move most recently.
     passed: Option<Side>,
-    /// When the computer began to think, in the time of [`Ui::now`].
-    thinking: Option<f64>,
+    /// The next move of the computer, or a hint for the player.
+    thinking: Option<Thought>,
     /// Chooses between equally good moves.
     random: Random,
 }
@@ -162,7 +175,7 @@ impl Reversi {
     }
 
     /// Carries out a menu action.
-    fn run(&mut self, action: Action, system: &mut System) {
+    fn run(&mut self, action: Action, ui: &mut Ui) {
         match action {
             Action::New => {
                 self.board = Board::START;
@@ -172,12 +185,12 @@ impl Reversi {
                 self.thinking = None;
             }
             Action::Hint if self.turn == Side::Player => {
-                self.hint = self.board.best(Skill::Expert.depth(), &mut self.random);
+                self.start_thinking(Skill::Expert, ui.now());
             }
             Action::Hint => {}
             Action::Skill(skill) => self.skill = skill,
-            Action::Exit => system.close(),
-            Action::About => system.about("Reversi"),
+            Action::Exit => ui.close(),
+            Action::About => ui.about("Reversi"),
         }
     }
 
@@ -211,22 +224,44 @@ impl Reversi {
         }
     }
 
-    /// Lets the computer move after a while.
+    /// Starts to look for the best move in the current position.
+    fn start_thinking(&mut self, skill: Skill, now: f64) {
+        self.thinking = Some(Thought {
+            start: now,
+            search: Search::new(self.board, skill.depth(), &mut self.random),
+        });
+    }
+
+    /// Goes on with the search for a while. The computer then moves, but not too soon, and the
+    /// player gets a hint.
     fn think(&mut self, ui: &mut Ui) {
-        if self.turn == Side::Player || self.board.is_over() {
+        if self.turn == Side::Computer && self.thinking.is_none() && !self.board.is_over() {
+            self.start_thinking(self.skill, ui.now());
+        }
+
+        let Some(thought) = &mut self.thinking else {
+            return;
+        };
+
+        if !thought.search.run(PACE) {
+            ui.repaint_after(0.0);
             return;
         }
 
-        let start = *self.thinking.get_or_insert(ui.now());
-        if ui.now() - start < DELAY {
+        if self.turn == Side::Computer && ui.now() - thought.start < DELAY {
             ui.repaint_after(0.1);
             return;
         }
 
-        if let Some(cell) = self.board.best(self.skill.depth(), &mut self.random) {
-            self.play(cell);
-            ui.repaint_after(0.0);
+        let best = thought.search.best();
+        self.thinking = None;
+
+        match (self.turn, best) {
+            (Side::Player, hint) => self.hint = hint,
+            (Side::Computer, Some(cell)) => self.play(cell),
+            (Side::Computer, None) => {}
         }
+        ui.repaint_after(0.0);
     }
 
     /// Moves the cursor with the arrow keys. Space or Enter puts a disc there.

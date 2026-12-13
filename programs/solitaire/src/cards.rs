@@ -37,20 +37,20 @@ const RIGHT: usize = 44;
 fn suit_sprites(suit: Suit) -> [Pixels; 2] {
     let sources = match suit {
         Suit::Clubs => [
-            include_str!("../../../assets/sprites/clubs.txt"),
-            include_str!("../../../assets/sprites/clubs_large.txt"),
+            include_str!("../assets/sprites/clubs.txt"),
+            include_str!("../assets/sprites/clubs_large.txt"),
         ],
         Suit::Diamonds => [
-            include_str!("../../../assets/sprites/diamonds.txt"),
-            include_str!("../../../assets/sprites/diamonds_large.txt"),
+            include_str!("../assets/sprites/diamonds.txt"),
+            include_str!("../assets/sprites/diamonds_large.txt"),
         ],
         Suit::Hearts => [
-            include_str!("../../../assets/sprites/hearts.txt"),
-            include_str!("../../../assets/sprites/hearts_large.txt"),
+            include_str!("../assets/sprites/hearts.txt"),
+            include_str!("../assets/sprites/hearts_large.txt"),
         ],
         Suit::Spades => [
-            include_str!("../../../assets/sprites/spades.txt"),
-            include_str!("../../../assets/sprites/spades_large.txt"),
+            include_str!("../assets/sprites/spades.txt"),
+            include_str!("../assets/sprites/spades_large.txt"),
         ],
     };
 
@@ -60,9 +60,9 @@ fn suit_sprites(suit: Suit) -> [Pixels; 2] {
 /// The upper half of a court card, or `None` for the other ranks.
 fn court_sprite(rank: u8) -> Option<Pixels> {
     let source = match rank {
-        11 => include_str!("../../../assets/sprites/jack.txt"),
-        12 => include_str!("../../../assets/sprites/queen.txt"),
-        13 => include_str!("../../../assets/sprites/king.txt"),
+        11 => include_str!("../assets/sprites/jack.txt"),
+        12 => include_str!("../assets/sprites/queen.txt"),
+        13 => include_str!("../assets/sprites/king.txt"),
         _ => return None,
     };
 
@@ -71,7 +71,7 @@ fn court_sprite(rank: u8) -> Option<Pixels> {
 
 /// The rank in the colour of the suit.
 fn rank_sprite(card: Card) -> Pixels {
-    let ranks = Pixels::decode(include_str!("../../../assets/sprites/ranks.txt"));
+    let ranks = Pixels::decode(include_str!("../assets/sprites/ranks.txt"));
     let from = usize::from(card.rank - 1) * RANK_WIDTH;
     let indices = ranks
         .indices

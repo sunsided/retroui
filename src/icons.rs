@@ -17,8 +17,6 @@ pub const CLOCK: Image = Image::new(include_str!("../assets/icons/clock.txt"));
 pub const NOTEPAD: Image = Image::new(include_str!("../assets/icons/notepad.txt"));
 /// A palette and a brush.
 pub const PAINTBRUSH: Image = Image::new(include_str!("../assets/icons/paintbrush.txt"));
-/// Two playing cards.
-pub const SOLITAIRE: Image = Image::new(include_str!("../assets/icons/solitaire.txt"));
 /// A list in a window.
 pub const TASK_LIST: Image = Image::new(include_str!("../assets/icons/task_list.txt"));
 
@@ -79,7 +77,7 @@ mod tests {
             PAINTBRUSH,
             program_manager::GROUP,
             program_manager::ICON,
-            SOLITAIRE,
+            solitaire::ICON,
             TASK_LIST,
             retroui_app::dialogs::INFORMATION,
         ] {

@@ -93,7 +93,10 @@ impl Desktop {
 
         read_dropped(ui, &self.inbox);
         for (name, bytes) in self.inbox.take() {
-            shell.send(loader::launch(&name, bytes));
+            shell.send(loader::launch(
+                &name,
+                bytes.as_deref().map_err(Clone::clone),
+            ));
         }
 
         self.deliver(&mut shell);
@@ -445,7 +448,7 @@ impl Desktop {
 
 /// Program Manager as a module, which is the shell.
 fn shell() -> Box<dyn Program> {
-    match Loaded::start("progman.wasm", include_bytes!(env!("PROGMAN"))) {
+    match Loaded::start("progman.wasm", include_bytes!(env!("progman"))) {
         Ok(module) => Box::new(module),
         Err(_) => spare_shell(),
     }

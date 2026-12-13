@@ -4,15 +4,11 @@ mod calculator;
 mod clock;
 mod notepad;
 mod paintbrush;
-mod solitaire;
 mod task_list;
 
 use std::borrow::Cow;
 
-use mastermind::Mastermind;
-use minesweeper::{Minesweeper, field::Level};
 use retroui_app::{Image, abi};
-use reversi::Reversi;
 
 use crate::{
     hosted::Hosted,
@@ -26,7 +22,6 @@ pub use calculator::Calculator;
 pub use clock::Clock;
 pub use notepad::Notepad;
 pub use paintbrush::Paintbrush;
-pub use solitaire::Solitaire;
 pub use task_list::TaskList;
 
 /// How to start a program.
@@ -34,6 +29,8 @@ pub use task_list::TaskList;
 pub enum Start {
     /// It is part of retroui.
     BuiltIn(abi::Start),
+    /// It is a module inside of retroui, with the name that its file would have.
+    Embedded(&'static str, &'static [u8]),
     /// It is in this file in the folder of applications.
     Module(String),
 }
@@ -43,7 +40,11 @@ impl Start {
     pub fn command(&self) -> Command {
         match self {
             Self::BuiltIn(start) => Command::Launch(Box::new(Hosted::start(*start))),
-            Self::Module(file) => loader::launch(file, storage::read_application(file)),
+            Self::Embedded(file, bytes) => loader::launch(file, Ok(bytes)),
+            Self::Module(file) => {
+                let bytes = storage::read_application(file);
+                loader::launch(file, bytes.as_deref().map_err(Clone::clone))
+            }
         }
     }
 }
@@ -83,28 +84,28 @@ const ACCESSORIES: &[Entry] = &[
     },
 ];
 
-/// The contents of the group "Games".
+/// An entry for a module that `build.rs` puts into retroui. Its icon is the one of the program in
+/// `programs/$program`, as only running modules know theirs.
+macro_rules! embedded {
+    ($name:literal, $program:literal, $file:literal) => {
+        Entry {
+            name: Cow::Borrowed($name),
+            icon: Image::new(include_str!(concat!(
+                "../programs/",
+                $program,
+                "/assets/icon.txt"
+            ))),
+            start: Start::Embedded(concat!($file, ".wasm"), include_bytes!(env!($file))),
+        }
+    };
+}
+
+/// The contents of the group "Games". All of them are modules.
 const GAMES: &[Entry] = &[
-    Entry {
-        name: Cow::Borrowed("Minesweeper"),
-        icon: minesweeper::ICON,
-        start: Start::BuiltIn(|system| Box::new(Minesweeper::new(system.seed(), Level::Beginner))),
-    },
-    Entry {
-        name: Cow::Borrowed("Solitaire"),
-        icon: icons::SOLITAIRE,
-        start: Start::BuiltIn(|system| Box::new(Solitaire::new(system.seed()))),
-    },
-    Entry {
-        name: Cow::Borrowed("Reversi"),
-        icon: reversi::ICON,
-        start: Start::BuiltIn(|system| Box::new(Reversi::new(system.seed()))),
-    },
-    Entry {
-        name: Cow::Borrowed("Mastermind"),
-        icon: mastermind::ICON,
-        start: Start::BuiltIn(|system| Box::new(Mastermind::new(system.seed()))),
-    },
+    embedded!("Minesweeper", "minesweeper", "winmine"),
+    embedded!("Solitaire", "solitaire", "sol"),
+    embedded!("Reversi", "reversi", "winrev"),
+    embedded!("Mastermind", "mastermind", "winmind"),
 ];
 
 /// All programs, each with the name of its group.

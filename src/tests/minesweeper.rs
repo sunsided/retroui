@@ -1,4 +1,4 @@
-//! Plays Minesweeper, as a part of retroui and as a module.
+//! Plays Minesweeper, also as a module inside of retroui and from a file.
 
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Vec2, vec2};
 use egui_kittest::Harness;
@@ -168,7 +168,7 @@ fn beat_the_best_time(harness: &mut Harness<'static, crate::app::App>) {
     assert!(!tests::exists(harness, "Mine field"));
 }
 
-/// The program that is part of retroui can be won and remembers the best time.
+/// The module inside of retroui can be won and remembers the best time.
 #[test]
 fn built_in_from_start_to_close() {
     let mut harness = tests::desktop(vec2(1024.0, 768.0));

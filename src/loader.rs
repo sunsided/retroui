@@ -427,8 +427,8 @@ impl Program for Loaded {
 }
 
 /// Starts a program from the contents of a file, or tells why that is not possible.
-pub fn launch(file: &str, bytes: Result<Vec<u8>, String>) -> Command {
-    match bytes.and_then(|bytes| Loaded::start(file, &bytes)) {
+pub fn launch(file: &str, bytes: Result<&[u8], String>) -> Command {
+    match bytes.and_then(|bytes| Loaded::start(file, bytes)) {
         Ok(program) => Command::Launch(Box::new(program)),
         Err(problem) => {
             let lines = [format!("Cannot run {}.", file.to_uppercase()), problem];

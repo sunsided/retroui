@@ -20,11 +20,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-mastermind = { path = "programs/mastermind" }
-minesweeper = { path = "programs/minesweeper" }
 # Also built as a module, see build.rs. This is the spare one.
 program-manager = { path = "programs/program-manager" }
-reversi = { path = "programs/reversi" }
 retroui-app = { path = "crates/retroui-app" }
 retroui-wm = { path = "crates/retroui-wm" }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland", "x11"] }
@@ -43,6 +40,11 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Storage", "Window"] }
 
 [dev-dependencies]
+# The games are modules, see build.rs. Tests look into them.
+mastermind = { path = "programs/mastermind" }
+minesweeper = { path = "programs/minesweeper" }
+reversi = { path = "programs/reversi" }
+solitaire = { path = "programs/solitaire" }
 wat = "1"
 egui_kittest = { version = "0.38", features = ["eframe"] }
 

@@ -10,7 +10,7 @@ task test
 task check   # formatting, lints and docs
 ```
 
-The shell, Program Manager, is a WebAssembly module inside of retroui, so you also need that target
+Program Manager and the games are WebAssembly modules inside of retroui, so you also need that target
 for the native version: `rustup target add wasm32-unknown-unknown`.
 
 The commands behind these [tasks](https://taskfile.dev) are in `Taskfile.dist.yaml`.
@@ -68,7 +68,7 @@ happens. Rows and columns are one way to fill the window. The others are compone
 A window can contain further windows, like the groups of Program Manager: `ui.windows` draws them
 and takes care of moving, resizing and minimizing (see `retroui_app::windows`).
 
-To make the program a part of retroui, list it in `ACCESSORIES` or `GAMES` (`src/programs.rs`).
+To make the program a part of retroui, list it in `ACCESSORIES` (`src/programs.rs`).
 
 To load it from a file instead, export it from a crate of the type `cdylib` and build that for
 `wasm32-unknown-unknown`:
@@ -77,9 +77,9 @@ To load it from a file instead, export it from a crate of the type `cdylib` and 
 retroui_app::export!(|_system| Box::new(Counter::default()));
 ```
 
-`modules/winmine` does that with Minesweeper; `task module:build` builds it. The `.wasm` file runs
-when you drop it on the desktop, natively and in the browser. Natively, files in the folder `apps`
-next to your saved files (on Linux `~/.local/share/retroui/apps`) also appear in the group
+`modules/runner` does that with a program that starts others; `task module:build` builds it. The
+`.wasm` file runs when you drop it on the desktop, natively and in the browser. Natively, files in
+the folder `apps` next to your saved files (on Linux `~/.local/share/retroui/apps`) also appear in the group
 "Applications" at the next start.
 
 A loaded program cannot reach anything but its window, messages, the clipboard, files with its own
@@ -105,6 +105,9 @@ an answer. `on_disconnect` tells when the other window is gone.
 The desktop offers the service `shell`, which lists and runs programs (see `retroui_app::SHELL`). If
 a loaded program wants to run something, you are asked first. `modules/runner` is an example for
 that.
+
+All games are modules as well: `build.rs` compiles them and puts them into retroui (`GAMES` in
+`src/programs.rs`). Each one is a library in `programs/` and a line with `export!` in `modules/`.
 
 Program Manager uses the same service. It is an `Application` like any other
 (`programs/program-manager`), which `build.rs` compiles to a module and puts into retroui. Only its

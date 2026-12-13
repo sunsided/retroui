@@ -2509,6 +2509,7 @@ dependencies = [
  "retroui-app",
  "retroui-wm",
  "reversi",
+ "solitaire",
  "wasm-bindgen-futures",
  "wasmi",
  "wat",
@@ -2836,6 +2837,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "sol"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+ "solitaire",
+]
+
+[[package]]
+name = "solitaire"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
 ]
 
 [[package]]
@@ -3870,6 +3886,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "winmind"
+version = "0.1.0"
+dependencies = [
+ "mastermind",
+ "retroui-app",
+]
+
+[[package]]
 name = "winmine"
 version = "0.1.0"
 dependencies = [
@@ -3884,6 +3908,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winrev"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+ "reversi",
 ]
 
 [[package]]

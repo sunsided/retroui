@@ -9,7 +9,7 @@
 //!     hosted --> programs --> retroui_app
 //!     hosted --> host -->|carries out requests| retroui_app
 //!     desktop --> mail["mail, service: messages"]
-//!     desktop --> loader -->|runs modules| host
+//!     desktop -->|starts games| loader -->|runs modules| host
 //!     host -->|windows inside of windows| frame
 //!     host --> controls --> theme
 //!     host --> menu --> theme

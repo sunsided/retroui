@@ -1,4 +1,4 @@
-//! Builds Program Manager as a module, which then becomes a part of retroui.
+//! Builds Program Manager and the games as modules, which then become a part of retroui.
 
 #![forbid(unsafe_code)]
 
@@ -10,15 +10,11 @@ use std::{
 
 /// The target of all modules.
 const TARGET: &str = "wasm32-unknown-unknown";
-/// Everything the module is made of.
-const SOURCES: [&str; 5] = [
-    "Cargo.lock",
-    "Cargo.toml",
-    "crates",
-    "modules/progman",
-    "programs/program-manager",
-];
-/// Settings for retroui itself, which the module must not get. The first one is how Clippy works.
+/// The modules. Each one gets a variable with its name, which tells the compiler the path.
+const MODULES: [&str; 5] = ["progman", "sol", "winmind", "winmine", "winrev"];
+/// Everything the modules are made of, besides their own folders.
+const SOURCES: [&str; 4] = ["Cargo.lock", "Cargo.toml", "crates", "programs"];
+/// Settings for retroui itself, which the modules must not get. The first one is how Clippy works.
 const FOREIGN: [&str; 4] = [
     "RUSTC_WORKSPACE_WRAPPER",
     "CARGO_ENCODED_RUSTFLAGS",
@@ -26,25 +22,32 @@ const FOREIGN: [&str; 4] = [
     "CARGO_BUILD_TARGET",
 ];
 
-/// Tells the compiler where the module is.
+/// Tells the compiler where the modules are.
 fn main() {
     for source in SOURCES {
         println!("cargo::rerun-if-changed={source}");
     }
 
-    let module = build_module();
-    println!("cargo::rustc-env=PROGMAN={}", module.display());
+    let folder = build_modules();
+    for module in MODULES {
+        let file = folder.join(module).with_extension("wasm");
+
+        println!("cargo::rerun-if-changed=modules/{module}");
+        println!("cargo::rustc-env={module}={}", file.display());
+    }
 }
 
-/// Builds the module in a folder of its own, because the usual one is locked at the moment.
-fn build_module() -> PathBuf {
+/// Builds the modules in a folder of their own, because the usual one is locked at the moment.
+/// Returns where they are.
+fn build_modules() -> PathBuf {
     let cargo = env::var_os("CARGO").expect("Cargo tells its path");
     let folder = env::var_os("OUT_DIR").expect("Cargo tells the folder for results");
     let folder = Path::new(&folder).join("modules");
 
     let mut command = Command::new(cargo);
     command
-        .args(["build", "--release", "--package", "progman"])
+        .args(["build", "--release"])
+        .args(MODULES.map(|module| format!("--package={module}")))
         .args(["--target", TARGET, "--target-dir"])
         .arg(&folder);
     for name in FOREIGN {
@@ -54,9 +57,9 @@ fn build_module() -> PathBuf {
     let status = command.status().expect("Cargo can be started");
     assert!(
         status.success(),
-        "Program Manager could not be built, see above. Is the target missing? Then run: \
+        "The modules could not be built, see above. Is the target missing? Then run: \
          rustup target add {TARGET}"
     );
 
-    folder.join(TARGET).join("release/progman.wasm")
+    folder.join(TARGET).join("release")
 }

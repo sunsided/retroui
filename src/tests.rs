@@ -4,6 +4,7 @@
 mod games;
 mod messages;
 mod minesweeper;
+mod solitaire;
 mod windows;
 
 use std::{
@@ -529,7 +530,14 @@ fn notepad_finds_text() {
 #[test]
 fn all_programs_start() {
     for size in [vec2(360.0, 640.0), vec2(1600.0, 1000.0)] {
-        for name in ["Notepad", "Paintbrush", "Minesweeper", "Solitaire"] {
+        for name in [
+            "Notepad",
+            "Paintbrush",
+            "Minesweeper",
+            "Solitaire",
+            "Reversi",
+            "Mastermind",
+        ] {
             let mut harness = desktop(size);
             harness.get_by_label(name).scroll_to_me();
             harness.run_steps(3);

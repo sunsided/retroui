@@ -20,6 +20,7 @@ impl Suit {
     pub const ALL: [Self; 4] = [Self::Clubs, Self::Diamonds, Self::Hearts, Self::Spades];
 
     /// Whether the suit is red.
+    #[must_use]
     pub const fn is_red(self) -> bool {
         matches!(self, Self::Diamonds | Self::Hearts)
     }
@@ -116,6 +117,7 @@ impl Table {
     }
 
     /// The cards at `source`, from bottom to top. Empty if there are none.
+    #[must_use]
     pub fn cards(&self, source: Source) -> &[Card] {
         let top = |pile: &'_ Vec<Card>| pile.len().saturating_sub(1);
 
@@ -192,6 +194,7 @@ impl Table {
     }
 
     /// Whether all cards are on the foundations.
+    #[must_use]
     pub fn is_won(&self) -> bool {
         self.foundations.iter().all(|pile| pile.len() == 13)
     }
