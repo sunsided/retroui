@@ -4,13 +4,14 @@
 
 use eframe::egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
+use retroui_wm::WindowId;
+
 use crate::{
     controls::{self, LINE},
     icons::Icon,
     menu,
     program::{Border, Command, Layout, Program, Shell},
     theme,
-    wm::WindowId,
 };
 
 /// How many lines the list has room for.

@@ -2,18 +2,20 @@
 
 use eframe::egui::{Key, Modifiers, Sense, Ui};
 
+use retroui_wm::{Window, WindowId};
+
 use crate::{
+    frame::{self, Host, Windows},
     menu,
     program::{Border, Command, Program, Reply, Shell, Task},
     programs::{ProgramManager, TaskList},
     theme,
-    wm::{Host, Manager, WindowId},
 };
 
 /// A running Windows session.
 pub struct Desktop {
     /// The top-level windows.
-    windows: Manager<dyn Program>,
+    windows: Windows<dyn Program>,
     /// The window of Program Manager, which is always there.
     program_manager: WindowId,
     /// Set while the session ends and the programs are asked to close one after the other.
@@ -30,8 +32,8 @@ struct Ending {
 impl Desktop {
     /// Starts a session with Program Manager.
     pub fn new() -> Self {
-        let mut windows: Manager<dyn Program> = Manager::new();
-        let program_manager = windows.open(Box::new(ProgramManager::new()), None);
+        let mut windows: Windows<dyn Program> = frame::windows();
+        let program_manager = frame::open(&mut windows, Box::new(ProgramManager::new()), None);
 
         Self {
             windows,
@@ -64,7 +66,7 @@ impl Desktop {
         }
 
         self.handle_keys(ui, &mut shell);
-        self.windows.show(ui, screen, Host::Desktop, &mut shell);
+        frame::show(&mut self.windows, ui, screen, Host::Desktop, &mut shell);
 
         if !shell.commands.is_empty() {
             ui.ctx().request_repaint();
@@ -93,9 +95,9 @@ impl Desktop {
             let windows = self.windows.by_age();
             let next = windows
                 .iter()
-                .find(|window| window.id != self.program_manager && window.owner.is_none());
+                .find(|window| window.id() != self.program_manager && window.owner().is_none());
 
-            let Some(id) = next.map(|window| window.id) else {
+            let Some(id) = next.map(|window| window.id()) else {
                 return true;
             };
 
@@ -121,10 +123,10 @@ impl Desktop {
         self.windows
             .by_age()
             .into_iter()
-            .filter(|window| window.owner.is_none())
+            .filter(|window| window.owner().is_none())
             .map(|window| Task {
-                window: window.id,
-                title: window.program.title(),
+                window: window.id(),
+                title: window.content.title(),
             })
             .collect()
     }
@@ -139,7 +141,7 @@ impl Desktop {
             && let Some(window) = self.windows.active()
         {
             menu::close(ui.ctx());
-            shell.send(Command::Close(window.id));
+            shell.send(Command::Close(window.id()));
         }
 
         if pressed(Key::F6) {
@@ -155,7 +157,7 @@ impl Desktop {
             Command::Ask { owner, dialog } => {
                 self.windows.switch_to(owner);
                 if self.windows.dialog_of(owner).is_none() {
-                    self.windows.open(dialog, Some(owner));
+                    frame::open(&mut self.windows, dialog, Some(owner));
                 }
             }
             Command::Reply(dialog, reply) => self.reply(dialog, reply, shell),
@@ -163,7 +165,7 @@ impl Desktop {
             Command::SwitchTo(window) => self.windows.switch_to(window),
             Command::Close(window) => {
                 shell.window = window;
-                self.windows.close(window, shell);
+                frame::close(&mut self.windows, window, shell);
             }
             Command::Dismiss(window) => self.windows.remove(window),
             Command::Minimize(window) => self.windows.minimize(window),
@@ -176,14 +178,17 @@ impl Desktop {
 
     /// Closes a dialog and hands its answer to its owner.
     fn reply(&mut self, dialog: WindowId, reply: Reply, shell: &mut Shell) {
-        let owner = self.windows.get_mut(dialog).and_then(|window| window.owner);
+        let owner = self
+            .windows
+            .get_mut(dialog)
+            .and_then(|window| window.owner());
         self.windows.remove(dialog);
 
         if let Some(owner) = owner
             && let Some(window) = self.windows.get_mut(owner)
         {
             shell.window = owner;
-            window.program.on_reply(reply, shell);
+            window.content.on_reply(reply, shell);
         }
     }
 
@@ -191,13 +196,13 @@ impl Desktop {
     fn launch(&mut self, program: Box<dyn Program>) {
         let title = program.title();
         let open = self.windows.by_age().into_iter().find(|window| {
-            program.layout().border == Border::Dialog && window.program.title() == title
+            program.layout().border == Border::Dialog && window.content.title() == title
         });
 
-        if let Some(id) = open.map(|window| window.id) {
+        if let Some(id) = open.map(Window::id) {
             self.windows.switch_to(id);
         } else {
-            self.windows.open(program, None);
+            frame::open(&mut self.windows, program, None);
         }
     }
 }

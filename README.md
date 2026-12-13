@@ -28,6 +28,12 @@ capitals.
 Implement `Program` (`src/program.rs`) in a module below `src/programs/`, and list it in
 `ACCESSORIES` or `GAMES` (`src/programs.rs`).
 
+## Window manager
+
+The window manager is a crate of its own, `crates/retroui-wm`. It knows nothing of egui or
+Windows 3.11: it keeps track of the windows and works out what dragging, tiling or minimizing does
+to them, and leaves drawing and input to a frontend. The one for egui is `src/frame.rs`.
+
 ## Keys
 
 | Key | Effect |

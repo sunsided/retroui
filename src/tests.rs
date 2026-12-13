@@ -7,11 +7,12 @@ use egui_kittest::{
     kittest::{NodeT as _, Queryable as _},
 };
 
+use retroui_wm::WindowId;
+
 use crate::{
     app::App,
     program::{Program, Shell},
     storage, theme,
-    wm::WindowId,
 };
 
 /// A desktop of the given size, right after the start.

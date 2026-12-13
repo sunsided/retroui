@@ -2,7 +2,11 @@
 
 use eframe::egui::{Ui, Vec2};
 
-use crate::{icons::Icon, wm::WindowId};
+use retroui_wm::WindowId;
+
+use crate::icons::Icon;
+
+pub use retroui_wm::{Border, Layout};
 
 /// Something that lives in a window.
 ///
@@ -39,40 +43,6 @@ pub enum Closing {
     Minimize,
     /// Leave the window alone, for example because a dialog asks first.
     Keep,
-}
-
-/// The border style of a window, which also decides what the user can do with it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Border {
-    /// Thick frame: can be resized, minimized and maximized.
-    Sizable,
-    /// Thin line: has a fixed size and can be minimized.
-    Fixed,
-    /// Thick coloured line: has a fixed size, opens centred and cannot be minimized. At most one
-    /// dialog of the same title is open, unless it belongs to another window.
-    Dialog,
-}
-
-/// Initial geometry of a window.
-#[derive(Clone, Copy, Debug)]
-pub struct Layout {
-    /// Border style.
-    pub border: Border,
-    /// Initial size of the client area, in pixels.
-    pub client: Vec2,
-    /// Smallest client area the user can drag a [`Border::Sizable`] window to.
-    pub min_client: Vec2,
-}
-
-impl Layout {
-    /// A window whose client area always has the size `client`.
-    pub const fn fixed(border: Border, client: Vec2) -> Self {
-        Self {
-            border,
-            client,
-            min_client: client,
-        }
-    }
 }
 
 /// The answer of a dialog to the program that opened it.

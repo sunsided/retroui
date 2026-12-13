@@ -2,13 +2,15 @@
 
 use eframe::egui::{Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
+use retroui_wm::{Window, WindowId};
+
 use super::{ACCESSORIES, Entry, GAMES, MessageBox};
 use crate::{
     controls::{self, Bars},
+    frame::{self, Host, Windows},
     icons::{self, Icon},
     menu::{self, Entry as MenuEntry, Menu},
     program::{Border, Closing, Command, Layout, Program, Reply, Shell},
-    wm::{Host, Manager, WindowId},
 };
 
 /// The entries of the menu bar.
@@ -33,7 +35,7 @@ enum Action {
 /// The program that starts all others.
 pub struct ProgramManager {
     /// The program groups.
-    groups: Manager<Group>,
+    groups: Windows<Group>,
     /// Whether starting a program minimizes this window.
     minimize_on_use: bool,
     /// Whether the groups got their places, which needs the size of the window.
@@ -43,7 +45,7 @@ pub struct ProgramManager {
 impl ProgramManager {
     /// Opens all groups.
     pub fn new() -> Self {
-        let mut groups = Manager::new();
+        let mut groups = frame::windows();
 
         for (name, entries) in [("Games", GAMES), ("Accessories", ACCESSORIES)] {
             let group = Group {
@@ -51,7 +53,7 @@ impl ProgramManager {
                 entries,
                 selected: 0,
             };
-            groups.open(Box::new(group), None);
+            frame::open(&mut groups, Box::new(group), None);
         }
 
         Self {
@@ -71,10 +73,10 @@ impl ProgramManager {
             MenuEntry::new("&Tile", Action::Tile).shortcut("Shift+F4"),
             MenuEntry::separator(),
         ];
-        let active = self.groups.active().map(|group| group.id);
+        let active = self.groups.active().map(Window::id);
         window.extend(self.groups.by_age().into_iter().map(|group| {
-            MenuEntry::new(group.program.name, Action::Switch(group.id))
-                .checked(active == Some(group.id))
+            MenuEntry::new(group.content.name, Action::Switch(group.id()))
+                .checked(active == Some(group.id()))
         }));
 
         [
@@ -125,7 +127,7 @@ impl ProgramManager {
         match action {
             Action::Open => {
                 if let Some(group) = self.groups.active_mut() {
-                    group.program.start_selected(shell);
+                    group.content.start_selected(shell);
                 }
             }
             Action::Exit => shell.ask(MessageBox::exit()),
@@ -172,7 +174,7 @@ impl Program for ProgramManager {
 
         let workspace = client.with_min_y(bar.bottom() + 1.0);
         ui.shrink_clip_rect(workspace);
-        self.groups.show(ui, workspace, Host::Window, shell);
+        frame::show(&mut self.groups, ui, workspace, Host::Window, shell);
 
         if !self.arranged {
             self.arranged = true;

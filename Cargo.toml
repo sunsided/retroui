@@ -1,15 +1,26 @@
-[package]
-name = "retroui"
-description = "A Windows 3.11 look-alike desktop and window manager, native and in the browser."
-version = "0.1.0"
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
 edition = "2024"
 rust-version = "1.95"
 authors = ["Markus Mayer"]
 license = "EUPL-1.2"
 repository = "https://github.com/sunsided/retroui"
+
+[package]
+name = "retroui"
+description = "A Windows 3.11 look-alike desktop and window manager, native and in the browser."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]
+retroui-wm = { path = "crates/retroui-wm" }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "wayland", "x11"] }
 # Local time; `js` reads the time zone from the browser.
 jiff = { version = "1", features = ["js"] }
@@ -24,11 +35,14 @@ web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasEleme
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe"] }
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 missing_docs_in_private_items = "warn"
 mod_module_files = "warn"

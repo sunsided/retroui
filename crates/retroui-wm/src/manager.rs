@@ -1,0 +1,701 @@
+//! The stack of windows and everything the user can do to it.
+
+use emath::{Pos2, Rect, Vec2, pos2, vec2};
+
+use crate::{Border, Edge, Grip, Layout, Metrics, Show, Window, WindowId, metrics::resize};
+
+/// A window that is not minimized, and where its parts are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Visible {
+    /// Its identity, see [`Manager::get_mut`].
+    pub id: WindowId,
+    /// The window at the bottom of its chain of dialogs, or the window itself.
+    pub root: WindowId,
+    /// The whole window with its border.
+    pub rect: Rect,
+    /// The title bar.
+    pub caption: Rect,
+    /// The part for the contents.
+    pub client: Rect,
+    /// Whether this is the active window. At most one is.
+    pub active: bool,
+    /// Whether the window waits for a dialog and must not react to the user.
+    pub blocked: bool,
+}
+
+impl Visible {
+    /// The same window, with all rectangles moved by `offset`.
+    #[must_use]
+    pub fn translate(self, offset: Vec2) -> Self {
+        Self {
+            rect: self.rect.translate(offset),
+            caption: self.caption.translate(offset),
+            client: self.client.translate(offset),
+            ..self
+        }
+    }
+}
+
+/// The stack of windows on an area.
+#[derive(Debug)]
+pub struct Manager<T> {
+    /// The sizes of frames and icons.
+    metrics: Metrics,
+    /// All windows from back to front.
+    windows: Vec<Window<T>>,
+    /// How many windows were opened so far, which staggers their initial places.
+    opened: u8,
+    /// The window that is being dragged, and where it would land.
+    dragged: Option<(WindowId, Rect)>,
+    /// Size of the area, see [`Manager::set_area`].
+    area: Vec2,
+}
+
+impl<T> Manager<T> {
+    /// An area without windows. Nothing has a useful place before [`Manager::set_area`].
+    #[must_use]
+    pub const fn new(metrics: Metrics) -> Self {
+        Self {
+            metrics,
+            windows: Vec::new(),
+            opened: 0,
+            dragged: None,
+            area: Vec2::ZERO,
+        }
+    }
+
+    /// Tells how large the area is. May be called in every frame.
+    pub const fn set_area(&mut self, size: Vec2) {
+        self.area = size;
+    }
+
+    /// Opens a window in front of all others, as a dialog of `owner` if there is one.
+    pub fn open(&mut self, content: T, layout: Layout, owner: Option<WindowId>) -> WindowId {
+        let offset = f32::from(self.opened % 6 + 1) * self.metrics.cascade_step();
+        let window = Window::new(content, layout, owner, offset, &self.metrics);
+        let id = window.id();
+
+        self.opened = self.opened.wrapping_add(1);
+        self.windows.push(window);
+
+        id
+    }
+
+    /// The windows to draw, from back to front.
+    #[must_use]
+    pub fn visible(&self) -> Vec<Visible> {
+        let active = self.active().map(Window::id);
+
+        self.windows
+            .iter()
+            .filter(|window| !window.is_minimized())
+            .map(|window| {
+                let rect = window.rect(self.area, self.metrics.caption);
+                let border = if window.show == Show::Maximized {
+                    0.0
+                } else {
+                    self.metrics.border(window.border())
+                };
+                let (caption, client) = self.metrics.split(rect.shrink(border));
+
+                Visible {
+                    id: window.id(),
+                    root: self.root_of(window.id()),
+                    rect,
+                    caption,
+                    client,
+                    active: active == Some(window.id()),
+                    blocked: self.dialog_of(window.id()).is_some(),
+                }
+            })
+            .collect()
+    }
+
+    /// The minimized windows and the places of their icons, in rows from the bottom left corner
+    /// upwards.
+    pub fn minimized(&self) -> impl Iterator<Item = (&Window<T>, Rect)> {
+        self.by_age()
+            .into_iter()
+            .filter(|window| window.is_minimized())
+            .enumerate()
+            .map(|(index, window)| (window, icon_cell(index, self.metrics.icon, self.area)))
+    }
+
+    /// The topmost window at a position, not counting icons.
+    #[must_use]
+    pub fn window_at(&self, position: Pos2) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|window| {
+                !window.is_minimized()
+                    && window
+                        .rect(self.area, self.metrics.caption)
+                        .contains(position)
+            })
+            .map(Window::id)
+    }
+
+    /// The part of the border at a position by which the user can resize the window, if any.
+    #[must_use]
+    pub fn edge_at(&self, id: WindowId, position: Pos2) -> Option<Edge> {
+        let window = self.get(id)?;
+        let is_sizable = window.border() == Border::Sizable && window.show == Show::Normal;
+
+        is_sizable
+            .then(|| {
+                self.metrics
+                    .edge_at(window.rect(self.area, self.metrics.caption), position)
+            })
+            .flatten()
+    }
+
+    /// Moves or resizes the outline of a window, where `delta` is the way of the pointer since
+    /// the button went down. The window itself follows in [`Manager::drop_dragged`].
+    ///
+    /// Does nothing unless the window is [`Show::Normal`], and, for its border, sizable.
+    pub fn drag(&mut self, id: WindowId, grip: Grip, delta: Vec2) {
+        let Some(window) = self.get(id).filter(|window| window.show == Show::Normal) else {
+            return;
+        };
+        let rect = window.rect(self.area, self.metrics.caption);
+
+        let outline = match grip {
+            Grip::Caption => rect.translate(delta),
+            Grip::Border(edge) if window.border() == Border::Sizable => {
+                let min = window.layout.min_client;
+                let min = self.metrics.outer_size(Border::Sizable, min);
+                // On a small area the window may be smaller than that already.
+                resize(rect, edge, delta, min.min(rect.size()))
+            }
+            Grip::Border(_) => return,
+        };
+
+        self.dragged = Some((id, outline));
+    }
+
+    /// Where the window that is being dragged would land if the user let go now.
+    #[must_use]
+    pub fn outline(&self) -> Option<Rect> {
+        self.dragged.map(|(_, outline)| outline)
+    }
+
+    /// Ends [`Manager::drag`] and moves the window to its outline.
+    pub fn drop_dragged(&mut self) {
+        let (area, caption) = (self.area, self.metrics.caption);
+
+        if let Some((id, outline)) = self.dragged.take()
+            && let Some(window) = self.get_mut(id)
+        {
+            window.place(outline, area, caption);
+        }
+    }
+
+    /// The front window, unless all are minimized.
+    #[must_use]
+    pub fn active(&self) -> Option<&Window<T>> {
+        self.windows.last().filter(|window| !window.is_minimized())
+    }
+
+    /// Like [`Manager::active`], but mutable.
+    pub fn active_mut(&mut self) -> Option<&mut Window<T>> {
+        self.windows
+            .last_mut()
+            .filter(|window| !window.is_minimized())
+    }
+
+    /// All windows in the order they were opened.
+    #[must_use]
+    pub fn by_age(&self) -> Vec<&Window<T>> {
+        let mut windows: Vec<_> = self.windows.iter().collect();
+        windows.sort_unstable_by_key(|window| window.id());
+        windows
+    }
+
+    /// Position of a window in the stack.
+    fn position(&self, id: WindowId) -> Option<usize> {
+        self.windows.iter().position(|window| window.id() == id)
+    }
+
+    /// The window with the given identity, if it is still open.
+    #[must_use]
+    pub fn get(&self, id: WindowId) -> Option<&Window<T>> {
+        self.windows.iter().find(|window| window.id() == id)
+    }
+
+    /// Like [`Manager::get`], but mutable.
+    pub fn get_mut(&mut self, id: WindowId) -> Option<&mut Window<T>> {
+        self.windows.iter_mut().find(|window| window.id() == id)
+    }
+
+    /// The dialog that blocks a window, if any.
+    #[must_use]
+    pub fn dialog_of(&self, owner: WindowId) -> Option<WindowId> {
+        let dialog = self.windows.iter().find(|w| w.owner() == Some(owner));
+
+        dialog.map(Window::id)
+    }
+
+    /// The window at the bottom of a chain of dialogs.
+    fn root_of(&self, id: WindowId) -> WindowId {
+        self.get(id)
+            .and_then(Window::owner)
+            .map_or(id, |owner| self.root_of(owner))
+    }
+
+    /// Brings a window to the front without changing how it is shown, together with the windows
+    /// it waits for or that wait for it.
+    pub fn raise(&mut self, id: WindowId) {
+        let mut next = Some(self.root_of(id));
+
+        while let Some(id) = next {
+            if let Some(position) = self.position(id) {
+                let window = self.windows.remove(position);
+                self.windows.push(window);
+            }
+
+            next = self.dialog_of(id);
+        }
+    }
+
+    /// Changes the size of the client area and keeps the corner where it is.
+    pub fn resize(&mut self, id: WindowId, client: Vec2) {
+        let (area, metrics) = (self.area, self.metrics);
+
+        if let Some(window) = self.get_mut(id) {
+            let corner = window.rect(area, metrics.caption).min;
+            window.layout.client = client;
+            window.layout.min_client = client;
+            let size = metrics.outer_size(window.border(), client);
+            window.place(Rect::from_min_size(corner, size), area, metrics.caption);
+        }
+    }
+
+    /// Brings a window to the front, and restores it if it is minimized.
+    pub fn switch_to(&mut self, id: WindowId) {
+        self.raise(id);
+
+        if let Some(window) = self.get_mut(id)
+            && let Show::Minimized { maximized } = window.show
+        {
+            window.show = if maximized {
+                Show::Maximized
+            } else {
+                Show::Normal
+            };
+        }
+    }
+
+    /// Takes back [`Show::Maximized`] or [`Show::Minimized`], and activates the window.
+    pub fn restore(&mut self, id: WindowId) {
+        if self.get(id).is_some_and(|w| w.show == Show::Maximized) {
+            self.toggle_maximized(id);
+        }
+
+        self.switch_to(id);
+    }
+
+    /// Activates the window that has been in the back for longest.
+    pub fn cycle(&mut self) {
+        let next = self.windows.iter().find(|window| !window.is_minimized());
+
+        if let Some(id) = next.map(Window::id) {
+            self.raise(id);
+        }
+    }
+
+    /// Shrinks a window to an icon and activates the next one. Does nothing to dialogs and to
+    /// windows that wait for one.
+    pub fn minimize(&mut self, id: WindowId) {
+        let Some(position) = self.position(id) else {
+            return;
+        };
+
+        if self.windows[position].border() == Border::Dialog
+            || self.dialog_of(id).is_some()
+            || self.windows[position].is_minimized()
+        {
+            return;
+        }
+
+        self.cancel_drag(id);
+        let mut window = self.windows.remove(position);
+        window.show = Show::Minimized {
+            maximized: window.show == Show::Maximized,
+        };
+        self.windows.insert(0, window);
+    }
+
+    /// Switches between the window's own place and the whole area. Only for sizable windows.
+    pub fn toggle_maximized(&mut self, id: WindowId) {
+        if let Some(window) = self.get_mut(id)
+            && window.border() == Border::Sizable
+        {
+            window.show = if window.show == Show::Maximized {
+                Show::Normal
+            } else {
+                Show::Maximized
+            };
+        }
+    }
+
+    /// Removes a window and drops its contents.
+    pub fn remove(&mut self, id: WindowId) {
+        self.cancel_drag(id);
+        self.windows.retain(|window| window.id() != id);
+    }
+
+    /// Forgets the outline of a window that goes away while it is dragged.
+    fn cancel_drag(&mut self, id: WindowId) {
+        self.dragged.take_if(|(dragged, _)| *dragged == id);
+    }
+
+    /// Stacks all visible windows diagonally, each with its title bar showing.
+    pub fn cascade(&mut self) {
+        let area = self.free_area();
+        let size = (area * 0.7).floor();
+        let (step_size, caption) = (self.metrics.cascade_step(), self.metrics.caption);
+        // Start over in the corner once a window would stick out.
+        let room = ((area - size).min_elem() / step_size).floor().max(0.0) + 1.0;
+        let mut step = 0.0;
+
+        for window in self.arrangeable() {
+            let corner = Pos2::ZERO + Vec2::splat(step * step_size);
+            window.arrange(Rect::from_min_size(corner, size), area, caption);
+            step = (step + 1.0) % room;
+        }
+
+        self.rechoose();
+    }
+
+    /// Lays all visible windows out in a grid without overlap.
+    pub fn tile(&mut self) {
+        let area = self.free_area();
+        let caption = self.metrics.caption;
+        let count = self.arrangeable().count();
+        let columns = (1..=count)
+            .find(|columns| columns * columns >= count)
+            .unwrap_or(1);
+
+        for (index, window) in self.arrangeable().enumerate() {
+            let column = index % columns;
+            // The last columns have one window less if the grid is not full.
+            let rows = (count - column).div_ceil(columns);
+            let cell = vec2(area.x / small(columns), area.y / small(rows)).floor();
+            let corner = pos2(cell.x * small(column), cell.y * small(index / columns));
+            window.arrange(Rect::from_min_size(corner, cell), area, caption);
+        }
+
+        self.rechoose();
+    }
+
+    /// The windows that cascading and tiling move, from back to front.
+    fn arrangeable(&mut self) -> impl Iterator<Item = &mut Window<T>> {
+        self.windows
+            .iter_mut()
+            .filter(|window| !window.is_minimized() && window.border() != Border::Dialog)
+    }
+
+    /// Size of the area above the icons of minimized windows.
+    fn free_area(&self) -> Vec2 {
+        let icons = self.windows.iter().any(Window::is_minimized);
+        let reserved = if icons { self.metrics.icon.y } else { 0.0 };
+
+        vec2(
+            self.area.x,
+            (self.area.y - reserved).max(self.metrics.caption),
+        )
+    }
+
+    /// Records the arranged places as chosen for the whole area, not only the free part.
+    fn rechoose(&mut self) {
+        let area = self.area;
+
+        for window in self.arrangeable() {
+            window.rechoose(area);
+        }
+    }
+}
+
+/// Converts a number of windows, rows or columns.
+fn small(count: usize) -> f32 {
+    f32::from(u16::try_from(count).unwrap_or(u16::MAX))
+}
+
+/// The grid cell of the minimized window `index`: rows from the bottom left corner upwards.
+fn icon_cell(index: usize, icon: Vec2, area: Vec2) -> Rect {
+    let mut columns = 1;
+    while small(columns + 1) * icon.x <= area.x {
+        columns += 1;
+    }
+
+    let corner = pos2(
+        small(index % columns) * icon.x,
+        area.y - small(index / columns + 1) * icon.y,
+    );
+
+    Rect::from_min_size(corner, icon)
+}
+
+#[cfg(test)]
+mod tests {
+    use emath::pos2;
+
+    use super::*;
+    use crate::{metrics::tests::METRICS, window::REACHABLE};
+
+    /// The area most tests use.
+    const AREA: Vec2 = vec2(800.0, 600.0);
+
+    /// A window of medium size with the given border.
+    fn layout(border: Border) -> Layout {
+        Layout::fixed(border, vec2(300.0, 200.0))
+    }
+
+    /// A manager with one window per border, and their identities.
+    fn manager<const N: usize>(borders: [Border; N]) -> (Manager<()>, [WindowId; N]) {
+        let mut manager = Manager::new(METRICS);
+        manager.set_area(AREA);
+        let ids = borders.map(|border| manager.open((), layout(border), None));
+
+        (manager, ids)
+    }
+
+    /// Identity of the active window.
+    fn active(manager: &Manager<()>) -> Option<WindowId> {
+        manager.active().map(Window::id)
+    }
+
+    /// Minimizing hands the focus on, and switching back restores the window.
+    #[test]
+    fn minimize_and_switch_to() {
+        let (mut manager, [first, second]) = manager([Border::Sizable; 2]);
+        manager.toggle_maximized(second);
+
+        manager.minimize(second);
+        assert_eq!(active(&manager), Some(first));
+
+        manager.minimize(first);
+        assert_eq!(active(&manager), None);
+
+        manager.switch_to(second);
+        assert_eq!(active(&manager), Some(second));
+        assert_eq!(manager.get_mut(second).unwrap().show, Show::Maximized);
+    }
+
+    /// A window and its dialogs stay together, and cannot be minimized while they wait.
+    #[test]
+    fn dialogs_stay_above_their_owner() {
+        let (mut manager, [owner, other]) = manager([Border::Sizable; 2]);
+        let dialog = manager.open((), layout(Border::Dialog), Some(owner));
+        let nested = manager.open((), layout(Border::Dialog), Some(dialog));
+        let order = |manager: &Manager<()>| manager.windows.iter().map(Window::id).collect();
+        let together: Vec<_> = vec![other, owner, dialog, nested];
+
+        for id in [owner, dialog, nested] {
+            manager.raise(other);
+            manager.raise(id);
+            let order: Vec<_> = order(&manager);
+            assert_eq!(order, together);
+        }
+
+        manager.minimize(owner);
+        assert_eq!(active(&manager), Some(nested));
+    }
+
+    /// Cycling visits every visible window.
+    #[test]
+    fn cycle_visits_all() {
+        let (mut manager, [first, second, third]) = manager([Border::Sizable; 3]);
+
+        let visited = [(); 3].map(|()| {
+            manager.cycle();
+            active(&manager).unwrap()
+        });
+
+        assert_eq!(visited, [first, second, third]);
+    }
+
+    /// A shrinking area pulls windows in, a growing one gives them their place back.
+    #[test]
+    fn windows_follow_the_area() {
+        let (mut manager, [sizable, fixed]) = manager([Border::Sizable, Border::Fixed]);
+        let chosen = Rect::from_min_size(pos2(450.0, 350.0), vec2(308.0, 227.0));
+        let phone = vec2(200.0, 400.0);
+
+        for id in [sizable, fixed] {
+            let window = manager.get_mut(id).unwrap();
+            let size = window.rect(AREA, METRICS.caption).size();
+            window.place(Rect::from_min_size(chosen.min, size), AREA, METRICS.caption);
+        }
+
+        let window = manager.get_mut(sizable).unwrap();
+        let area = Rect::from_min_size(Pos2::ZERO, phone);
+        assert!(area.contains_rect(window.rect(phone, METRICS.caption)));
+        assert_eq!(window.rect(AREA, METRICS.caption).min, chosen.min);
+
+        let window = manager.get_mut(fixed).unwrap();
+        assert_eq!(
+            window.rect(phone, METRICS.caption).size(),
+            window.rect(AREA, METRICS.caption).size()
+        );
+        assert!(
+            window.rect(phone, METRICS.caption).left() >= 0.0,
+            "control box is reachable"
+        );
+    }
+
+    /// Dragging moves only an outline until the user lets go, and respects the border style.
+    #[test]
+    fn dragging() {
+        let (mut manager, [fixed, sizable]) = manager([Border::Fixed, Border::Sizable]);
+        let before = manager.visible()[1].rect;
+        let delta = vec2(40.0, 10.0);
+
+        manager.drag(sizable, Grip::Border((1, 0)), delta);
+        assert_eq!(manager.visible()[1].rect, before);
+        manager.drop_dragged();
+        let resized = manager.visible()[1].rect;
+        assert_eq!(resized.size(), before.size() + vec2(40.0, 0.0));
+        assert_eq!(manager.outline(), None);
+
+        manager.drag(fixed, Grip::Border((1, 0)), delta);
+        assert_eq!(manager.outline(), None, "the size is fixed");
+        manager.drag(fixed, Grip::Caption, delta);
+        manager.remove(fixed);
+        assert_eq!(manager.outline(), None, "the window is gone");
+    }
+
+    /// Frames leave exactly the requested room for the contents, and none when maximized.
+    #[test]
+    fn frames_fit_their_contents() {
+        let (mut manager, [id, ..]) = manager([Border::Sizable, Border::Fixed, Border::Dialog]);
+
+        for window in manager.visible() {
+            assert_eq!(window.client.size(), vec2(300.0, 200.0));
+        }
+
+        manager.switch_to(id);
+        manager.toggle_maximized(id);
+        let window = manager.visible()[2];
+        assert_eq!(window.rect.size(), AREA);
+        assert_eq!(window.client.height(), AREA.y - METRICS.caption - 1.0);
+        assert_eq!(window.client.width(), AREA.x);
+        assert_eq!(manager.edge_at(id, pos2(0.0, 0.0)), None);
+    }
+
+    /// Windows keep their share of the free space: those at an edge stick to it, centred ones
+    /// stay centred, and an overhang keeps its length.
+    #[test]
+    fn windows_keep_their_share_of_the_free_space() {
+        let size = vec2(300.0, 200.0);
+        let (mut manager, [id]) = manager([Border::Sizable]);
+        let window = manager.get_mut(id).unwrap();
+
+        // In the area of 800x600, 500x400 are free. Afterwards it is 1000x100.
+        for (chosen, expected) in [
+            (pos2(0.0, 0.0), pos2(0.0, 0.0)),
+            (pos2(250.0, 200.0), pos2(500.0, 50.0)),
+            (pos2(100.0, 300.0), pos2(200.0, 75.0)),
+            (pos2(500.0, 400.0), pos2(1000.0, 100.0)),
+            (pos2(650.0, 500.0), pos2(1150.0, 200.0)),
+            (pos2(-100.0, 0.0), pos2(-100.0, 0.0)),
+        ] {
+            window.place(Rect::from_min_size(chosen, size), AREA, METRICS.caption);
+            let rect = window.rect(vec2(1300.0, 300.0), METRICS.caption);
+            assert_eq!(rect, Rect::from_min_size(expected, size));
+            assert_eq!(window.rect(AREA, METRICS.caption).min, chosen);
+        }
+    }
+
+    /// A change of the area by a pixel never moves a window further than that, and no window
+    /// gets lost on small areas.
+    #[test]
+    fn windows_do_not_jump() {
+        let (mut manager, [id]) = manager([Border::Sizable]);
+        let window = manager.get_mut(id).unwrap();
+
+        for corner in [pos2(650.0, 500.0), pos2(120.0, 90.0), pos2(-200.0, 399.0)] {
+            let chosen = Rect::from_min_size(corner, vec2(300.0, 200.0));
+            window.place(chosen, AREA, METRICS.caption);
+            let mut last = None;
+
+            for side in (100..1500).map(small) {
+                let rect = window.rect(vec2(side, side), METRICS.caption);
+                assert!(rect.left() <= side - REACHABLE && rect.right() >= REACHABLE);
+                assert!(rect.top() >= 0.0 && rect.top() <= side - METRICS.caption);
+
+                let moved = last.map_or(Vec2::ZERO, |last: Pos2| (rect.min - last).abs());
+                assert!(moved.max_elem() <= 1.0, "{corner} jumps at {side}");
+                last = Some(rect.min);
+            }
+        }
+    }
+
+    /// Windows can be dragged over the edge, but never so far that they get lost.
+    #[test]
+    fn title_bar_stays_reachable() {
+        let (mut manager, [id]) = manager([Border::Sizable]);
+        let window = manager.get_mut(id).unwrap();
+
+        for corner in [pos2(-5000.0, -5000.0), pos2(5000.0, 5000.0)] {
+            window.place(
+                Rect::from_min_size(corner, vec2(300.0, 200.0)),
+                AREA,
+                METRICS.caption,
+            );
+            let rect = window.rect(AREA, METRICS.caption);
+            assert!(rect.right() >= REACHABLE && rect.left() <= AREA.x - REACHABLE);
+            assert!(rect.top() >= 0.0 && rect.top() <= AREA.y - METRICS.caption);
+        }
+    }
+
+    /// Tiles cover the area without overlapping, also when the grid has a gap.
+    #[test]
+    fn tiles_do_not_overlap() {
+        let (mut manager, _) = manager([Border::Sizable; 5]);
+        manager.tile();
+
+        let rects: Vec<_> = manager
+            .windows
+            .iter()
+            .map(|w| w.rect(AREA, METRICS.caption))
+            .collect();
+        for (index, a) in rects.iter().enumerate() {
+            assert!(Rect::from_min_size(Pos2::ZERO, AREA).contains_rect(*a));
+            assert!(rects[..index].iter().all(|b| !a.shrink(0.5).intersects(*b)));
+        }
+
+        let covered: f32 = rects.iter().map(Rect::area).sum();
+        assert!(covered > 0.99 * AREA.x * AREA.y);
+    }
+
+    /// Many windows on a small area start over instead of leaving it.
+    #[test]
+    fn cascade_wraps() {
+        let (mut manager, _) = manager([Border::Sizable; 40]);
+        manager.cascade();
+
+        let area = Rect::from_min_size(Pos2::ZERO, AREA);
+        assert!(
+            manager
+                .windows
+                .iter()
+                .all(|w| area.contains_rect(w.rect(AREA, METRICS.caption)))
+        );
+    }
+
+    /// Icons fill rows from the bottom and wrap on narrow areas.
+    #[test]
+    fn icons_wrap() {
+        let area = vec2(2.5 * METRICS.icon.x, 300.0);
+
+        assert_eq!(icon_cell(1, METRICS.icon, area).left(), METRICS.icon.x);
+        assert_eq!(icon_cell(1, METRICS.icon, area).bottom(), 300.0);
+        assert_eq!(icon_cell(2, METRICS.icon, area).left(), 0.0);
+        assert_eq!(
+            icon_cell(2, METRICS.icon, area).bottom(),
+            300.0 - METRICS.icon.y
+        );
+    }
+}

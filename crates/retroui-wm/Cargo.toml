@@ -1,0 +1,18 @@
+[package]
+name = "retroui-wm"
+description = "Window management without a GUI: stacking, focus, dialogs, placement, tiling and resizing."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The vector math of egui, which is all this crate has in common with it. The version has to match
+# the one of eframe, so that both use the same types.
+emath = "0.38"
+
+[lints]
+workspace = true

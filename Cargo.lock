@@ -2433,8 +2433,16 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "jiff",
+ "retroui-wm",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "retroui-wm"
+version = "0.1.0"
+dependencies = [
+ "emath",
 ]
 
 [[package]]

@@ -3,10 +3,11 @@
 //! ```mermaid
 //! flowchart TD
 //!     main --> app --> desktop
-//!     desktop -->|"Manager&lt;dyn Program&gt;"| wm
+//!     desktop -->|"Windows&lt;dyn Program&gt;"| frame
 //!     desktop --> programs
-//!     programs -->|"groups: Manager&lt;Group&gt;"| wm
-//!     wm --> menu --> theme
+//!     programs -->|"groups: Windows&lt;Group&gt;"| frame
+//!     frame --> retroui_wm
+//!     frame --> menu --> theme
 //!     programs --> controls --> theme
 //!     programs --> icons --> sprite
 //!     programs --> storage
@@ -15,6 +16,7 @@
 mod app;
 mod controls;
 mod desktop;
+mod frame;
 mod icons;
 mod menu;
 mod program;
@@ -25,7 +27,6 @@ mod storage;
 #[cfg(test)]
 mod tests;
 mod theme;
-mod wm;
 
 use app::App;
 
