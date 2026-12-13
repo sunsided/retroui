@@ -37,10 +37,11 @@ dirs = "7"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Element", "HtmlCanvasElement", "MessageEvent", "RequestCache", "RequestInit", "Response", "Storage", "Url", "Window", "Worker"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "MessageEvent", "RequestCache", "RequestInit", "Response", "Storage", "Url", "Window", "Worker"] }
 
 [dev-dependencies]
 # The programs are modules, see build.rs. Tests look into them.
+basic = { path = "programs/basic" }
 basic-forms = { path = "programs/basic-forms" }
 calculator = { path = "programs/calculator" }
 clock = { path = "programs/clock" }

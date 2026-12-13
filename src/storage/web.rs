@@ -1,6 +1,10 @@
 //! Stores files in the local storage of the browser, under keys that start with the crate name.
 
-use web_sys::Storage;
+use wasm_bindgen_futures::{
+    js_sys::{Array, Uint8Array},
+    wasm_bindgen::{JsCast as _, JsValue},
+};
+use web_sys::{Blob, HtmlAnchorElement, Storage, Url};
 
 /// What the keys of all files start with.
 const PREFIX: &str = concat!(env!("CARGO_PKG_NAME"), "/");
@@ -57,4 +61,25 @@ pub const fn applications() -> Vec<String> {
 /// Never called, as there are no applications.
 pub fn read_application(_name: &str) -> Result<Vec<u8>, String> {
     Err("The browser has no folder of applications.".into())
+}
+
+/// Lets the user download a module, as there is no folder for it.
+pub fn save_application(name: &str, bytes: &[u8]) -> Result<(), String> {
+    download(name, bytes).map_err(|_| "The browser cannot save the file.".into())
+}
+
+/// Clicks a link to a file that only exists in memory.
+fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    let parts = Array::of1(&Uint8Array::from(bytes));
+    let address = Url::create_object_url_with_blob(&Blob::new_with_u8_array_sequence(&parts)?)?;
+
+    let document = web_sys::window().and_then(|window| window.document());
+    let document = document.ok_or("There is no document.")?;
+    let link: HtmlAnchorElement = document.create_element("a")?.dyn_into()?;
+    link.set_href(&address);
+    link.set_download(name);
+    link.click();
+
+    // The browser has opened the file by now.
+    Url::revoke_object_url(&address)
 }

@@ -1,10 +1,10 @@
-//! The dialogs of `MsgBox` and `InputBox$`, and the one after an error.
+//! The dialogs of `MsgBox` and `InputBox$`.
 
 use retroui_app::{
     Reply, System,
     dialogs::{Buttons, MessageBox, Prompt},
 };
-use retroui_basic::{Fault, Place, Question, Reply as Answer};
+use retroui_basic::{Question, Reply as Answer};
 
 /// What the user is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,8 +13,6 @@ pub enum Dialog {
     Message(Buttons),
     /// A question that is answered by a text.
     Input,
-    /// An error. The program is over.
-    Failure,
 }
 
 impl Dialog {
@@ -38,18 +36,6 @@ impl Dialog {
                 Self::Input
             }
         }
-    }
-
-    /// Tells about an error that the program does not handle.
-    pub fn fail(fault: Fault, place: Place, title: &str, system: &mut System) -> Self {
-        let lines = [
-            format!("Run-time error {}:", fault.0),
-            fault.to_string(),
-            format!("(Line {})", place.line),
-        ];
-        system.open(MessageBox::inform(title, &lines));
-
-        Self::Failure
     }
 
     /// What the program gets to know.

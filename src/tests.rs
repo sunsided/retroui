@@ -10,6 +10,7 @@ mod minesweeper;
 mod paintbrush;
 mod program_manager;
 mod solitaire;
+mod winbas;
 mod windows;
 
 use std::{

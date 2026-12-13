@@ -110,6 +110,17 @@ the files from `target/modules`. To give the native version to someone, copy
 They are trusted more than other modules: their limits only catch mistakes, and "End Task" never
 closes them without asking.
 
+### Visual Basic
+
+"Visual Basic" in the group "Accessories" makes programs without Rust, also in the browser. It opens
+files in the format that `retroui_basic::project` describes, runs them with F5, and "Make Program..."
+turns them into a module. Natively that is saved in the folder `apps`, in the browser it is a download.
+
+Such a module is a copy of `basrun.wasm` with the compiled program in a custom section, which it gets
+with `System::resource`. It has the same limits as any other loaded program.
+
+The language is a subset of that of Visual Basic 1.0, see `crates/retroui-basic`.
+
 ### Calls
 
 Windows can call functions of each other. Both sides share a `Method`, which has a name and the types

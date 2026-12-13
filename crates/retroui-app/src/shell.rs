@@ -55,6 +55,12 @@ pub const TILE: Method<(), ()> = Method::new("retroui:desktop/shell#tile");
 /// Ends the session, unless a program with unsaved changes prevents it.
 pub const EXIT: Method<(), ()> = Method::new("retroui:desktop/shell#exit");
 
+/// Makes a program file out of the module `basrun.wasm` and starts it. It is kept in the folder of
+/// applications, or downloaded if there is none. Returns the window of the new program. Is refused
+/// for the name of a program that comes with the desktop, and if there is a file that was not made
+/// like this.
+pub const MAKE: Method<NewProgram, Peer> = Method::new("retroui:desktop/shell#make");
+
 /// How many programs there are in an answer to [`PROGRAMS`]. They always fit into a message.
 pub const PAGE: usize = 32;
 
@@ -69,6 +75,15 @@ pub struct Program {
     pub name: String,
     /// Its icon.
     pub icon: Image,
+}
+
+/// A program to be made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewProgram {
+    /// Its name, which becomes that of the file.
+    pub name: String,
+    /// What the new module finds with [`System::resource`](crate::System::resource).
+    pub resource: Vec<u8>,
 }
 
 /// An open window or a worker.

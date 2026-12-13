@@ -717,6 +717,14 @@ interface shell {
     owner: option<peer>,
   }
 
+  /// A program to be made.
+  record new-program {
+    /// Becomes the name of the file.
+    name: string,
+    /// What the new module gets with the request `resource`.
+    %resource: list<u8>,
+  }
+
   /// At most 32 programs, beginning with the one that has this number. None if there are no more.
   programs: func(first: u32) -> list<program>;
 
@@ -740,4 +748,7 @@ interface shell {
 
   /// Ends the session.
   exit: func();
+
+  /// Makes a program file out of `basrun.wasm`, starts it and returns its window.
+  make: func(program: new-program) -> peer;
 }

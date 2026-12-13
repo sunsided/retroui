@@ -52,6 +52,7 @@ const ACCESSORIES: &[Entry] = &[
     bundled!("Paintbrush", "paintbrush", "pbrush"),
     bundled!("Calculator", "calculator", "calc"),
     bundled!("Clock", "clock", "winclock"),
+    bundled!("Visual Basic", "basic", "winbas"),
 ];
 
 /// The contents of the group "Games".
@@ -71,6 +72,13 @@ const GAMES: &[Entry] = &[
     bundled!("Pinball", "pinball", "winball"),
 ];
 
+/// The modules that nobody can start from a group.
+const UNLISTED: [&str; 3] = [RUNTIME, "progman.wasm", "taskman.wasm"];
+/// The part that all programs have in common that were made with [`MAKE`].
+///
+/// [`MAKE`]: retroui_app::shell::MAKE
+pub const RUNTIME: &str = "basrun.wasm";
+
 /// All programs, each with the name of its group.
 pub fn all() -> Vec<(&'static str, Entry)> {
     let groups = [
@@ -81,6 +89,17 @@ pub fn all() -> Vec<(&'static str, Entry)> {
     let with_name = |(name, entries): (_, Vec<Entry>)| entries.into_iter().map(move |e| (name, e));
 
     groups.into_iter().flat_map(with_name).collect()
+}
+
+/// Whether a module with this file name comes with retroui. Such names are not free, as a module
+/// with the same one could use the files of the program.
+pub fn is_bundled(file: &str) -> bool {
+    let mut programs = GAMES.iter().chain(ACCESSORIES);
+    let is_listed = programs.any(
+        |program| matches!(program.start, Start::Bundled(name) if name.eq_ignore_ascii_case(file)),
+    );
+
+    is_listed || UNLISTED.iter().any(|name| name.eq_ignore_ascii_case(file))
 }
 
 /// The contents of the group "Applications": all modules in the folder of applications.

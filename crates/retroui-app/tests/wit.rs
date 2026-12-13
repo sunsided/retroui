@@ -20,7 +20,7 @@ use retroui_app::{
     abi::{Call, Effect, Outcome, Window},
     pos2,
     request::{self, Answer, Entry, Menu, Operation, Request},
-    shell::{self, Program, Task},
+    shell::{self, NewProgram, Program, Task},
     vec2,
 };
 use retroui_wm::Grip;
@@ -713,6 +713,11 @@ fn check_methods(reader: &mut Reader) {
     reader.check_method(shell::CASCADE, &(), &());
     reader.check_method(shell::TILE, &(), &());
     reader.check_method(shell::EXIT, &(), &());
+    let make = NewProgram {
+        name: "Chess".into(),
+        resource: vec![1, 200],
+    };
+    reader.check_method(shell::MAKE, &make, &peer());
 }
 
 /// The description and the types in Rust have the same contents, in both directions.

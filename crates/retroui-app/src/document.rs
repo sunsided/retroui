@@ -103,6 +103,18 @@ impl Document {
         format!("{} - {}", C::PROGRAM, self.display_name())
     }
 
+    /// Name of the file, or `None` before it was first saved.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Whether the user has to answer something first.
+    #[must_use]
+    pub const fn is_asking(&self) -> bool {
+        self.question.is_some()
+    }
+
     /// Name of the file for titles and messages.
     fn display_name(&self) -> String {
         self.name

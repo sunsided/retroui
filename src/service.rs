@@ -4,7 +4,7 @@ use eframe::egui::Ui;
 use retroui_app::{
     CallId, Invocation, Peer,
     dialogs::MessageBox,
-    shell::{self, Task},
+    shell::{self, NewProgram, Task},
 };
 
 use crate::{
@@ -42,6 +42,8 @@ pub enum Manage {
     Tile,
     /// See [`shell::EXIT`].
     Exit,
+    /// See [`shell::MAKE`].
+    Make(NewProgram),
 }
 
 impl Wish {
@@ -66,6 +68,7 @@ impl Manage {
             .or_else(|| call.arguments(shell::CASCADE).map(|()| Self::Cascade))
             .or_else(|| call.arguments(shell::TILE).map(|()| Self::Tile))
             .or_else(|| call.arguments(shell::EXIT).map(|()| Self::Exit))
+            .or_else(|| call.arguments(shell::MAKE).map(Self::Make))
     }
 }
 

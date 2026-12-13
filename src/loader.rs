@@ -396,6 +396,14 @@ fn memory(caller: &Caller<'_, State>) -> Result<Memory, wasmi::Error> {
         .ok_or_else(|| wasmi::Error::new("it has no memory"))
 }
 
+/// Whether something was added to a module, see [`attach`](retroui_app::abi::attach).
+pub fn has_resource(bytes: &[u8]) -> bool {
+    Module::new(&Engine::default(), bytes).is_ok_and(|module| {
+        let mut sections = module.custom_sections();
+        sections.any(|section| section.name() == RESOURCE)
+    })
+}
+
 /// A window of a loaded program.
 pub struct Loaded {
     /// The module, which is shared by all windows of the program.
