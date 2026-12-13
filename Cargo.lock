@@ -2392,6 +2392,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pipes"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2638,6 +2645,7 @@ dependencies = [
  "mouse",
  "notepad",
  "paintbrush",
+ "pipes",
  "postcard",
  "program-manager",
  "retroui-app",
@@ -4139,6 +4147,14 @@ name = "winpad"
 version = "0.1.0"
 dependencies = [
  "notepad",
+ "retroui-app",
+]
+
+[[package]]
+name = "winpipe"
+version = "0.1.0"
+dependencies = [
+ "pipes",
  "retroui-app",
 ]
 

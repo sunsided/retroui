@@ -11,6 +11,7 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use freecell::{FreeCell, Places};
 use mastermind::Mastermind;
 use mouse::Mouse;
+use pipes::Pipes;
 use reversi::Reversi;
 use snake::Snake;
 use tiles::Tiles;
@@ -428,4 +429,32 @@ fn snake_is_steered() {
         (harness.state().lives(), harness.state().head()),
         (3, start)
     );
+}
+
+/// Pipes are laid by pointer and keyboard, until the liquid has run out.
+#[test]
+fn pipes_are_laid() {
+    let mut harness = tests::program(Pipes::new(1));
+    let empty = harness.query_all_by_label_contains(", empty").next();
+    let empty = empty.expect("the board is empty").rect().center();
+    tests::click(&mut harness, empty, 1);
+    assert_eq!(harness.state().laid(), 1);
+
+    // The first key only shows the cursor, in the first cell.
+    for key in [Key::ArrowRight, Key::ArrowRight, Key::Space] {
+        tests::press(&mut harness, Modifiers::NONE, key);
+    }
+    assert_eq!(harness.state().laid(), 2);
+    assert!(!tests::exists(&harness, "Row 1, column 2, empty"));
+
+    assert!(!harness.state().is_spilled());
+    tests::press(&mut harness, Modifiers::NONE, Key::F3);
+    harness.run_steps(300);
+    assert!(harness.state().is_spilled());
+    tests::click(&mut harness, empty, 1);
+    assert_eq!(harness.state().laid(), 2);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    assert_eq!((harness.state().laid(), harness.state().level()), (0, 1));
+    assert!(!harness.state().is_spilled());
 }
