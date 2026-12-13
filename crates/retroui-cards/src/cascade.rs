@@ -2,10 +2,7 @@
 
 use retroui_app::{Pos2, Random, Ui, Vec2, vec2};
 
-use super::{
-    cards,
-    game::{Card, Suit},
-};
+use crate::{Card, SIZE, Suit, picture};
 
 /// Steps of the animation per second.
 const RATE: f64 = 60.0;
@@ -41,6 +38,7 @@ pub struct Cascade {
 impl Cascade {
     /// Starts with complete foundations, given by suit and place, at the time `now`.
     /// The jumps depend on `seed`.
+    #[must_use]
     pub fn new(foundations: [(Suit, Pos2); 4], now: f64, seed: u64) -> Self {
         // The kings lie on top and jump first.
         let waiting = (1..=13)
@@ -91,13 +89,13 @@ impl Cascade {
         flight.position += flight.velocity;
         flight.velocity.y += GRAVITY;
 
-        let ground = table.y - cards::SIZE.y;
+        let ground = table.y - SIZE.y;
         if flight.position.y > ground {
             flight.position.y = ground;
             flight.velocity.y *= BOUNCE;
         }
 
-        if flight.position.x < -cards::SIZE.x || flight.position.x > table.x {
+        if flight.position.x < -SIZE.x || flight.position.x > table.x {
             self.flight = None;
         }
 
@@ -115,7 +113,7 @@ impl Cascade {
                     .iter()
                     .map(|(_, position)| origin + position.to_vec2())
                     .collect();
-                cards::paint(ui, Some(flight[0].0), &corners);
+                picture::paint(ui, Some(flight[0].0), &corners);
             }
         }
     }
@@ -149,7 +147,7 @@ mod tests {
         }
 
         assert_eq!(cascade.waiting.len(), 0);
-        let ground = 600.0 - cards::SIZE.y;
+        let ground = 600.0 - SIZE.y;
         assert!(cascade.trail.iter().all(|(_, place)| place.y <= ground));
     }
 }

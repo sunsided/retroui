@@ -1,10 +1,8 @@
 //! Plays Solitaire.
 
 use eframe::egui::{Key, Modifiers, vec2};
-use solitaire::{
-    Places, Solitaire,
-    game::{Card, Suit, Table},
-};
+use retroui_cards::{Card, Suit};
+use solitaire::{Places, Solitaire, game::Table};
 
 use crate::tests;
 

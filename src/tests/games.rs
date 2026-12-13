@@ -8,9 +8,14 @@ use std::{
 use dungeon::Dungeon;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
+use freecell::{FreeCell, Places};
+use mahjong::Mahjong;
 use mastermind::Mastermind;
 use mouse::Mouse;
+use pinball::Pinball;
+use pipes::Pipes;
 use reversi::Reversi;
+use snake::Snake;
 use tiles::Tiles;
 use walls::Walls;
 
@@ -332,4 +337,217 @@ fn walls_are_built() {
 
     tests::press(&mut harness, Modifiers::NONE, Key::F2);
     assert_eq!(harness.state().percent(), 0);
+}
+
+/// Cards go to a free cell by double click and to another column by dragging, and moves can be taken
+/// back.
+#[test]
+fn freecell_is_played() {
+    let mut harness = tests::program(FreeCell::new(1));
+    harness.state_mut().table = freecell::game::Table::deal(1);
+    let start = harness.state().table.clone();
+    let places = Places::new(tests::find(&harness, "Card table"));
+    let top = |harness: &Harness<Hosted<FreeCell>>, column| {
+        let cards = places.column(&harness.state().table, column);
+        cards.last().expect("there is a card").center()
+    };
+
+    let six = top(&harness, 0);
+    tests::click(&mut harness, six, 2);
+    assert_eq!(
+        harness.state().table.cells[0],
+        start.columns[0].last().copied()
+    );
+
+    // This card does not fit on the other column, but a free cell takes any card.
+    let from = top(&harness, 5);
+    let to = top(&harness, 6);
+    tests::drag(&mut harness, from, to);
+    assert_eq!(harness.state().table.columns[5], start.columns[5]);
+    tests::drag(&mut harness, from, places.cell(2).center());
+    assert_eq!(
+        harness.state().table.cells[2],
+        start.columns[5].last().copied()
+    );
+
+    for _ in 0..2 {
+        tests::press(&mut harness, Modifiers::COMMAND, Key::Z);
+    }
+    assert_eq!(harness.state().table, start);
+}
+
+/// The player can choose a game by its number.
+#[test]
+fn freecell_games_have_numbers() {
+    let mut harness = tests::desktop(vec2(1024.0, 768.0));
+    tests::launch(&mut harness, "FreeCell");
+
+    for (number, is_valid) in [("617", true), ("0", false)] {
+        tests::press(&mut harness, Modifiers::NONE, Key::F3);
+        tests::press(&mut harness, Modifiers::COMMAND, Key::A);
+        tests::type_text(&mut harness, number);
+        tests::press(&mut harness, Modifiers::NONE, Key::Enter);
+        assert!(tests::exists(&harness, "FreeCell - Game 617"));
+        assert_eq!(tests::exists(&harness, "OK"), !is_valid);
+    }
+}
+
+/// As a module, the game finds out in a worker whether it can be won. The worker ends with its answer.
+#[test]
+fn freecell_looks_ahead() {
+    let mut harness = tests::desktop(vec2(1024.0, 768.0));
+    tests::launch(&mut harness, "FreeCell");
+
+    // The solution of this one is easy to find.
+    tests::press(&mut harness, Modifiers::NONE, Key::F3);
+    tests::press(&mut harness, Modifiers::COMMAND, Key::A);
+    tests::type_text(&mut harness, "217");
+    tests::press(&mut harness, Modifiers::NONE, Key::Enter);
+
+    let start = Instant::now();
+    while !tests::exists(&harness, "This game can be won.") {
+        assert!(start.elapsed() < Duration::from_secs(60), "too slow");
+        thread::sleep(Duration::from_millis(5));
+        harness.run_steps(1);
+    }
+
+    harness.run_steps(2);
+    let session = harness.state().session.as_ref();
+    let workers = &session.expect("the session runs").workers;
+    assert_eq!(workers.len(), 0);
+}
+
+/// The snake waits for the player, turns by key and pointer, and rests when it is told to.
+#[test]
+fn snake_is_steered() {
+    let mut harness = tests::program(Snake::new(1));
+    let start = harness.state().head();
+    harness.run_steps(60);
+    assert_eq!(harness.state().head(), start);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::ArrowUp);
+    harness.run_steps(30);
+    let up = harness.state().head();
+    assert_eq!(up.0, start.0);
+    assert!(up.1 < start.1);
+
+    let field = tests::find(&harness, "Field");
+    let right = field.right_center() - vec2(24.0, 0.0);
+    for pressed in [true, false] {
+        tests::button(&mut harness, right, pressed);
+    }
+    harness.run_steps(30);
+    let end = harness.state().head();
+    assert!(end.0 > up.0);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::Space);
+    assert!(harness.state().is_waiting());
+    let end = harness.state().head();
+    harness.run_steps(60);
+    assert_eq!(harness.state().head(), end);
+
+    // Sooner or later there is a wall.
+    while harness.state().lives() > 0 {
+        tests::press(&mut harness, Modifiers::NONE, Key::ArrowRight);
+        harness.run_steps(60);
+    }
+    tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    assert_eq!(
+        (harness.state().lives(), harness.state().head()),
+        (3, start)
+    );
+}
+
+/// Pipes are laid by pointer and keyboard, until the liquid has run out.
+#[test]
+fn pipes_are_laid() {
+    let mut harness = tests::program(Pipes::new(1));
+    let empty = harness.query_all_by_label_contains(", empty").next();
+    let empty = empty.expect("the board is empty").rect().center();
+    tests::click(&mut harness, empty, 1);
+    assert_eq!(harness.state().laid(), 1);
+
+    // The first key only shows the cursor, in the first cell.
+    for key in [Key::ArrowRight, Key::ArrowRight, Key::Space] {
+        tests::press(&mut harness, Modifiers::NONE, key);
+    }
+    assert_eq!(harness.state().laid(), 2);
+    assert!(!tests::exists(&harness, "Row 1, column 2, empty"));
+
+    assert!(!harness.state().is_spilled());
+    tests::press(&mut harness, Modifiers::NONE, Key::F3);
+    harness.run_steps(300);
+    assert!(harness.state().is_spilled());
+    tests::click(&mut harness, empty, 1);
+    assert_eq!(harness.state().laid(), 2);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    assert_eq!((harness.state().laid(), harness.state().level()), (0, 1));
+    assert!(!harness.state().is_spilled());
+}
+
+/// The ball is launched by holding a key or the pointer, which then raise the flippers.
+#[test]
+fn pinball_is_played() {
+    let mut harness = tests::program(Pinball::new(1));
+    let table = tests::find(&harness, "Table");
+    let [left, right] = [table.left_center(), table.right_center()];
+    let [left, right] = [left + vec2(40.0, 0.0), right - vec2(40.0, 0.0)];
+    assert!(harness.state().is_ready());
+
+    for by_key in [true, false] {
+        for pressed in [true, false] {
+            if by_key {
+                harness.event(Event::Key {
+                    key: Key::Space,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+            } else {
+                tests::button(&mut harness, left, pressed);
+            }
+            harness.run_steps(60);
+            assert_eq!(harness.state().is_ready(), pressed);
+        }
+        assert!(harness.state().height() > 100.0);
+
+        for (place, raised) in [(left, [true, false]), (right, [false, true])] {
+            tests::button(&mut harness, place, true);
+            harness.run_steps(15);
+            assert_eq!(harness.state().raised(), raised);
+            tests::button(&mut harness, place, false);
+            harness.run_steps(15);
+            assert_eq!(harness.state().raised(), [false; 2]);
+        }
+
+        tests::press(&mut harness, Modifiers::NONE, Key::F3);
+        let height = harness.state().height();
+        harness.run_steps(30);
+        assert!((harness.state().height() - height).abs() < f32::EPSILON);
+
+        tests::press(&mut harness, Modifiers::NONE, Key::F2);
+        harness.run_steps(5);
+        assert!(harness.state().is_ready());
+    }
+}
+
+/// Two clicks take a pair, and undoing brings it back.
+#[test]
+fn mahjong_tiles_are_taken() {
+    let mut harness = tests::program(Mahjong::new(1));
+    let [one, other] = harness.state().pair().expect("there is a pair");
+
+    for _ in 0..2 {
+        tests::click(&mut harness, one.center(), 1);
+    }
+    assert!(!harness.state().is_selected(), "the same tile is no pair");
+    tests::click(&mut harness, one.center(), 1);
+    assert!(harness.state().is_selected());
+    tests::click(&mut harness, other.center(), 1);
+    assert_eq!(harness.state().left(), 142);
+
+    tests::press(&mut harness, Modifiers::COMMAND, Key::Z);
+    assert_eq!(harness.state().left(), 144);
 }

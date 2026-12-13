@@ -2,7 +2,7 @@
 
 use retroui_app::{Pixels, Pos2, TRANSPARENT, Ui, Vec2, vec2};
 
-use super::game::{Card, Suit};
+use crate::{Card, Suit};
 
 /// Palette index of black.
 const BLACK: u8 = 0;

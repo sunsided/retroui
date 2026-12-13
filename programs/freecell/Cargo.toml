@@ -1,0 +1,19 @@
+[package]
+name = "freecell"
+description = "FreeCell for the retroui desktop."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+heuristic-search = "0.5"
+retroui-app = { path = "../../crates/retroui-app" }
+retroui-cards = { path = "../../crates/retroui-cards" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

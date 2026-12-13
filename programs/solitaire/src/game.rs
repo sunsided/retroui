@@ -1,39 +1,7 @@
 //! The rules of Klondike.
 
 use retroui_app::Random;
-
-/// The four suits. Clubs and spades are black.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Suit {
-    /// ♣
-    Clubs,
-    /// ♦
-    Diamonds,
-    /// ♥
-    Hearts,
-    /// ♠
-    Spades,
-}
-
-impl Suit {
-    /// All suits.
-    pub const ALL: [Self; 4] = [Self::Clubs, Self::Diamonds, Self::Hearts, Self::Spades];
-
-    /// Whether the suit is red.
-    #[must_use]
-    pub const fn is_red(self) -> bool {
-        matches!(self, Self::Diamonds | Self::Hearts)
-    }
-}
-
-/// A playing card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Card {
-    /// From 1 for the ace to 13 for the king.
-    pub rank: u8,
-    /// The suit.
-    pub suit: Suit,
-}
+use retroui_cards::{Card, Suit};
 
 /// One of the seven piles in the middle. Cards are listed from bottom to top.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -146,7 +114,7 @@ impl Table {
                     }
             }
             Target::Column(index) => match self.columns[index].shown.last() {
-                Some(top) => top.suit.is_red() != first.suit.is_red() && top.rank == first.rank + 1,
+                Some(top) => first.follows(*top),
                 None => first.rank == 13,
             },
         }
