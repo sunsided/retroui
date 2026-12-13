@@ -81,6 +81,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::DefineImage { .. }
         | Request::MenuBar(_)
         | Request::Pressed(..)
+        | Request::Held(_)
         | Request::Events
         | Request::EndWindow
         | Request::Copy(_)

@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// The number of the main program, which always starts first.
 pub const MAIN: u32 = 1;
@@ -407,6 +407,7 @@ mod tests {
                 }],
             }]),
             Request::Pressed(Modifiers::COMMAND, Key::Char('Z')),
+            Request::Held(Key::ArrowUp),
         ] {
             assert_survives(&request);
         }

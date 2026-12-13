@@ -196,6 +196,8 @@ pub enum Request<'a> {
 
     /// Take a key from the input if it was pressed. Answer: [`Answer::Flag`].
     Pressed(Modifiers, Key),
+    /// Find out whether a key is held down. Answer: [`Answer::Flag`].
+    Held(Key),
     /// Get everything that came from the keyboard. Answer: [`Answer::Events`].
     Events,
     /// Put a text on the clipboard. Answer: [`Answer::Done`].

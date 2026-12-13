@@ -352,6 +352,7 @@ impl Window {
             Request::MenuBar(menus) => Answer::Chosen(self.menu_bar(&menus)),
             Request::PressedAt(rect) => Answer::Position(self.pressed_at(rect)),
             Request::Pressed(modifiers, key) => Answer::Flag(self.take_key(modifiers, key)),
+            Request::Held(key) => Answer::Flag(self.is_held(key)),
             Request::Events if self.menu_was_open || !self.active => Answer::Events(Vec::new()),
             Request::Events => Answer::Events(
                 self.ui
@@ -392,6 +393,13 @@ impl Window {
         let take = |key| self.ui.input_mut(|input| input.consume_key(modifiers, key));
 
         self.active && !self.menu_was_open && to_egui(key).is_some_and(take)
+    }
+
+    /// Whether a key is down, as far as this window has to know.
+    fn is_held(&self, key: Key) -> bool {
+        let is_down = |key| self.ui.input(|input| input.key_down(key));
+
+        self.active && !self.menu_was_open && to_egui(key).is_some_and(is_down)
     }
 
     /// Carries out the requests that only draw.

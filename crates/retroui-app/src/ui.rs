@@ -333,6 +333,13 @@ impl Ui<'_> {
         )
     }
 
+    /// Whether a key is down at the moment, whatever is held together with it. This is for moving as
+    /// long as the user wants, see [`Ui::pressed`] for everything else. Never while the window is not
+    /// active, or a menu is open.
+    pub fn held(&mut self, key: Key) -> bool {
+        matches!(self.call(Request::Held(key)), Answer::Flag(true))
+    }
+
     /// Everything that came from the keyboard since the last frame. Empty while the window is
     /// not active, or a menu is open.
     pub fn events(&mut self) -> Vec<Event> {
