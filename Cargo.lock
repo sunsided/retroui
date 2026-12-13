@@ -2615,6 +2615,7 @@ dependencies = [
  "retroui-wm",
  "reversi",
  "solitaire",
+ "tiles",
  "wasm-bindgen-futures",
  "wasmi",
  "wat",
@@ -3085,6 +3086,13 @@ dependencies = [
  "quick-error",
  "weezl",
  "zune-jpeg",
+]
+
+[[package]]
+name = "tiles"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
 ]
 
 [[package]]
@@ -4051,6 +4059,14 @@ version = "0.1.0"
 dependencies = [
  "retroui-app",
  "reversi",
+]
+
+[[package]]
+name = "wintile"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+ "tiles",
 ]
 
 [[package]]

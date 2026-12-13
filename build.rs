@@ -12,9 +12,9 @@ use std::{
 /// The target of all modules.
 const TARGET: &str = "wasm32-unknown-unknown";
 /// The modules.
-const MODULES: [&str; 10] = [
+const MODULES: [&str; 11] = [
     "calc", "pbrush", "progman", "sol", "winclock", "windung", "winmind", "winmine", "winpad",
-    "winrev",
+    "winrev", "wintile",
 ];
 /// Everything the modules are made of, besides their own folders.
 const SOURCES: [&str; 4] = ["Cargo.lock", "Cargo.toml", "crates", "programs"];

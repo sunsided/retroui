@@ -10,6 +10,7 @@ use eframe::egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use mastermind::Mastermind;
 use reversi::Reversi;
+use tiles::Tiles;
 
 use crate::{app::App, hosted::Hosted, tests};
 
@@ -198,4 +199,35 @@ fn dungeon_is_walked_through() {
     let end = place(&harness);
     hold(&mut harness, true);
     assert_eq!(place(&harness), end);
+}
+
+/// A tile goes to the board and back, and a new game takes it away.
+#[test]
+fn tiles_are_dragged() {
+    let mut harness = tests::program(Tiles::new(1));
+    let place = |harness: &Harness<Hosted<Tiles>>, name: &str| {
+        harness.get_by_label_contains(name).rect().center()
+    };
+    let tray = place(&harness, "Tray 1,");
+    let board = place(&harness, "Board 5,");
+
+    tests::drag(&mut harness, tray, board);
+    assert_eq!(harness.state().placed(), 1);
+    assert!(tests::exists(&harness, "Tray 1, empty"));
+    assert!(!tests::exists(&harness, "Board 5, empty"));
+
+    // The place is taken, and the menu bar is none.
+    let other = place(&harness, "Tray 2,");
+    tests::drag(&mut harness, other, board);
+    tests::drag(&mut harness, board, pos2(board.x, 5.0));
+    assert_eq!(harness.state().placed(), 1);
+    assert!(!tests::exists(&harness, "Tray 2, empty"));
+
+    tests::drag(&mut harness, board, tray);
+    assert_eq!(harness.state().placed(), 0);
+
+    tests::drag(&mut harness, tray, board);
+    tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    assert_eq!(harness.state().placed(), 0);
+    assert!(!tests::exists(&harness, "Tray 1, empty"));
 }

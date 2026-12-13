@@ -50,6 +50,7 @@ notepad = { path = "programs/notepad" }
 paintbrush = { path = "programs/paintbrush" }
 reversi = { path = "programs/reversi" }
 solitaire = { path = "programs/solitaire" }
+tiles = { path = "programs/tiles" }
 wat = "1"
 egui_kittest = { version = "0.38", features = ["eframe"] }
 
