@@ -80,3 +80,27 @@ fn icons_can_be_arranged() {
     assert_eq!(places(&harness), before);
     assert_eq!(storage::read("progman.ini"), Ok(Some(String::new())));
 }
+
+/// An icon that was dropped on another one stays on top. What another desktop has saved for other
+/// icons is kept.
+#[test]
+fn dropped_icons_stay_on_top() {
+    let mut harness = tests::desktop(vec2(1024.0, 768.0));
+    let [first, last] = ["Minesweeper", "Reversi"].map(|name| tests::find(&harness, name).center());
+    storage::write(
+        "progman.ini",
+        "Elsewhere/Chess=10,20\nGames/Minesweeper=1,1\nGames/Solitaire=5,150\n",
+    )
+    .unwrap();
+
+    tests::drag(&mut harness, first, last);
+    tests::click(&mut harness, last, 1);
+    assert!(is_selected(&harness, "Minesweeper"));
+    assert!(!is_selected(&harness, "Reversi"));
+
+    let saved = storage::read("progman.ini").unwrap().unwrap();
+    assert!(saved.contains("Elsewhere/Chess=10,20\n"));
+    assert!(saved.contains("Games/Solitaire=5,150\n"));
+    assert!(saved.contains("Games/Minesweeper="));
+    assert!(!saved.contains("Games/Minesweeper=1,1\n"));
+}

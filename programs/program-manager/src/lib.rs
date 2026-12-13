@@ -15,7 +15,7 @@ use retroui_app::{
     windows::{self, Child, Window, Windows},
 };
 
-use group::{Group, Program};
+use group::{Change, Group, Program};
 
 /// A window full of icons.
 pub const ICON: Image = Image::new(include_str!("../assets/program_manager.txt"));
@@ -194,15 +194,33 @@ impl ProgramManager {
         }
     }
 
-    /// Saves where the user has put the icons.
-    fn save(&self, system: &mut System) {
-        let mut text = String::new();
+    /// Saves what the user has done to the icons of a group. Another desktop may have saved places
+    /// in the meantime, so only those change that the user has touched here.
+    fn save(&self, id: WindowId, change: Change, system: &mut System) {
+        let Some(group) = self.groups.get(id) else {
+            return;
+        };
+        let Child { title, content, .. } = &group.content;
+        let mut places = load(system);
 
-        for group in self.groups.by_age() {
-            let Child { title, content, .. } = &group.content;
-            for (name, place) in content.arranged() {
-                let _ = writeln!(text, "{}={},{}", key(title, name), place.x, place.y);
+        for (index, (name, place)) in content.saved().enumerate() {
+            let key = key(title, name);
+            match place {
+                Some(place) if change == Change::Moved(index) => {
+                    places.insert(key, place);
+                }
+                Some(place) => {
+                    places.entry(key).or_insert(place);
+                }
+                None => {
+                    places.remove(&key);
+                }
             }
+        }
+
+        let mut text = String::new();
+        for (key, place) in places {
+            let _ = writeln!(text, "{key}={},{}", place.x, place.y);
         }
 
         // Without storage the icons only stay until the end of the session.
@@ -249,13 +267,17 @@ impl Application for ProgramManager {
             self.run(action, ui);
         }
 
-        let (mut started, mut changed) = (None, false);
+        let mut started = None;
         let closing = ui.windows(workspace, &mut self.groups, |ui, group| {
             started = started.or(group.show(ui));
-            changed |= group.take_changed();
         });
-        if changed {
-            self.save(ui);
+
+        let ids: Vec<_> = self.groups.by_age().into_iter().map(Window::id).collect();
+        for id in ids {
+            let group = self.groups.get_mut(id);
+            if let Some(change) = group.and_then(|group| group.content.content.take_change()) {
+                self.save(id, change, ui);
+            }
         }
 
         // Groups never go away, they only shrink to an icon.

@@ -69,8 +69,17 @@ pub struct Group {
     selected: usize,
     /// The icon that is being dragged.
     held: Option<Held>,
-    /// Whether the places of the icons have changed since they were saved.
-    changed: bool,
+    /// What has happened to the places of the icons since they were saved.
+    change: Option<Change>,
+}
+
+/// What the user has done to the places of icons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// Moved the program with this index. All others got the places they had anyway.
+    Moved(usize),
+    /// Lined up all of them.
+    LinedUp,
 }
 
 impl Group {
@@ -80,7 +89,7 @@ impl Group {
             programs: vec![program],
             selected: 0,
             held: None,
-            changed: false,
+            change: None,
         }
     }
 
@@ -101,7 +110,14 @@ impl Group {
         }
 
         self.held = None;
-        self.changed = true;
+        self.change = Some(Change::LinedUp);
+    }
+
+    /// All names, with the places of those icons that the user has arranged.
+    pub fn saved(&self) -> impl Iterator<Item = (&str, Option<Pos2>)> {
+        let programs = self.programs.iter();
+
+        programs.map(|program| (program.name(), program.place))
     }
 
     /// The names of the icons that the user has arranged, with their places.
@@ -111,9 +127,9 @@ impl Group {
         programs.filter_map(|program| Some((program.name(), program.place?)))
     }
 
-    /// Whether the places of the icons have changed since the last call.
-    pub const fn take_changed(&mut self) -> bool {
-        std::mem::replace(&mut self.changed, false)
+    /// What has happened to the places of the icons since the last call.
+    pub const fn take_change(&mut self) -> Option<Change> {
+        self.change.take()
     }
 
     /// Draws the group. Returns the number of the program to start.
@@ -206,9 +222,10 @@ impl Group {
         // The window becomes active when the button goes down. Without this, it would show its old
         // highlight until the button is released.
         if let Some(position) = ui.pressed_at(view.visible).filter(|_| ui.is_active())
-            && let Some(index) = places
-                .iter()
-                .rposition(|place| cell(*place).contains(position - origin))
+            && let Some(index) = self
+                .drawing_order()
+                .into_iter()
+                .rfind(|index| cell(places[*index]).contains(position - origin))
         {
             self.selected = index;
         }
@@ -244,12 +261,13 @@ impl Group {
         started
     }
 
-    /// The indices of all programs. The icon that is being dragged comes last and lies on top.
+    /// The indices of all programs. The icon that is being dragged, or else the highlighted one,
+    /// comes last and lies on top.
     fn drawing_order(&self) -> Vec<usize> {
-        let held = self.held.as_ref().map(|held| held.index);
-        let others = (0..self.programs.len()).filter(|index| Some(*index) != held);
+        let top = self.held.as_ref().map_or(self.selected, |held| held.index);
+        let others = (0..self.programs.len()).filter(|index| *index != top);
 
-        others.chain(held).collect()
+        others.chain([top]).collect()
     }
 
     /// Picks up the icon with this index, which is at `rect` in the window, or puts it down. From
@@ -275,7 +293,7 @@ impl Group {
             }
             Drag::Stopped | Drag::None if is_held => {
                 self.held = None;
-                self.changed = true;
+                self.change = Some(Change::Moved(index));
 
                 for (program, place) in self.programs.iter_mut().zip(places) {
                     program.place = Some(*place);
