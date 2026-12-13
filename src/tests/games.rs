@@ -8,6 +8,7 @@ use std::{
 use dungeon::Dungeon;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
+use freecell::{FreeCell, Places};
 use mastermind::Mastermind;
 use mouse::Mouse;
 use reversi::Reversi;
@@ -332,4 +333,57 @@ fn walls_are_built() {
 
     tests::press(&mut harness, Modifiers::NONE, Key::F2);
     assert_eq!(harness.state().percent(), 0);
+}
+
+/// Cards go to a free cell by double click and to another column by dragging, and moves can be taken
+/// back.
+#[test]
+fn freecell_is_played() {
+    let mut harness = tests::program(FreeCell::new(1));
+    harness.state_mut().table = freecell::game::Table::deal(1);
+    let start = harness.state().table.clone();
+    let places = Places::new(tests::find(&harness, "Card table"));
+    let top = |harness: &Harness<Hosted<FreeCell>>, column| {
+        let cards = places.column(&harness.state().table, column);
+        cards.last().expect("there is a card").center()
+    };
+
+    let six = top(&harness, 0);
+    tests::click(&mut harness, six, 2);
+    assert_eq!(
+        harness.state().table.cells[0],
+        start.columns[0].last().copied()
+    );
+
+    // This card does not fit on the other column, but a free cell takes any card.
+    let from = top(&harness, 5);
+    let to = top(&harness, 6);
+    tests::drag(&mut harness, from, to);
+    assert_eq!(harness.state().table.columns[5], start.columns[5]);
+    tests::drag(&mut harness, from, places.cell(2).center());
+    assert_eq!(
+        harness.state().table.cells[2],
+        start.columns[5].last().copied()
+    );
+
+    for _ in 0..2 {
+        tests::press(&mut harness, Modifiers::COMMAND, Key::Z);
+    }
+    assert_eq!(harness.state().table, start);
+}
+
+/// The player can choose a game by its number.
+#[test]
+fn freecell_games_have_numbers() {
+    let mut harness = tests::desktop(vec2(1024.0, 768.0));
+    tests::launch(&mut harness, "FreeCell");
+
+    for (number, is_valid) in [("617", true), ("0", false)] {
+        tests::press(&mut harness, Modifiers::NONE, Key::F3);
+        tests::press(&mut harness, Modifiers::COMMAND, Key::A);
+        tests::type_text(&mut harness, number);
+        tests::press(&mut harness, Modifiers::NONE, Key::Enter);
+        assert!(tests::exists(&harness, "FreeCell - Game 617"));
+        assert_eq!(tests::exists(&harness, "OK"), !is_valid);
+    }
 }
