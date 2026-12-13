@@ -9,6 +9,9 @@ use crate::{
     request::{Answer, LocalTime, Request},
 };
 
+/// The copyright of the desktop and its programs.
+const COPYRIGHT: &str = "Copyright © 2026 Markus Mayer";
+
 /// Carries out the requests of a program.
 pub trait Host {
     /// Carries out one request. The answer that belongs to each is described at [`Request`].
@@ -122,9 +125,9 @@ impl<'a> System<'a> {
         }
     }
 
-    /// Shows the name of the program and the version of the desktop.
+    /// Shows the name of the program, and the version of the desktop with its copyright.
     pub fn about(&mut self, program: &str) {
-        let lines = [program.into(), self.version()];
+        let lines = [program.into(), self.version(), COPYRIGHT.into()];
 
         self.open(MessageBox::inform(format!("About {program}"), &lines));
     }
