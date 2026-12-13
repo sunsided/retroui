@@ -1,5 +1,7 @@
 //! Notepad: a plain text editor.
 
+#![forbid(unsafe_code)]
+
 mod search;
 
 use retroui_app::{
@@ -10,7 +12,8 @@ use retroui_app::{
     vec2,
 };
 
-use crate::icons;
+/// The icon of the program: a pad and a pencil.
+pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
 
 /// The entries of the menu bar.
 #[derive(Clone)]
@@ -207,7 +210,7 @@ impl Application for Notepad {
     }
 
     fn icon(&self) -> Image {
-        icons::NOTEPAD
+        ICON
     }
 
     fn layout(&self) -> Layout {

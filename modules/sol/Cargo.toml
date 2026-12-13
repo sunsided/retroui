@@ -1,6 +1,6 @@
 [package]
 name = "sol"
-description = "Solitaire as a module, which build.rs puts into retroui."
+description = "Solitaire as a module, which build.rs makes."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

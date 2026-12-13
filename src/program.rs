@@ -31,8 +31,8 @@ pub trait Program {
     /// Receives the answer of a dialog this program opened with [`Shell::ask`].
     fn on_reply(&mut self, _reply: Reply, _shell: &mut Shell) {}
 
-    /// Name of the file without extension, if the program was loaded from one. Nobody knows what
-    /// it does then, so it is not trusted.
+    /// Name of the file without extension, if the program was loaded from one of the user. Nobody
+    /// knows what it does then, so it is not trusted.
     fn module(&self) -> Option<String> {
         None
     }
@@ -83,6 +83,8 @@ pub enum Command {
         /// The dialog.
         dialog: Box<dyn Program>,
     },
+    /// Load this module, which comes with retroui, and start it.
+    Load(&'static str),
     /// Hand a message to the window with this number, in the next frame.
     Post(u64, Message),
     /// Run a program for another one, or not, after the user was asked.

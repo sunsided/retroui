@@ -9,14 +9,6 @@ use retroui_app::Image;
 
 use crate::{sprite, theme};
 
-/// A pocket calculator.
-pub const CALCULATOR: Image = Image::new(include_str!("../assets/icons/calculator.txt"));
-/// A wall clock.
-pub const CLOCK: Image = Image::new(include_str!("../assets/icons/clock.txt"));
-/// A pad and a pencil.
-pub const NOTEPAD: Image = Image::new(include_str!("../assets/icons/notepad.txt"));
-/// A palette and a brush.
-pub const PAINTBRUSH: Image = Image::new(include_str!("../assets/icons/paintbrush.txt"));
 /// A list in a window.
 pub const TASK_LIST: Image = Image::new(include_str!("../assets/icons/task_list.txt"));
 
@@ -68,13 +60,13 @@ mod tests {
     #[test]
     fn icons_are_square() {
         for icon in [
-            CALCULATOR,
-            CLOCK,
+            calculator::ICON,
+            clock::ICON,
             mastermind::ICON,
             minesweeper::ICON,
             reversi::ICON,
-            NOTEPAD,
-            PAINTBRUSH,
+            notepad::ICON,
+            paintbrush::ICON,
             program_manager::GROUP,
             program_manager::ICON,
             solitaire::ICON,

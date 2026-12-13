@@ -4,7 +4,9 @@
 //! the background colour. Filled shapes have the foreground colour inside and the background
 //! colour as outline, as in the original.
 
-mod picture;
+#![forbid(unsafe_code)]
+
+pub mod picture;
 
 use retroui_app::{
     Application, Area, Bars, Border, Closing, Color, Cursor, Entry, Image, Interaction, Key,
@@ -15,10 +17,11 @@ use retroui_app::{
 
 use picture::{BLACK, Picture, Point, WHITE};
 
-use crate::icons;
+/// The icon of the program: a palette and a brush.
+pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
 
 /// Width and height of a new picture.
-const PICTURE: (i32, i32) = (480, 300);
+pub const PICTURE: (i32, i32) = (480, 300);
 /// Size of the buttons in the tool box, which has two columns.
 const TOOL: Vec2 = vec2(28.0, 26.0);
 /// The selectable widths of lines.
@@ -59,52 +62,52 @@ impl Tool {
         (
             Self::Airbrush,
             "Airbrush",
-            Image::new(include_str!("../../assets/sprites/tool_airbrush.txt")),
+            Image::new(include_str!("../assets/sprites/tool_airbrush.txt")),
         ),
         (
             Self::Roller,
             "Paint Roller",
-            Image::new(include_str!("../../assets/sprites/tool_roller.txt")),
+            Image::new(include_str!("../assets/sprites/tool_roller.txt")),
         ),
         (
             Self::Brush,
             "Brush",
-            Image::new(include_str!("../../assets/sprites/tool_brush.txt")),
+            Image::new(include_str!("../assets/sprites/tool_brush.txt")),
         ),
         (
             Self::Line,
             "Line",
-            Image::new(include_str!("../../assets/sprites/tool_line.txt")),
+            Image::new(include_str!("../assets/sprites/tool_line.txt")),
         ),
         (
             Self::ColorEraser,
             "Color Eraser",
-            Image::new(include_str!("../../assets/sprites/tool_color_eraser.txt")),
+            Image::new(include_str!("../assets/sprites/tool_color_eraser.txt")),
         ),
         (
             Self::Eraser,
             "Eraser",
-            Image::new(include_str!("../../assets/sprites/tool_eraser.txt")),
+            Image::new(include_str!("../assets/sprites/tool_eraser.txt")),
         ),
         (
             Self::Rectangle,
             "Box",
-            Image::new(include_str!("../../assets/sprites/tool_box.txt")),
+            Image::new(include_str!("../assets/sprites/tool_box.txt")),
         ),
         (
             Self::FilledRectangle,
             "Filled Box",
-            Image::new(include_str!("../../assets/sprites/tool_filled_box.txt")),
+            Image::new(include_str!("../assets/sprites/tool_filled_box.txt")),
         ),
         (
             Self::Ellipse,
             "Ellipse",
-            Image::new(include_str!("../../assets/sprites/tool_ellipse.txt")),
+            Image::new(include_str!("../assets/sprites/tool_ellipse.txt")),
         ),
         (
             Self::FilledEllipse,
             "Filled Ellipse",
-            Image::new(include_str!("../../assets/sprites/tool_filled_ellipse.txt")),
+            Image::new(include_str!("../assets/sprites/tool_filled_ellipse.txt")),
         ),
     ];
 }
@@ -121,9 +124,9 @@ enum Action {
 }
 
 /// The picture with what is needed to find changes.
-struct Canvas {
+pub struct Canvas {
     /// The picture as it is edited.
-    current: Picture,
+    pub current: Picture,
     /// The picture as it is in the file.
     saved: Picture,
     /// The picture before the last stroke.
@@ -187,7 +190,7 @@ struct Stroke {
 /// The painting program.
 pub struct Paintbrush {
     /// The picture.
-    canvas: Canvas,
+    pub canvas: Canvas,
     /// The file.
     document: Document,
     /// The selected tool.
@@ -206,6 +209,7 @@ pub struct Paintbrush {
 
 impl Paintbrush {
     /// An empty picture. The airbrush depends on `seed`.
+    #[must_use]
     pub fn new(seed: u64) -> Self {
         Self {
             canvas: Canvas::default(),
@@ -507,7 +511,7 @@ impl Application for Paintbrush {
     }
 
     fn icon(&self) -> Image {
-        icons::PAINTBRUSH
+        ICON
     }
 
     fn layout(&self) -> Layout {
@@ -550,40 +554,5 @@ impl Application for Paintbrush {
     fn on_close(&mut self, system: &mut System) -> Closing {
         self.end_stroke();
         self.document.on_close(&mut self.canvas, system)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use eframe::egui::{Key, Modifiers};
-
-    use super::{Content as _, PICTURE, Paintbrush, Picture, vec2};
-    use crate::tests;
-
-    /// A line follows the pointer until the button is released, and can be taken back.
-    #[test]
-    fn draws_by_pointer() {
-        let mut harness = tests::program(Paintbrush::new(1));
-        let line = tests::find(&harness, "Line").center();
-        tests::click(&mut harness, line, 1);
-        let thin = tests::find(&harness, "Line width 1").center();
-        tests::click(&mut harness, thin, 1);
-        let red = tests::find(&harness, "Color 9").center();
-        tests::click(&mut harness, red, 1);
-
-        let origin = tests::find(&harness, "Picture").min;
-        tests::drag(
-            &mut harness,
-            origin + vec2(10.5, 20.5),
-            origin + vec2(60.5, 20.5),
-        );
-        let canvas = &harness.state().canvas;
-        let mut expected = Picture::new(PICTURE.0, PICTURE.1);
-        expected.line((10, 20), (60, 20), 1, 9);
-        assert_eq!(canvas.current, expected);
-        assert!(canvas.is_changed());
-
-        tests::press(&mut harness, Modifiers::COMMAND, Key::Z);
-        assert!(!harness.state().canvas.is_changed());
     }
 }

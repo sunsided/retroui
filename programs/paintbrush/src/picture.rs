@@ -1,5 +1,7 @@
 //! Pictures in the 16 VGA colours and the shapes that are drawn on them.
 
+use std::ops::Range;
+
 use retroui_app::{Pixels, Random};
 
 /// Index into [`PALETTE`](retroui_app::Color::PALETTE).
@@ -29,6 +31,7 @@ pub struct Picture {
 
 impl Picture {
     /// A white picture.
+    #[must_use]
     pub fn new(width: i32, height: i32) -> Self {
         let count = usize::try_from(width * height).unwrap_or(0);
 
@@ -49,6 +52,7 @@ impl Picture {
     }
 
     /// The colour of a pixel, or `None` outside of the picture.
+    #[must_use]
     pub fn get(&self, point: Point) -> Option<Color> {
         self.index(point).map(|index| self.pixels[index])
     }
@@ -82,6 +86,27 @@ impl Picture {
         self.stroke(from, to, size, |picture, point| picture.set(point, color));
     }
 
+    /// Where a part of a row is in the list, including both ends. Empty outside of the picture.
+    fn range(&self, y: i32, from: i32, to: i32) -> Range<usize> {
+        let (from, to) = (from.max(0), to.min(self.width - 1));
+
+        match (self.index((from, y)), self.index((to, y))) {
+            (Some(first), Some(last)) if first <= last => first..last + 1,
+            _ => 0..0,
+        }
+    }
+
+    /// The colours of a part of a row.
+    fn span(&self, y: i32, from: i32, to: i32) -> &[Color] {
+        &self.pixels[self.range(y, from, to)]
+    }
+
+    /// Colours a part of a row.
+    fn row(&mut self, y: i32, from: i32, to: i32, color: Color) {
+        let range = self.range(y, from, to);
+        self.pixels[range].fill(color);
+    }
+
     /// Draws a box between two opposite corners, filled if there is a colour for that.
     pub fn rectangle(
         &mut self,
@@ -96,7 +121,7 @@ impl Picture {
 
         if let Some(filling) = filling {
             for y in top..=bottom {
-                self.line((left, y), (right, y), 1, filling);
+                self.row(y, left, right, filling);
             }
         }
 
@@ -120,7 +145,7 @@ impl Picture {
 
         if let Some(filling) = filling {
             for (y, (from, to)) in &spans {
-                self.line((*from, *y), (*to, *y), 1, filling);
+                self.row(*y, *from, *to, filling);
             }
         }
 
@@ -136,7 +161,7 @@ impl Picture {
         }
     }
 
-    /// Fills the area of one colour around a point.
+    /// Fills the area of one colour around a point, row by row.
     pub fn fill(&mut self, start: Point, color: Color) {
         let Some(old) = self.get(start).filter(|old| *old != color) else {
             return;
@@ -144,10 +169,32 @@ impl Picture {
 
         let mut waiting = vec![start];
         while let Some((x, y)) = waiting.pop() {
-            if self.get((x, y)) == Some(old) {
-                self.set((x, y), color);
-                waiting.extend([(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]);
+            if self.get((x, y)) != Some(old) {
+                continue;
             }
+
+            let before = self.span(y, 0, x - 1);
+            let behind = self.span(y, x, self.width - 1);
+            let left = x - length(before.iter().rev().take_while(|c| **c == old));
+            let right = x - 1 + length(behind.iter().take_while(|c| **c == old));
+            self.row(y, left, right, color);
+
+            for y in [y - 1, y + 1] {
+                self.find_runs((left, right), y, old, &mut waiting);
+            }
+        }
+    }
+
+    /// Adds the first pixel of every run of `color` in a part of a row to `found`.
+    fn find_runs(&self, (left, right): (i32, i32), y: i32, color: Color, found: &mut Vec<Point>) {
+        let mut was_inside = false;
+
+        for (x, pixel) in (left..).zip(self.span(y, left, right)) {
+            let is_inside = *pixel == color;
+            if is_inside && !was_inside {
+                found.push((x, y));
+            }
+            was_inside = is_inside;
         }
     }
 
@@ -165,6 +212,7 @@ impl Picture {
     }
 
     /// The picture as an image to draw.
+    #[must_use]
     pub fn to_pixels(&self) -> Pixels {
         Pixels {
             width: usize::try_from(self.width).unwrap_or(0),
@@ -173,6 +221,7 @@ impl Picture {
     }
 
     /// The picture as text: one line per row, one hexadecimal digit per pixel.
+    #[must_use]
     pub fn encode(&self) -> String {
         let width = usize::try_from(self.width).unwrap_or(1).max(1);
         let mut text = String::with_capacity(self.pixels.len() + self.pixels.len() / width);
@@ -222,6 +271,11 @@ impl Picture {
             pixels,
         })
     }
+}
+
+/// The number of pixels in a part of a row.
+fn length<'a>(pixels: impl Iterator<Item = &'a Color>) -> i32 {
+    i32::try_from(pixels.count()).unwrap_or(0)
 }
 
 /// The pixels of a line by Bresenham's algorithm, including both ends.
@@ -311,6 +365,11 @@ mod tests {
         let mut filled = picture("ff0f f0ff 0fff");
         filled.fill((0, 0), 9);
         assert_eq!(filled, picture("990f 90ff 0fff"));
+
+        // Around corners, in all directions.
+        let mut spiral = picture("fffff 0000f fff0f f000f fffff");
+        spiral.fill((2, 2), 9);
+        assert_eq!(spiral, picture("99999 00009 99909 90009 99999"));
 
         let before = filled.clone();
         filled.fill((0, 0), 9);

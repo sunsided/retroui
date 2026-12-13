@@ -1,17 +1,18 @@
 //! The desktop: the background, the top-level windows and the commands programs send.
 
-use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 
-use eframe::egui::{Key, Modifiers, Sense, Ui};
+use eframe::egui::{CursorIcon, Key, Modifiers, Sense, Ui};
 
 use program_manager::ProgramManager;
 use retroui_app::{Message, Peer};
 use retroui_wm::{Window, WindowId};
 
 use crate::{
+    bundle,
     frame::{self, Windows},
     hosted::Hosted,
-    loader::{self, Loaded},
+    loader::{self, Loaded, Origin},
     mail::Mail,
     menu,
     program::{Border, Command, Program, Reply, Service, Shell, Task},
@@ -36,8 +37,10 @@ pub struct Desktop {
     programs: Vec<(&'static str, Entry)>,
     /// Modules that must not ask again whether they may run something.
     refused: BTreeSet<String>,
-    /// Files that were dropped and wait to be started.
+    /// Modules that wait to be started.
     inbox: Inbox,
+    /// Modules that are being downloaded.
+    loading: Vec<&'static str>,
 }
 
 /// Progress of ending the session.
@@ -61,6 +64,7 @@ impl Desktop {
             programs: programs::all(),
             refused: BTreeSet::new(),
             inbox: Inbox::default(),
+            loading: Vec::new(),
         };
         desktop.post_programs(program_manager.number());
 
@@ -92,12 +96,7 @@ impl Desktop {
         }
 
         read_dropped(ui, &self.inbox);
-        for (name, bytes) in self.inbox.take() {
-            shell.send(loader::launch(
-                &name,
-                bytes.as_deref().map_err(Clone::clone),
-            ));
-        }
+        self.launch_arrivals(&mut shell);
 
         self.deliver(&mut shell);
         self.handle_keys(ui, &mut shell);
@@ -114,7 +113,52 @@ impl Desktop {
             ui.ctx().request_repaint();
         }
 
+        if !self.loading.is_empty() {
+            ui.ctx().set_cursor_icon(CursorIcon::Wait);
+            ui.ctx().request_repaint_after(Duration::from_millis(30));
+        }
+
         has_ended
+    }
+
+    /// Loads a module that comes with retroui, unless that is going on already.
+    fn load(&mut self, file: &'static str, shell: &mut Shell) {
+        if self.loading.contains(&file) {
+            return;
+        }
+        self.loading.push(file);
+
+        let inbox = self.inbox.clone();
+        bundle::load(file, move |bytes| {
+            inbox.borrow_mut().push(Arrival {
+                file: file.into(),
+                origin: Origin::Bundle,
+                bytes,
+            });
+        });
+
+        // Natively it is there already.
+        self.launch_arrivals(shell);
+    }
+
+    /// Starts all modules that have arrived.
+    fn launch_arrivals(&mut self, shell: &mut Shell) {
+        for Arrival {
+            file,
+            origin,
+            bytes,
+        } in self.inbox.take()
+        {
+            if origin == Origin::Bundle {
+                self.loading.retain(|loading| *loading != file);
+            }
+
+            shell.send(loader::launch(
+                &file,
+                origin,
+                bytes.as_deref().map_err(Clone::clone),
+            ));
+        }
     }
 
     /// The services of the desktop and of all windows.
@@ -361,6 +405,7 @@ impl Desktop {
                     frame::open(&mut self.windows, dialog, Some(owner));
                 }
             }
+            Command::Load(file) => self.load(file, shell),
             Command::Post(to, message) => self.post(to, message),
             Command::Decide(run, allowed) => self.decide(run, allowed, shell),
             Command::Reply(dialog, reply) => self.reply(dialog, reply, shell),
@@ -446,9 +491,10 @@ impl Desktop {
     }
 }
 
-/// Program Manager as a module, which is the shell.
+/// Program Manager as a module, which is the shell. It has the limits of any other module, as its
+/// spare can take over.
 fn shell() -> Box<dyn Program> {
-    match Loaded::start("progman.wasm", include_bytes!(env!("progman"))) {
+    match Loaded::start("progman.wasm", Origin::User, bundle::PROGRAM_MANAGER) {
         Ok(module) => Box::new(module),
         Err(_) => spare_shell(),
     }
@@ -467,24 +513,40 @@ fn peer(window: &Window<Box<dyn Program>>) -> Peer {
     }
 }
 
-/// Contents of dropped files with their names. Browsers read files in the background.
-type Inbox = Rc<RefCell<Vec<(String, Result<Vec<u8>, String>)>>>;
+/// A module that was read.
+struct Arrival {
+    /// Name of the file.
+    file: String,
+    /// Who has provided it.
+    origin: Origin,
+    /// The contents, or why there are none.
+    bytes: Result<Vec<u8>, String>,
+}
+
+/// Where modules arrive. Browsers read files in the background.
+type Inbox = Rc<RefCell<Vec<Arrival>>>;
 
 /// Reads the files that were just dropped on the desktop into `inbox`.
 fn read_dropped(ui: &Ui, inbox: &Inbox) {
+    let arrival = |file, bytes| Arrival {
+        file,
+        origin: Origin::User,
+        bytes,
+    };
+
     for file in ui.input(|input| input.raw.dropped_files.clone()) {
         let name = file.path().file_name().unwrap_or_default();
         let name = name.to_string_lossy().into_owned();
 
         #[cfg(not(target_arch = "wasm32"))]
-        inbox.borrow_mut().push((name, file.bytes()));
+        inbox.borrow_mut().push(arrival(name, file.bytes()));
 
         #[cfg(target_arch = "wasm32")]
         {
             let (inbox, ctx) = (inbox.clone(), ui.ctx().clone());
             wasm_bindgen_futures::spawn_local(async move {
                 let bytes = file.bytes_async().await;
-                inbox.borrow_mut().push((name, bytes));
+                inbox.borrow_mut().push(arrival(name, bytes));
                 ctx.request_repaint();
             });
         }
@@ -698,6 +760,29 @@ mod tests {
         fixture.windows[0] = fixture.desktop.program_manager;
         fixture.post(service::DESKTOP, "run", "Calculator", None);
         assert_eq!(fixture.count("Calculator"), 1);
+    }
+
+    /// Every program in the groups is there and starts. They count as a part of retroui, so ending
+    /// them twice never throws away unsaved work. A missing file leads to a message.
+    #[test]
+    fn bundled_programs() {
+        let mut fixture = Fixture::new();
+        let programs = fixture.desktop.programs.clone();
+
+        for (_, entry) in programs {
+            let before = fixture.desktop.windows.by_age().len();
+            fixture.step(vec![entry.start.command()]);
+
+            let windows = fixture.desktop.windows.by_age();
+            assert_eq!(windows.len(), before + 1, "{}", entry.name);
+            let window = windows.last().expect("it was opened");
+            assert_eq!(window.content.icon(), entry.icon, "{}", entry.name);
+            assert_eq!(window.content.module(), None, "{}", entry.name);
+        }
+
+        fixture.step(vec![Command::Load("missing.wasm")]);
+        assert_eq!(fixture.count("Application Error"), 1);
+        assert_eq!(fixture.desktop.loading.len(), 0);
     }
 
     /// The user decides about modules, and is not asked again after refusing.

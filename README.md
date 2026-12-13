@@ -10,12 +10,13 @@ task test
 task check   # formatting, lints and docs
 ```
 
-Program Manager and the games are WebAssembly modules inside of retroui, so you also need that target
-for the native version: `rustup target add wasm32-unknown-unknown`.
+All programs are WebAssembly modules, so you also need that target for the native version:
+`rustup target add wasm32-unknown-unknown`.
 
 The commands behind these [tasks](https://taskfile.dev) are in `Taskfile.dist.yaml`.
 
-It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind and Solitaire.
+It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind and
+Solitaire.
 
 ## Files
 
@@ -68,9 +69,10 @@ happens. Rows and columns are one way to fill the window. The others are compone
 A window can contain further windows, like the groups of Program Manager: `ui.windows` draws them
 and takes care of moving, resizing and minimizing (see `retroui_app::windows`).
 
-To make the program a part of retroui, list it in `ACCESSORIES` (`src/programs.rs`).
+To add it to retroui, make it a library in `programs/` with an icon in `assets/icon.txt`, export it
+from a crate in `modules/` as below, and list it in `build.rs` and `src/programs.rs`.
 
-To load it from a file instead, export it from a crate of the type `cdylib` and build that for
+To run it without changing retroui, export it from a crate of the type `cdylib` and build that for
 `wasm32-unknown-unknown`:
 
 ```rust
@@ -87,6 +89,17 @@ name such as `winmine.ini` for `winmine.wasm`, and files you choose in a dialog.
 too much memory, only its windows close. If it refuses to close, choose "End Task" in the Task List
 twice. Its own files are all whose names start with its name and a dot, so do not call a module
 `untitled.wasm`.
+
+### Bundled programs
+
+All programs of retroui are modules as well. `build.rs` compiles them, and each one is only loaded
+when it starts: the page downloads `modules/sol.wasm` for Solitaire, and the native version reads that
+file from the folder `modules` next to the executable. If there is none, as with `task run`, it takes
+the files from `target/modules`. To give the native version to someone, copy
+`target/modules/wasm32-unknown-unknown/release/*.wasm` into such a folder.
+
+They are trusted more than other modules: their limits only catch mistakes, and "End Task" never
+closes them without asking.
 
 ### Messages
 
@@ -106,12 +119,9 @@ The desktop offers the service `shell`, which lists and runs programs (see `retr
 a loaded program wants to run something, you are asked first. `modules/runner` is an example for
 that.
 
-All games are modules as well: `build.rs` compiles them and puts them into retroui (`GAMES` in
-`src/programs.rs`). Each one is a library in `programs/` and a line with `export!` in `modules/`.
-
 Program Manager uses the same service. It is an `Application` like any other
-(`programs/program-manager`), which `build.rs` compiles to a module and puts into retroui. Only its
-window may run programs without asking, and end the session. If the module ever crashes, the same
+(`programs/program-manager`) and a module, but a part of retroui, as it is always needed. It and
+the bundled programs may run others without asking, and end the session. If the module ever crashes, the same
 program without WebAssembly takes over.
 
 ## Window manager

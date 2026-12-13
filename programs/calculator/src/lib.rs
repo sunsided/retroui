@@ -1,5 +1,7 @@
 //! The standard calculator.
 
+#![forbid(unsafe_code)]
+
 mod engine;
 
 use retroui_app::{
@@ -9,7 +11,8 @@ use retroui_app::{
 
 use engine::{Engine, Key, Operator};
 
-use crate::icons;
+/// The icon of the program: a pocket calculator.
+pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
 
 /// Width of the keys in the grid.
 const KEY_WIDTH: f32 = 36.0;
@@ -196,7 +199,7 @@ impl Application for Calculator {
     }
 
     fn icon(&self) -> Image {
-        icons::CALCULATOR
+        ICON
     }
 
     fn layout(&self) -> Layout {

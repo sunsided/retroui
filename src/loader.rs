@@ -45,8 +45,13 @@ use crate::{
 /// How much a module may compute per call, roughly in instructions. The largest field of Minesweeper
 /// takes a tenth of it per frame.
 const FUEL: u64 = 100_000_000;
-/// The same for a message, as many of them can arrive in one frame.
-const MESSAGE_FUEL: u64 = FUEL / 16;
+/// How much smaller the limit is for a message, as many of them can arrive in one frame.
+const MESSAGE_SHARE: u64 = 16;
+/// How much a program that comes with retroui may compute. That ends endless loops, but not honest
+/// work on a large picture, which would be lost.
+const BUNDLE_FUEL: u64 = 100 * FUEL;
+/// The same for their memory, in bytes.
+const BUNDLE_MEMORY: usize = 8 * MEMORY;
 /// What a request costs in addition, as the desktop works for the module then.
 const REQUEST_FUEL: u64 = 1000;
 /// The same for each byte of a request.
@@ -56,12 +61,41 @@ const MAX_EFFECTS: usize = 16;
 /// How much memory a module may use, in bytes.
 const MEMORY: usize = 64 << 20;
 
+/// Who has provided a module, which decides how far it is trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// It comes with retroui. It counts as a part of that, with limits that only catch mistakes.
+    Bundle,
+    /// It is a file of the user, and may come from anywhere.
+    User,
+}
+
+impl Origin {
+    /// How much the module may compute per call.
+    const fn fuel(self) -> u64 {
+        match self {
+            Self::Bundle => BUNDLE_FUEL,
+            Self::User => FUEL,
+        }
+    }
+
+    /// How much memory the module may use, in bytes.
+    const fn memory(self) -> usize {
+        match self {
+            Self::Bundle => BUNDLE_MEMORY,
+            Self::User => MEMORY,
+        }
+    }
+}
+
 /// What belongs to a module while it runs.
 struct State {
     /// Carries out the requests.
     host: EguiHost,
     /// Limits the memory.
     limits: StoreLimits,
+    /// Who has provided it.
+    origin: Origin,
     /// Name of the module without extension, which its files share.
     name: String,
     /// The files that the user has chosen.
@@ -123,27 +157,28 @@ struct Instance {
 
 impl Instance {
     /// Prepares a module.
-    fn new(name: &str, bytes: &[u8]) -> Result<Self, wasmi::Error> {
+    fn new(name: &str, origin: Origin, bytes: &[u8]) -> Result<Self, wasmi::Error> {
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
         let module = Module::new(&engine, bytes)?;
 
         let limits = StoreLimitsBuilder::new()
-            .memory_size(MEMORY)
+            .memory_size(origin.memory())
             .table_elements(100_000)
             .memories(1)
             .build();
         let state = State {
             host: EguiHost::default(),
             limits,
+            origin,
             name: name.into(),
             chosen: Vec::new(),
             answer: Vec::new(),
         };
         let mut store = Store::new(&engine, state);
         store.limiter(|state| &mut state.limits);
-        store.set_fuel(FUEL)?;
+        store.set_fuel(origin.fuel())?;
 
         let mut linker = Linker::new(&engine);
         linker.func_wrap("retroui", "request", request)?;
@@ -172,9 +207,10 @@ impl Instance {
     /// Lets the module do something. Fails if it crashes or sends nonsense.
     fn call(&mut self, call: &Call) -> Result<Outcome, wasmi::Error> {
         let invalid = |_| wasmi::Error::new("it sent an invalid message");
+        let limit = self.store.data().origin.fuel();
         let fuel = match call {
-            Call::Message(..) | Call::Disconnect(..) => MESSAGE_FUEL,
-            _ => FUEL,
+            Call::Message(..) | Call::Disconnect(..) => limit / MESSAGE_SHARE,
+            _ => limit,
         };
         let call = postcard::to_stdvec(call).map_err(invalid)?;
         let length = u32::try_from(call.len()).expect("calls are small");
@@ -274,10 +310,10 @@ impl Loaded {
     ///
     /// # Errors
     /// Describes the problem if it is no program, or crashes right away.
-    pub fn start(file: &str, bytes: &[u8]) -> Result<Self, String> {
+    pub fn start(file: &str, origin: Origin, bytes: &[u8]) -> Result<Self, String> {
         let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
         let start = || {
-            let mut instance = Instance::new(name, bytes)?;
+            let mut instance = Instance::new(name, origin, bytes)?;
             let outcome = instance.call(&Call::Start)?;
 
             Ok((instance, outcome))
@@ -396,7 +432,10 @@ impl Program for Loaded {
     }
 
     fn module(&self) -> Option<String> {
-        Some(self.instance.borrow().store.data().name.clone())
+        let instance = self.instance.borrow();
+        let state = instance.store.data();
+
+        (state.origin == Origin::User).then(|| state.name.clone())
     }
 
     fn service(&self) -> Option<String> {
@@ -427,8 +466,8 @@ impl Program for Loaded {
 }
 
 /// Starts a program from the contents of a file, or tells why that is not possible.
-pub fn launch(file: &str, bytes: Result<&[u8], String>) -> Command {
-    match bytes.and_then(|bytes| Loaded::start(file, bytes)) {
+pub fn launch(file: &str, origin: Origin, bytes: Result<&[u8], String>) -> Command {
+    match bytes.and_then(|bytes| Loaded::start(file, origin, bytes)) {
         Ok(program) => Command::Launch(Box::new(program)),
         Err(problem) => {
             let lines = [format!("Cannot run {}.", file.to_uppercase()), problem];

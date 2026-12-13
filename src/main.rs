@@ -4,12 +4,12 @@
 //! flowchart TD
 //!     main --> app --> desktop
 //!     desktop -->|"Windows&lt;dyn Program&gt;"| frame --> retroui_wm
-//!     desktop -->|"shell: program_manager"| loader
 //!     desktop -->|starts| hosted
 //!     hosted --> programs --> retroui_app
 //!     hosted --> host -->|carries out requests| retroui_app
 //!     desktop --> mail["mail, service: messages"]
-//!     desktop -->|starts games| loader -->|runs modules| host
+//!     desktop --> bundle["bundle: files of the programs"]
+//!     desktop -->|starts programs| loader -->|runs modules| host
 //!     host -->|windows inside of windows| frame
 //!     host --> controls --> theme
 //!     host --> menu --> theme
@@ -17,6 +17,7 @@
 //! ```
 
 mod app;
+mod bundle;
 mod controls;
 mod desktop;
 mod editor;

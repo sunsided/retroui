@@ -465,6 +465,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "calc"
+version = "0.1.0"
+dependencies = [
+ "calculator",
+ "retroui-app",
+]
+
+[[package]]
+name = "calculator"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "calloop"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -554,6 +569,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b76efc7832e7f5d7c01ab24ca5cd8041a47dd58e2f6054bfb53a815a2b4bf6f"
 dependencies = [
  "error-code",
+]
+
+[[package]]
+name = "clock"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
 ]
 
 [[package]]
@@ -1784,6 +1806,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "notepad"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2143,6 +2172,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paintbrush"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2169,6 +2205,14 @@ dependencies = [
  "redox_syscall 0.5.18",
  "smallvec",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "pbrush"
+version = "0.1.0"
+dependencies = [
+ "paintbrush",
+ "retroui-app",
 ]
 
 [[package]]
@@ -2498,12 +2542,16 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 name = "retroui"
 version = "0.1.0"
 dependencies = [
+ "calculator",
+ "clock",
  "dirs",
  "eframe",
  "egui_kittest",
  "jiff",
  "mastermind",
  "minesweeper",
+ "notepad",
+ "paintbrush",
  "postcard",
  "program-manager",
  "retroui-app",
@@ -3619,6 +3667,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "winclock"
+version = "0.1.0"
+dependencies = [
+ "clock",
+ "retroui-app",
+]
+
+[[package]]
 name = "windows"
 version = "0.62.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3908,6 +3964,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winpad"
+version = "0.1.0"
+dependencies = [
+ "notepad",
+ "retroui-app",
 ]
 
 [[package]]

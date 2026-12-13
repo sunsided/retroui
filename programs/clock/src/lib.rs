@@ -1,5 +1,7 @@
 //! The clock, with an analog and a digital face that scale with the window.
 
+#![forbid(unsafe_code)]
+
 use std::f32::consts::TAU;
 
 use retroui_app::{
@@ -7,7 +9,8 @@ use retroui_app::{
     Role, Sense, System, TEXT_HEIGHT, Ui, Vec2, vec2,
 };
 
-use crate::icons;
+/// The icon of the program: a wall clock.
+pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
 
 /// The clock program.
 pub struct Clock {
@@ -119,7 +122,7 @@ impl Application for Clock {
     }
 
     fn icon(&self) -> Image {
-        icons::CLOCK
+        ICON
     }
 
     fn layout(&self) -> Layout {

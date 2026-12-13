@@ -1,36 +1,24 @@
 //! The programs that come with the system.
 
-mod calculator;
-mod clock;
-mod notepad;
-mod paintbrush;
 mod task_list;
 
 use std::borrow::Cow;
 
-use retroui_app::{Image, abi};
+use retroui_app::Image;
 
 use crate::{
-    hosted::Hosted,
-    icons,
-    loader::{self, Loaded},
+    loader::{self, Loaded, Origin},
     program::{Command, Program as _},
     storage,
 };
 
-pub use calculator::Calculator;
-pub use clock::Clock;
-pub use notepad::Notepad;
-pub use paintbrush::Paintbrush;
 pub use task_list::TaskList;
 
 /// How to start a program.
 #[derive(Clone)]
 pub enum Start {
-    /// It is part of retroui.
-    BuiltIn(abi::Start),
-    /// It is a module inside of retroui, with the name that its file would have.
-    Embedded(&'static str, &'static [u8]),
+    /// It is in this file, which comes with retroui.
+    Bundled(&'static str),
     /// It is in this file in the folder of applications.
     Module(String),
 }
@@ -39,11 +27,10 @@ impl Start {
     /// The command that starts a new instance.
     pub fn command(&self) -> Command {
         match self {
-            Self::BuiltIn(start) => Command::Launch(Box::new(Hosted::start(*start))),
-            Self::Embedded(file, bytes) => loader::launch(file, Ok(bytes)),
+            Self::Bundled(file) => Command::Load(file),
             Self::Module(file) => {
                 let bytes = storage::read_application(file);
-                loader::launch(file, bytes.as_deref().map_err(Clone::clone))
+                loader::launch(file, Origin::User, bytes.as_deref().map_err(Clone::clone))
             }
         }
     }
@@ -60,33 +47,9 @@ pub struct Entry {
     pub start: Start,
 }
 
-/// The contents of the group "Accessories".
-const ACCESSORIES: &[Entry] = &[
-    Entry {
-        name: Cow::Borrowed("Notepad"),
-        icon: icons::NOTEPAD,
-        start: Start::BuiltIn(|_| Box::new(Notepad::default())),
-    },
-    Entry {
-        name: Cow::Borrowed("Paintbrush"),
-        icon: icons::PAINTBRUSH,
-        start: Start::BuiltIn(|system| Box::new(Paintbrush::new(system.seed()))),
-    },
-    Entry {
-        name: Cow::Borrowed("Calculator"),
-        icon: icons::CALCULATOR,
-        start: Start::BuiltIn(|_| Box::new(Calculator::default())),
-    },
-    Entry {
-        name: Cow::Borrowed("Clock"),
-        icon: icons::CLOCK,
-        start: Start::BuiltIn(|system| Box::new(Clock::new(system))),
-    },
-];
-
-/// An entry for a module that `build.rs` puts into retroui. Its icon is the one of the program in
-/// `programs/$program`, as only running modules know theirs.
-macro_rules! embedded {
+/// An entry for the module `$file`, which `build.rs` makes. The icon of the program in
+/// `programs/$program` is a part of retroui, so that the module is not needed until it starts.
+macro_rules! bundled {
     ($name:literal, $program:literal, $file:literal) => {
         Entry {
             name: Cow::Borrowed($name),
@@ -95,17 +58,25 @@ macro_rules! embedded {
                 $program,
                 "/assets/icon.txt"
             ))),
-            start: Start::Embedded(concat!($file, ".wasm"), include_bytes!(env!($file))),
+            start: Start::Bundled(concat!($file, ".wasm")),
         }
     };
 }
 
-/// The contents of the group "Games". All of them are modules.
+/// The contents of the group "Accessories".
+const ACCESSORIES: &[Entry] = &[
+    bundled!("Notepad", "notepad", "winpad"),
+    bundled!("Paintbrush", "paintbrush", "pbrush"),
+    bundled!("Calculator", "calculator", "calc"),
+    bundled!("Clock", "clock", "winclock"),
+];
+
+/// The contents of the group "Games".
 const GAMES: &[Entry] = &[
-    embedded!("Minesweeper", "minesweeper", "winmine"),
-    embedded!("Solitaire", "solitaire", "sol"),
-    embedded!("Reversi", "reversi", "winrev"),
-    embedded!("Mastermind", "mastermind", "winmind"),
+    bundled!("Minesweeper", "minesweeper", "winmine"),
+    bundled!("Solitaire", "solitaire", "sol"),
+    bundled!("Reversi", "reversi", "winrev"),
+    bundled!("Mastermind", "mastermind", "winmind"),
 ];
 
 /// All programs, each with the name of its group.
@@ -127,7 +98,7 @@ fn applications() -> Vec<Entry> {
         .map(|file| {
             // Only a running program knows its name and icon.
             let program = storage::read_application(&file)
-                .and_then(|bytes| Loaded::start(&file, &bytes))
+                .and_then(|bytes| Loaded::start(&file, Origin::User, &bytes))
                 .ok();
             let (name, icon) = match program {
                 Some(program) => (program.title(), program.icon()),

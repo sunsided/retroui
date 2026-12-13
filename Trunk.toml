@@ -3,3 +3,9 @@ target = "index.html"
 dist = "dist"
 # Relative URLs, so the build works from any sub-path (GitHub Pages, itch.io).
 public_url = "./"
+
+# The programs, which the page loads when they start. build.rs has made them.
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["-c", "mkdir $TRUNK_STAGING_DIR/modules && cp ${CARGO_TARGET_DIR:-target}/modules/wasm32-unknown-unknown/release/*.wasm $TRUNK_STAGING_DIR/modules"]

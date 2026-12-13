@@ -1,4 +1,5 @@
-//! Builds Program Manager and the games as modules, which then become a part of retroui.
+//! Builds all programs as modules, which retroui loads when they start. Only Program Manager becomes
+//! a part of it.
 
 #![forbid(unsafe_code)]
 
@@ -10,8 +11,10 @@ use std::{
 
 /// The target of all modules.
 const TARGET: &str = "wasm32-unknown-unknown";
-/// The modules. Each one gets a variable with its name, which tells the compiler the path.
-const MODULES: [&str; 5] = ["progman", "sol", "winmind", "winmine", "winrev"];
+/// The modules.
+const MODULES: [&str; 9] = [
+    "calc", "pbrush", "progman", "sol", "winclock", "winmind", "winmine", "winpad", "winrev",
+];
 /// Everything the modules are made of, besides their own folders.
 const SOURCES: [&str; 4] = ["Cargo.lock", "Cargo.toml", "crates", "programs"];
 /// Settings for retroui itself, which the modules must not get. The first one is how Clippy works.
@@ -27,22 +30,19 @@ fn main() {
     for source in SOURCES {
         println!("cargo::rerun-if-changed={source}");
     }
+    for module in MODULES {
+        println!("cargo::rerun-if-changed=modules/{module}");
+    }
 
     let folder = build_modules();
-    for module in MODULES {
-        let file = folder.join(module).with_extension("wasm");
-
-        println!("cargo::rerun-if-changed=modules/{module}");
-        println!("cargo::rustc-env={module}={}", file.display());
-    }
+    println!("cargo::rustc-env=MODULES={}", folder.display());
 }
 
 /// Builds the modules in a folder of their own, because the usual one is locked at the moment.
 /// Returns where they are.
 fn build_modules() -> PathBuf {
     let cargo = env::var_os("CARGO").expect("Cargo tells its path");
-    let folder = env::var_os("OUT_DIR").expect("Cargo tells the folder for results");
-    let folder = Path::new(&folder).join("modules");
+    let folder = target_folder().join("modules");
 
     let mut command = Command::new(cargo);
     command
@@ -62,4 +62,17 @@ fn build_modules() -> PathBuf {
     );
 
     folder.join(TARGET).join("release")
+}
+
+/// The folder `target`, which Cargo marks with a file. All kinds of builds share the modules there,
+/// and `Trunk.toml` finds them.
+fn target_folder() -> PathBuf {
+    let results = env::var_os("OUT_DIR").expect("Cargo tells the folder for results");
+    let results = Path::new(&results);
+    let marked = results
+        .ancestors()
+        .filter(|folder| folder.join("CACHEDIR.TAG").is_file())
+        .last();
+
+    marked.unwrap_or(results).to_owned()
 }

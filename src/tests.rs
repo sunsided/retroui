@@ -4,6 +4,7 @@
 mod games;
 mod messages;
 mod minesweeper;
+mod paintbrush;
 mod solitaire;
 mod windows;
 

@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 
 use emath::{Align2, Pos2, Rect, Vec2};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use retroui_wm::{Border, Edge, Grip};
 
@@ -72,6 +72,7 @@ pub enum Request<'a> {
         /// Number of pixels in a row.
         width: usize,
         /// Indices into the palette.
+        #[serde(serialize_with = "as_bytes")]
         pixels: &'a [u8],
     },
     /// Restrict drawing and input to a rectangle, or to the whole window again. Answer:
@@ -441,4 +442,10 @@ impl LocalTime {
     pub fn seconds(&self) -> String {
         format!("{}:{:02}", self.minutes(), self.second)
     }
+}
+
+/// Encodes bytes all at once. Serde would go through them one by one, which modules do slowly. The
+/// result is the same.
+fn as_bytes<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bytes(bytes)
 }

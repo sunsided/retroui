@@ -118,7 +118,7 @@ fn crashes_stay_inside() {
 }
 
 /// A message by the module, with a request at the address 8000.
-fn sends(request: &Request<'_>, then: &str) -> Result<Outcome, wasmi::Error> {
+fn sends(origin: Origin, request: &Request<'_>, then: &str) -> Result<Outcome, wasmi::Error> {
     let bytes = postcard::to_stdvec(request).unwrap();
     let data = format!(r#"(data (i32.const 8000) "{}")"#, escape(&bytes));
     let send = format!(
@@ -128,15 +128,15 @@ fn sends(request: &Request<'_>, then: &str) -> Result<Outcome, wasmi::Error> {
     let handle = then.replace("SEND", &send);
     let version = format!("(i32.const {VERSION})");
 
-    Instance::new("evil", &module(&version, &handle, &data))?.call(&Call::Start)
+    Instance::new("evil", origin, &module(&version, &handle, &data))?.call(&Call::Start)
 }
 
 /// The desktop's own work counts as well, so short requests cannot keep it busy.
 #[test]
 fn requests_cost_time() {
-    let is_late = |request: &Request<'_>, then: &str| {
-        let error = sends(request, then).expect_err("it fails");
-        reason(&error) == "It did not respond in time."
+    let is_late = |origin, request: &Request<'_>, then: &str| {
+        let result = sends(origin, request, then);
+        result.is_err_and(|error| reason(&error) == "It did not respond in time.")
     };
     let list = Request::ListBox {
         id: 0,
@@ -146,10 +146,14 @@ fn requests_cost_time() {
     };
 
     assert!(is_late(
+        Origin::User,
         &Request::Seed,
         "(loop $again SEND (br $again)) (i64.const 0)"
     ));
-    assert!(is_late(&list, "SEND (i64.const 0)"));
+    assert!(is_late(Origin::User, &list, "SEND (i64.const 0)"));
+
+    // Programs of retroui may do more at once, as they can have unsaved work.
+    assert!(!is_late(Origin::Bundle, &list, "SEND (i64.const 0)"));
 }
 
 /// A program that refuses to close has to go when it is ended for the second time.
@@ -198,7 +202,11 @@ fn stubborn_programs_can_be_ended() {
 /// Files that are no programs, or for another version, are refused with a reason.
 #[test]
 fn refuses_other_files() {
-    let refusal = |bytes: &[u8]| Loaded::start("evil.wasm", bytes).err().unwrap();
+    let refusal = |bytes: &[u8]| {
+        Loaded::start("evil.wasm", Origin::User, bytes)
+            .err()
+            .unwrap()
+    };
 
     assert!(refusal(b"MZ").contains("Reason"));
     assert!(refusal(&module("(i32.const 999)", "(i64.const 0)", "")).contains("version 999"));
@@ -213,13 +221,13 @@ fn memory_is_limited() {
     assert!(tests::exists(&run(&window(grow)), "Evil"));
 
     let large = wat::parse_str(r#"(module (memory (export "memory") 2000))"#).unwrap();
-    assert!(Loaded::start("evil.wasm", &large).is_err());
+    assert!(Loaded::start("evil.wasm", Origin::User, &large).is_err());
 }
 
 /// A module only reaches its own files and those the user has chosen.
 #[test]
 fn files_of_others_are_out_of_reach() {
-    let instance = Instance::new("evil", &window(""));
+    let instance = Instance::new("evil", Origin::User, &window(""));
     let mut instance = instance.expect("the module is fine");
     let state = instance.store.data_mut();
 

@@ -37,12 +37,16 @@ dirs = "7"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "RequestCache", "RequestInit", "Response", "Storage", "Window"] }
 
 [dev-dependencies]
-# The games are modules, see build.rs. Tests look into them.
+# The programs are modules, see build.rs. Tests look into them.
+calculator = { path = "programs/calculator" }
+clock = { path = "programs/clock" }
 mastermind = { path = "programs/mastermind" }
 minesweeper = { path = "programs/minesweeper" }
+notepad = { path = "programs/notepad" }
+paintbrush = { path = "programs/paintbrush" }
 reversi = { path = "programs/reversi" }
 solitaire = { path = "programs/solitaire" }
 wat = "1"
