@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// The number of the main program, which always starts first.
 pub const MAIN: u32 = 1;
@@ -48,8 +48,9 @@ pub type Start = fn(&mut System) -> Box<dyn Application>;
 /// What a module has to do. Its programs are the main window and its dialogs, by number.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Call {
-    /// Start the main program. The only effect is [`Effect::Open`].
-    Start,
+    /// Start the main program, as a worker if there is a parent. The first effect is
+    /// [`Effect::Open`]. It is the only one for a window, and has no meaning for a worker.
+    Start(Option<Peer>),
     /// Draw a window, see [`Application::ui`].
     Show(u32, Frame),
     /// Receive an answer, see [`Application::on_reply`].
@@ -127,6 +128,8 @@ pub struct Programs {
     running: BTreeMap<u32, Box<dyn Application>>,
     /// How many were started so far.
     started: u32,
+    /// The window that has made this copy of the module, if it is a worker.
+    parent: Option<Peer>,
 }
 
 impl Programs {
@@ -141,11 +144,15 @@ impl Programs {
         else {
             let mut outcome = Outcome::default();
 
-            if let Call::Drop(id) = call {
-                self.running.remove(&id);
-            } else {
-                let program = start(&mut System::new(host));
-                outcome.effects.push(Effect::Open(self.open(program)));
+            match call {
+                Call::Drop(id) => {
+                    self.running.remove(&id);
+                }
+                Call::Start(parent) => {
+                    self.parent = parent;
+                    outcome.effects = self.start(start, host);
+                }
+                _ => {}
             }
 
             return outcome;
@@ -161,7 +168,7 @@ impl Programs {
             program.ui(&mut ui);
             ui.into_system().finish()
         } else {
-            let mut system = System::new(host);
+            let mut system = System::with_parent(host, self.parent.clone());
             match call {
                 Call::Reply(_, reply) => program.on_reply(reply, &mut system),
                 Call::Message(_, message) => program.on_message(message, &mut system),
@@ -177,6 +184,19 @@ impl Programs {
             effects: effects.into_iter().map(|e| self.convert(e)).collect(),
             closing,
         }
+    }
+
+    /// Starts the main program. A worker can write to its parent right away.
+    fn start(&mut self, start: Start, host: &mut dyn Host) -> Vec<Effect> {
+        let mut system = System::with_parent(host, self.parent.clone());
+        let program = start(&mut system);
+        let mut effects = vec![Effect::Open(self.open(program))];
+
+        if self.parent.is_some() {
+            effects.extend(system.finish().into_iter().map(|e| self.convert(e)));
+        }
+
+        effects
     }
 
     /// Keeps a program and describes its window.
@@ -432,7 +452,7 @@ mod tests {
         let mut programs = Programs::default();
         let mut handle = |call| programs.handle(call, |_| Box::new(Asking), &mut Nobody);
 
-        let started = handle(Call::Start);
+        let started = handle(Call::Start(None));
         assert!(matches!(&started.effects[..], [Effect::Open(w)] if w.program == 1));
 
         let asked = handle(Call::Close(1));
@@ -442,5 +462,32 @@ mod tests {
         handle(Call::Drop(1));
         assert_eq!(handle(Call::Close(1)).closing, None);
         assert_eq!(handle(Call::Close(2)).title, "Asking");
+    }
+
+    /// A worker knows its parent from the start, and can write to it. A window has none.
+    #[test]
+    fn workers_know_their_parent() {
+        let parent = Peer {
+            window: 7,
+            module: None,
+        };
+        let start: Start = |system| {
+            if let Some(parent) = system.parent() {
+                let sent = system.post(&parent, Topic::Custom(0), "ready");
+                sent.expect("it is short");
+            }
+
+            Box::new(Asking)
+        };
+
+        let mut worker = Programs::default();
+        let started = worker.handle(Call::Start(Some(parent.clone())), start, &mut Nobody);
+        assert!(matches!(
+            &started.effects[..],
+            [Effect::Open(_), Effect::Post { to, .. }] if *to == parent
+        ));
+
+        let started = Programs::default().handle(Call::Start(None), start, &mut Nobody);
+        assert!(matches!(&started.effects[..], [Effect::Open(_)]));
     }
 }

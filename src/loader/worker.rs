@@ -80,7 +80,7 @@ impl Worker {
             thread: Thread::start(fork.origin, &fork.code, ctx.clone())?,
             waiting: 0,
         };
-        worker.call(&Call::Start);
+        worker.call(&Call::Start(Some(fork.owner)));
 
         Some(worker)
     }

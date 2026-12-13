@@ -143,6 +143,9 @@ long as it needs, but can do nothing except compute and answer with messages, wh
 ends the worker, and `on_disconnect` tells. `fork` returns `None` where there are no workers, so a
 program has to manage without. Reversi does its thinking this way.
 
+The worker starts through the same `export!` as the window. `system.parent()` tells them apart: it is the
+window that has made the worker, and `None` in the window itself.
+
 Natively a worker is a thread with the interpreter. In the browser it is a Web Worker, where the
 browser runs the module by itself.
 

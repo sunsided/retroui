@@ -141,7 +141,7 @@ fn sends(origin: Origin, request: &Request<'_>, then: &str) -> Result<Outcome, w
         module(&version, &handle, &data).into(),
         false,
     )?
-    .call(&Call::Start)
+    .call(&Call::Start(None))
 }
 
 /// The desktop's own work counts as well, so short requests cannot keep it busy.

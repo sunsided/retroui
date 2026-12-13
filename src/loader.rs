@@ -385,7 +385,7 @@ impl Loaded {
         let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
         let start = || {
             let mut instance = Instance::new(name, origin, bytes.into(), false)?;
-            let outcome = instance.call(&Call::Start)?;
+            let outcome = instance.call(&Call::Start(None))?;
             instance.store.data_mut().forks = Some(Vec::new());
 
             Ok((instance, outcome))

@@ -59,6 +59,8 @@ pub struct System<'a> {
     host: &'a mut dyn Host,
     /// What to do with the windows, in order.
     effects: Vec<Effect>,
+    /// The window that has made this program, if it is a worker.
+    parent: Option<Peer>,
 }
 
 impl<'a> System<'a> {
@@ -67,6 +69,15 @@ impl<'a> System<'a> {
         Self {
             host,
             effects: Vec::new(),
+            parent: None,
+        }
+    }
+
+    /// The same for a program that is a worker if it has a `parent`.
+    pub(crate) fn with_parent(host: &'a mut dyn Host, parent: Option<Peer>) -> Self {
+        Self {
+            parent,
+            ..Self::new(host)
         }
     }
 
@@ -172,6 +183,25 @@ impl<'a> System<'a> {
             Answer::Peers(peers) => peers.into_iter().next(),
             _ => None,
         }
+    }
+
+    /// The window that has made this program with [`System::fork`], or `None` if this is no worker.
+    /// It is known from the start, so a worker can do without what only a window needs:
+    ///
+    /// ```
+    /// use retroui_app::System;
+    ///
+    /// /// The best results, which only the window shows.
+    /// fn scores(system: &mut System) -> Option<String> {
+    ///     match system.parent() {
+    ///         Some(_) => None,
+    ///         None => system.read_file("chess.ini").ok().flatten(),
+    ///     }
+    /// }
+    /// ```
+    #[must_use]
+    pub fn parent(&self) -> Option<Peer> {
+        self.parent.clone()
     }
 
     /// Ends a worker of this window at once, whatever it is doing. Answers that are on their way may

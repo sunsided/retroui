@@ -94,7 +94,7 @@ fn endless_work() {
     let code: Arc<[u8]> = worker("(loop $again (br $again))", Vec::new()).into();
     let mut worker = start(&code, &Context::default());
     for _ in 0..2 * MAX_WAITING {
-        worker.call(&Call::Start);
+        worker.call(&Call::Start(None));
     }
     assert_eq!(worker.waiting, MAX_WAITING);
 
