@@ -354,16 +354,22 @@ impl Ui<'_> {
         let down = self.pressed(Modifiers::NONE, Key::ArrowDown);
         let up = self.pressed(Modifiers::NONE, Key::ArrowUp);
 
-        if count == 0 || !(down || up) {
-            return None;
-        }
-
-        Some(match selected {
-            Some(index) if down => (index + 1).min(count - 1),
-            Some(index) => index.saturating_sub(1),
-            None => 0,
-        })
+        step(selected, count, [up, down])
     }
+}
+
+/// The line to select among `count` ones after the keys up and down, if one was pressed.
+#[must_use]
+pub fn step(selected: Option<usize>, count: usize, [up, down]: [bool; 2]) -> Option<usize> {
+    if count == 0 || !(down || up) {
+        return None;
+    }
+
+    Some(match selected {
+        Some(index) if down => (index + 1).min(count - 1),
+        Some(index) => index.saturating_sub(1),
+        None => 0,
+    })
 }
 
 /// The canvas.

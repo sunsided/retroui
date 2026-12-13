@@ -99,7 +99,7 @@ impl<A: Application + ?Sized> Program for Hosted<A> {
 
     fn ui(&mut self, ui: &mut egui::Ui, shell: &mut Shell) {
         self.host.services = shell.services.clone();
-        let frame = self.host.begin(ui, shell.active);
+        let frame = self.host.begin(ui, shell.active, self.layout().border);
         let mut ui = Ui::new(&mut self.host, frame);
         self.application.ui(&mut ui);
         let effects = ui.into_system().finish();

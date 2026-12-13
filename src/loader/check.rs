@@ -17,6 +17,10 @@ const LINE_FUEL: u64 = 2000;
 const CORNER_FUEL: u64 = 200;
 /// What the frame of a window costs, or an icon.
 const FRAME_FUEL: u64 = 20_000;
+/// What it costs to define an image, which goes to the graphics card.
+const IMAGE_FUEL: u64 = 20_000;
+/// What it costs to use a file, as the desktop waits for the disk. A message leaves enough for a few.
+const FILE_FUEL: u64 = 2_000_000;
 /// Longest title in characters.
 const MAX_TITLE: usize = 200;
 
@@ -93,7 +97,8 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::Fork
         | Request::ListFiles(_)
         | Request::ReadFile(_)
-        | Request::WriteFile { .. } => true,
+        | Request::WriteFile { .. }
+        | Request::RemoveFile(_) => true,
     }
 }
 
@@ -112,6 +117,11 @@ pub fn fuel(request: &Request<'_>) -> u64 {
         Request::Window(_) | Request::MinimizedWindow { .. } | Request::Icon { .. } => {
             (1, FRAME_FUEL)
         }
+        Request::DefineImage { .. } => (1, IMAGE_FUEL),
+        Request::ListFiles(_)
+        | Request::ReadFile(_)
+        | Request::WriteFile { .. }
+        | Request::RemoveFile(_) => (1, FILE_FUEL),
         _ => return 0,
     };
 

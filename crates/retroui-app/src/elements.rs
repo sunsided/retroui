@@ -37,7 +37,7 @@ use std::borrow::Cow;
 
 use emath::{Align2, Rect, Vec2, vec2};
 
-use crate::{Color, Picked, TEXT_HEIGHT, Ui, input::hash};
+use crate::{Area, Color, Picked, Role, Sense, TEXT_HEIGHT, Ui, input::hash};
 
 /// Size of a button, unless its label needs more.
 const BUTTON: Vec2 = vec2(80.0, 26.0);
@@ -293,7 +293,11 @@ fn place<M>(ui: &mut Ui<'_>, room: Rect, element: Element<'_, M>, messages: &mut
 
     match element.kind {
         Kind::Space => {}
-        Kind::Label(text) => ui.text(rect.min, Align2::LEFT_TOP, &text, Color::BLACK),
+        Kind::Label(text) => {
+            let id = ("label", rect.min.x.to_bits(), rect.min.y.to_bits());
+            ui.area(Area::new(id, rect, Role::Label, &text).sense(Sense::Nothing));
+            ui.text(rect.min, Align2::LEFT_TOP, &text, Color::BLACK);
+        }
         Kind::Button(label, message) => {
             if ui.button(compact, &label) {
                 messages.push(message);

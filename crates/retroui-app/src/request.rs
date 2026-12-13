@@ -226,6 +226,8 @@ pub enum Request<'a> {
         /// Its new contents.
         text: &'a str,
     },
+    /// Delete a file. Answer: [`Answer::Written`].
+    RemoveFile(&'a str),
 }
 
 /// What a [`Request`] results in.
@@ -270,7 +272,7 @@ pub enum Answer {
     Files(Result<Vec<String>, String>),
     /// The contents of a file if it exists, or the problem.
     File(Result<Option<String>, String>),
-    /// Whether a file was written, or the problem.
+    /// Whether a file was written or deleted, or the problem.
     Written(Result<(), String>),
 }
 

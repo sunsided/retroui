@@ -28,7 +28,8 @@ your data folder (on Linux `~/.local/share/retroui`), in the browser it is the l
 page. The browser asks nothing when you close the tab, so save before that.
 
 Names can be long and use any script. The ones that would have fit on a DOS disk are shown in
-capitals.
+capitals. "Delete..." in the dialogs to open and save removes a file, which makes room in the browser:
+it usually has only about 5 MB for everything.
 
 ## Writing a program
 
@@ -91,7 +92,7 @@ A loaded program cannot reach anything but its window, messages, the clipboard, 
 name such as `winmine.ini` for `winmine.wasm`, and files you choose in a dialog. If it crashes, hangs or uses
 too much memory, only its windows close. If it refuses to close, choose "End Task" in the Task List
 twice. Its own files are all whose names start with its name and a dot, so do not call a module
-`untitled.wasm`.
+`untitled.wasm`. They may take 1 MiB together.
 
 ### Bundled programs
 
@@ -168,6 +169,7 @@ to them, and leaves drawing and input to a frontend. The one for egui is `src/fr
 | --- | --- |
 | Alt + underlined letter | Open a menu |
 | Ctrl+F4, Ctrl+F6 | Close the window, activate the next one |
+| Tab, then Space or Enter | Go to a button or check box, and press it |
 | Shift+F4, Shift+F5 | Tile or cascade the program groups |
 
 Browsers reserve some of these for themselves, for example Ctrl+F4 to close the tab. The menus

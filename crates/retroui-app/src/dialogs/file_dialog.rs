@@ -23,6 +23,8 @@ pub struct FileDialog {
     name: String,
     /// Why the last attempt failed. Shown at the bottom.
     problem: String,
+    /// The file that the user was asked whether to delete.
+    deleting: Option<String>,
 }
 
 impl FileDialog {
@@ -38,6 +40,37 @@ impl FileDialog {
             query,
             files,
             problem,
+            deleting: None,
+        }
+    }
+
+    /// Asks whether to delete the file in the text field.
+    fn ask_delete(&mut self, system: &mut System) {
+        let name = files::file_name(&self.name, &self.query.extension);
+        self.deleting = name.and_then(|name| files::find(&self.files, &name).cloned());
+
+        match &self.deleting {
+            Some(file) => system.open(MessageBox::confirm(
+                "Delete",
+                &[format!("Delete {}?", files::display_name(file))],
+            )),
+            None => self.problem = "There is no such file.".into(),
+        }
+    }
+
+    /// Deletes a file and shows those that are left.
+    fn delete(&mut self, file: &str, system: &mut System) {
+        let result = system
+            .remove_file(file)
+            .and_then(|()| system.list_files(&self.query.extension));
+
+        match result {
+            Ok(files) => {
+                self.files = files;
+                self.name.clear();
+                self.problem.clear();
+            }
+            Err(problem) => self.problem = problem,
         }
     }
 
@@ -78,6 +111,8 @@ enum Message {
     Ok,
     /// Do not answer.
     Cancel,
+    /// Delete the file.
+    Delete,
 }
 
 impl Application for FileDialog {
@@ -126,6 +161,8 @@ impl Application for FileDialog {
                 button("OK", Message::Ok).width(82.0),
                 space().height(6.0),
                 button("Cancel", Message::Cancel).width(82.0),
+                space().height(6.0),
+                button("Delete...", Message::Delete).width(82.0),
             ]),
         ])
         .gap(14.0)
@@ -142,15 +179,21 @@ impl Application for FileDialog {
                 }
                 Message::Ok => self.confirm(ui),
                 Message::Cancel => ui.reply(Reply::Dismissed),
+                Message::Delete => self.ask_delete(ui),
             }
         }
     }
 
-    /// The only question this dialog asks is whether to replace the file.
+    /// This dialog asks whether to delete a file, or else whether to replace it.
     fn on_reply(&mut self, reply: Reply, system: &mut System) {
-        if reply == Reply::Yes
-            && let Some(name) = files::file_name(&self.name, &self.query.extension)
-        {
+        let deleting = self.deleting.take();
+        if reply != Reply::Yes {
+            return;
+        }
+
+        if let Some(file) = deleting {
+            self.delete(&file, system);
+        } else if let Some(name) = files::file_name(&self.name, &self.query.extension) {
             let file = files::find(&self.files, &name).cloned();
             system.reply(Reply::File(file.unwrap_or(name)));
         }

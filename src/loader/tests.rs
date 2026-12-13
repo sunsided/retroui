@@ -10,6 +10,9 @@ use retroui_app::Topic;
 use super::*;
 use crate::{app::App, storage, tests};
 
+/// Title of the message after a crash of the module.
+const ERROR: &str = "Application Error - EVIL.WASM";
+
 /// A module in text format that exports everything, with these bodies of functions.
 fn module(version: &str, handle: &str, more: &str) -> Vec<u8> {
     let text = format!(
@@ -91,11 +94,11 @@ fn run(bytes: &[u8]) -> egui_kittest::Harness<'static, App> {
 
 /// Checks that the window is gone and the desktop still works.
 fn assert_closed(mut harness: egui_kittest::Harness<'static, App>) {
-    assert!(tests::exists(&harness, "Application Error"));
+    assert!(tests::exists(&harness, ERROR));
     assert!(!tests::exists(&harness, "Evil"));
 
     tests::press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert!(!tests::exists(&harness, "Application Error"));
+    assert!(!tests::exists(&harness, ERROR));
     assert!(tests::exists(&harness, "Program Manager"));
 }
 
@@ -105,7 +108,7 @@ fn opens_a_window() {
     let harness = run(&window(""));
 
     assert!(tests::exists(&harness, "Evil"));
-    assert!(!tests::exists(&harness, "Application Error"));
+    assert!(!tests::exists(&harness, ERROR));
 }
 
 /// Endless loops, traps, lots of work for the desktop and wrong addresses end the program only.
@@ -222,9 +225,20 @@ fn refuses_other_files() {
     };
 
     assert!(refusal(b"MZ").contains("Reason"));
-    assert!(refusal(&module("(i32.const 999)", "(i64.const 0)", "")).contains("version 999"));
+    for version in [OLDEST - 1, VERSION + 1, 999] {
+        let module = module(&format!("(i32.const {version})"), "(i64.const 0)", "");
+        assert!(refusal(&module).contains(&format!("version {version}")));
+    }
     assert!(refusal(&wat::parse_str("(module)").unwrap()).contains("Reason"));
     assert_closed(run(b"MZ"));
+}
+
+/// Modules for an older version still run as long as their messages mean the same.
+#[test]
+fn older_modules_run() {
+    let module = module(&format!("(i32.const {OLDEST})"), "(i64.const 0)", "");
+
+    assert!(Instance::new("evil", Origin::User, module.into(), false).is_ok());
 }
 
 /// Memory is limited, whether a module starts with it or asks for it later.
@@ -308,4 +322,124 @@ fn numbers_are_checked() {
     assert_eq!(check::size(vec2(f32::NAN, -3.0)), vec2(1.0, 1.0));
     assert_eq!(check::size(vec2(1e9, 50.0)), vec2(4096.0, 50.0));
     assert_eq!(check::title("ä".repeat(300)).chars().count(), 200);
+}
+
+/// Whether a module runs out of time when it sends a request `count` times.
+fn is_late(request: &Request<'_>, count: u32) -> bool {
+    let then = format!(
+        "(loop $again SEND
+            (local.set $count (i32.add (local.get $count) (i32.const 1)))
+            (br_if $again (i32.lt_u (local.get $count) (i32.const {count}))))
+         (i64.const 0)"
+    );
+    let result = sends(Origin::User, request, &then);
+
+    result.is_err_and(|error| reason(&error) == "It did not respond in time.")
+}
+
+/// Every image goes to the graphics card, however small it is.
+#[test]
+fn images_cost_time() {
+    let image = Request::DefineImage {
+        key: 1,
+        width: 1,
+        pixels: &[0],
+    };
+
+    assert!(!is_late(&image, 1000));
+    assert!(is_late(&image, 5000));
+}
+
+/// Files keep the desktop waiting for the disk, so a module cannot use many of them at once.
+#[test]
+fn files_cost_time() {
+    let write = Request::WriteFile {
+        name: "evil.ini",
+        text: "",
+    };
+    for request in [
+        write,
+        Request::ReadFile("evil.ini"),
+        Request::ListFiles("ini"),
+        Request::RemoveFile("evil.ini"),
+    ] {
+        assert!(!is_late(&request, 40), "{request:?}");
+        assert!(is_late(&request, 60), "{request:?}");
+    }
+}
+
+/// The files of a module have a limit, both in size and in number. Those the user has chosen do not.
+#[test]
+fn files_have_a_limit() {
+    let instance = Instance::new("evil", Origin::User, window("").into(), false);
+    let mut instance = instance.expect("the module is fine");
+    let state = instance.store.data_mut();
+    let write = |state: &mut State, name: &str, text: &str| {
+        let answer = state.answer(Request::WriteFile { name, text });
+        matches!(answer, Answer::Written(Ok(())))
+    };
+    let large = "x".repeat(MAX_FILES - FILE_SIZE);
+
+    assert!(write(state, "evil.one", &large));
+    assert!(write(state, "evil.one", &large), "it replaces itself");
+    assert!(write(state, "evil.two", ""));
+    assert!(!write(state, "evil.three", ""));
+    assert!(!write(state, "evil.two", &large));
+
+    state.chosen.push("evil.two".into());
+    assert!(write(state, "evil.two", &large));
+
+    let removed = state.answer(Request::RemoveFile("evil.one"));
+    assert!(matches!(removed, Answer::Written(Ok(()))));
+    let foreign = state.answer(Request::RemoveFile("letter.ini"));
+    assert!(matches!(foreign, Answer::Written(Err(_))));
+}
+
+/// Every file that cannot run is reported.
+#[test]
+fn errors_name_their_file() {
+    let mut harness = run(b"MZ");
+    tests::drop_file(&mut harness, "bad.wasm", b"MZ");
+
+    assert!(tests::exists(&harness, ERROR));
+    assert!(tests::exists(&harness, "Application Error - BAD.WASM"));
+}
+
+/// A crash while a menu is open does not leave the keyboard to that menu.
+#[test]
+fn crash_with_an_open_menu() {
+    let menu = Request::MenuBar(vec![retroui_app::request::Menu {
+        title: "&Zoo",
+        entries: vec![retroui_app::request::Entry {
+            label: "Ape",
+            shortcut: "",
+            enabled: true,
+            checked: false,
+        }],
+    }]);
+    let bytes = postcard::to_stdvec(&menu).unwrap();
+    let writes = bytes
+        .iter()
+        .enumerate()
+        .fold(String::new(), |mut text, (index, byte)| {
+            let _ = write!(
+                text,
+                "(i32.store8 (i32.const {}) (i32.const {byte}))",
+                8000 + index
+            );
+            text
+        });
+    let then = format!(
+        "{writes}
+         (global.set $started (i32.add (global.get $started) (i32.const 1)))
+         (if (i32.gt_u (global.get $started) (i32.const 30)) (then unreachable))
+         (drop (call $request (i32.const 8000) (i32.const {})))",
+        bytes.len()
+    );
+    let mut harness = run(&window(&then));
+
+    tests::press(&mut harness, Modifiers::ALT, Key::Z);
+    assert!(tests::exists(&harness, "Ape"));
+    harness.run_steps(40);
+    assert_closed(harness);
 }

@@ -81,4 +81,4 @@ pub use random::Random;
 pub use request::{Bars, Edit, LocalTime, Picked, TextArea, View};
 pub use retroui_wm::{Border, Layout, WindowId};
 pub use system::{Effect, FileQuery, Host, System};
-pub use ui::{Frame, LINE, MENU_HEIGHT, TEXT_HEIGHT, Ui};
+pub use ui::{Frame, LINE, MENU_HEIGHT, TEXT_HEIGHT, Ui, step};

@@ -1,11 +1,12 @@
 //! Small dialogs with an icon, a few lines of text and up to three buttons.
 
-use emath::{Vec2, vec2};
+use emath::{Align2, Vec2, vec2};
 
 use super::INFORMATION;
 use crate::{
-    Application, Border, Closing, Image, Key, Layout, Modifiers, Reply, System, TEXT_HEIGHT, Ui,
-    elements::{button, canvas, column, label, row, space},
+    Application, Area, Border, Closing, Color, Image, Key, Layout, Modifiers, Reply, Role, Sense,
+    System, TEXT_HEIGHT, Ui,
+    elements::{button, canvas, column, row, space},
 };
 
 /// Size of the push buttons.
@@ -183,7 +184,20 @@ impl Application for MessageBox {
             ui.image(&INFORMATION, rect.min + ICON);
             None
         });
-        let lines = column(self.lines.iter().map(|line| label(line.as_str())));
+        // One text for screen readers, which would skip all but the first line otherwise.
+        let lines = canvas(|ui, rect| {
+            let message = self.lines.join(" ");
+            ui.area(Area::new("message", rect, Role::Label, &message).sense(Sense::Nothing));
+
+            let mut corner = rect.min;
+            for line in &self.lines {
+                ui.text(corner, Align2::LEFT_TOP, line, Color::BLACK);
+                corner.y += TEXT_HEIGHT;
+            }
+
+            None
+        });
+        let height = self.lines.iter().map(|_| TEXT_HEIGHT).sum::<f32>();
         let buttons = self.buttons.list().iter().map(|(label, reply)| {
             button(*label, reply.clone())
                 .width(BUTTON.x)
@@ -191,7 +205,10 @@ impl Application for MessageBox {
         });
 
         let content = column([
-            row([icon.width(TEXT), column([space().height(ICON.y), lines])]),
+            row([
+                icon.width(TEXT),
+                column([space().height(ICON.y), lines.height(height)]).grow(),
+            ]),
             space().grow(),
             row([space().grow(), row(buttons).gap(GAP), space().grow()]),
             space().height(10.0),

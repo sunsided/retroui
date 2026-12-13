@@ -43,7 +43,7 @@ enum Action {
 
 impl TaskList {
     /// Draws two rows of buttons and returns the one that was clicked.
-    fn buttons(ui: &Ui, client: Rect) -> Option<Action> {
+    fn buttons(ui: &Ui, client: Rect, active: bool) -> Option<Action> {
         let mut clicked = None;
         let rows: [&[(&str, Action)]; 2] = [
             &[
@@ -62,9 +62,8 @@ impl TaskList {
                 let rect = Rect::from_min_size(pos2(left, top), vec2(84.0, 26.0));
                 left = rect.right() + 8.0;
 
-                if theme::push_button(ui, ui.scope_id().with(label), rect, label, theme::BLACK)
-                    .clicked()
-                {
+                let id = ui.scope_id().with(label);
+                if theme::push_button(ui, id, rect, label, theme::BLACK, active).clicked() {
                     clicked = Some(*action);
                 }
             }
@@ -127,9 +126,10 @@ impl Program for TaskList {
         let picked = controls::list_box(ui, "tasks", list, titles, Some(selected));
         let confirmed = picked.as_ref().is_some_and(|picked| picked.confirmed);
         let mut chosen = picked.map(|picked| picked.index);
-        let mut action = confirmed
-            .then_some(Action::SwitchTo)
-            .or(Self::buttons(ui, client));
+        let mut action =
+            confirmed
+                .then_some(Action::SwitchTo)
+                .or(Self::buttons(ui, client, shell.active));
 
         if shell.active && !menu::is_open(ui.ctx()) {
             chosen = chosen.or(controls::step_selection(ui, Some(selected), tasks.len()));

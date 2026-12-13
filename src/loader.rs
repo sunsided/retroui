@@ -29,7 +29,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use eframe::egui;
 use retroui_app::{
     Closing, Host as _, Image, Layout, Message, Peer, Reply, System,
-    abi::{Call, Effect, Outcome, VERSION, Window},
+    abi::{Call, Effect, OLDEST, Outcome, VERSION, Window},
     dialogs::{FileDialog, MessageBox},
     files::file_name,
     request::{Answer, Request},
@@ -44,6 +44,7 @@ use crate::{
     host::EguiHost,
     hosted::Hosted,
     program::{Command, Program, Shell},
+    storage,
 };
 
 use worker::{Fork, MAX_WORKERS};
@@ -64,6 +65,10 @@ const REQUEST_FUEL: u64 = 1000;
 const BYTE_FUEL: u64 = 64;
 /// How many messages, dialogs and the like a module may want per call. The rest is ignored.
 const MAX_EFFECTS: usize = 16;
+/// How much room the files of a module of the user may take together, in bytes.
+const MAX_FILES: usize = 1 << 20;
+/// What each of them takes at least, so that there cannot be too many.
+const FILE_SIZE: usize = 4 << 10;
 /// How much memory a module may use, in bytes.
 const MEMORY: usize = 64 << 20;
 
@@ -122,13 +127,28 @@ impl State {
         let is_valid = file
             .rsplit_once('.')
             .is_some_and(|(_, extension)| file_name(file, extension).as_deref() == Some(file));
-        let is_own = file
-            .split_at_checked(self.name.len())
+
+        is_valid && (self.is_own(file) || self.chosen.iter().any(|chosen| chosen == file))
+    }
+
+    /// Whether a file is named like the module.
+    fn is_own(&self, file: &str) -> bool {
+        file.split_at_checked(self.name.len())
             .is_some_and(|(stem, rest)| {
                 stem.eq_ignore_ascii_case(&self.name) && rest.starts_with('.')
-            });
+            })
+    }
 
-        is_valid && (is_own || self.chosen.iter().any(|chosen| chosen == file))
+    /// Whether the module may write a file of `size` bytes. What the user has chosen may always be
+    /// saved, but nobody knows about the other files.
+    fn has_room(&self, file: &str, size: usize) -> Result<bool, String> {
+        if self.origin == Origin::Bundle || self.chosen.iter().any(|chosen| chosen == file) {
+            return Ok(true);
+        }
+
+        let others = storage::size(|name| self.is_own(name) && name != file, FILE_SIZE)?;
+
+        Ok(others.saturating_add(size.max(FILE_SIZE)) <= MAX_FILES)
     }
 
     /// The name of the module, if it is not trusted.
@@ -158,9 +178,14 @@ impl State {
 
         match request {
             Request::ReadFile(name) if !self.may_use(name) => Answer::File(Err(denied())),
-            Request::WriteFile { name, .. } if !self.may_use(name) => {
+            Request::WriteFile { name, .. } | Request::RemoveFile(name) if !self.may_use(name) => {
                 Answer::Written(Err(denied()))
             }
+            Request::WriteFile { name, text } => match self.has_room(name, text.len()) {
+                Ok(true) => self.host.call(request),
+                Ok(false) => Answer::Written(Err("Its files take too much room.".into())),
+                Err(problem) => Answer::Written(Err(problem)),
+            },
             Request::Fork => self.fork(),
             Request::ListFiles(_) => match self.host.call(request) {
                 Answer::Files(Ok(mut files)) => {
@@ -229,7 +254,7 @@ impl Instance {
 
         let version = instance.get_typed_func::<(), u32>(&store, "retroui_version")?;
         let version = version.call(&mut store, ())?;
-        if version != VERSION {
+        if !(OLDEST..=VERSION).contains(&version) {
             return Err(wasmi::Error::new(format!(
                 "it was made for version {version} of the interface, not {VERSION}"
             )));
@@ -517,7 +542,11 @@ impl Program for Loaded {
     fn ui(&mut self, ui: &mut egui::Ui, shell: &mut Shell) {
         let frame = {
             let mut instance = self.instance.borrow_mut();
-            instance.store.data_mut().host.begin(ui, shell.active)
+            instance
+                .store
+                .data_mut()
+                .host
+                .begin(ui, shell.active, self.layout.border)
         };
         self.call(&Call::Show(self.program, frame), shell);
 
@@ -560,9 +589,9 @@ pub fn launch(file: &str, origin: Origin, bytes: Result<&[u8], String>) -> Comma
     match bytes.and_then(|bytes| Loaded::start(file, origin, bytes)) {
         Ok(program) => Command::Launch(Box::new(program)),
         Err(problem) => {
-            let lines = [format!("Cannot run {}.", file.to_uppercase()), problem];
-            let message = MessageBox::inform("Application Error", &lines);
-            Command::Launch(Box::new(Hosted::new(Box::new(message))))
+            let file = file.to_uppercase();
+            let lines = [format!("Cannot run {file}."), problem];
+            Command::Launch(Box::new(error(&file, &lines)))
         }
     }
 }
@@ -575,7 +604,15 @@ fn fault(name: &str, reason: &str) -> Hosted<MessageBox> {
         reason.into(),
     ];
 
-    Hosted::new(Box::new(MessageBox::inform("Application Error", &lines)))
+    error(&format!("{name}.WASM"), &lines)
+}
+
+/// A message about a file. The desktop shows messages with the same title only once, so that has to
+/// name the file.
+fn error(file: &str, lines: &[String]) -> Hosted<MessageBox> {
+    let title = format!("Application Error - {file}");
+
+    Hosted::new(Box::new(MessageBox::inform(title, lines)))
 }
 
 /// The same error again, as far as [`reason`] needs it.

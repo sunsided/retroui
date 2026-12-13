@@ -322,13 +322,6 @@ impl<T> Manager<T> {
         self.windows.last().filter(|window| !window.is_minimized())
     }
 
-    /// Like [`Manager::active`], but mutable.
-    pub fn active_mut(&mut self) -> Option<&mut Window<T>> {
-        self.windows
-            .last_mut()
-            .filter(|window| !window.is_minimized())
-    }
-
     /// All windows in the order they were opened.
     #[must_use]
     pub fn by_age(&self) -> Vec<&Window<T>> {

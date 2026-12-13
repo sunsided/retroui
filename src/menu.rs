@@ -102,6 +102,8 @@ struct Open {
     menu: usize,
     /// The entry under the pointer or chosen by arrow keys.
     highlight: Option<usize>,
+    /// The pass of egui in which it was opened or last shown.
+    shown: u64,
 }
 
 /// Where [`Open`] is kept in egui's memory.
@@ -109,9 +111,12 @@ fn state_id() -> Id {
     Id::unique("retro-open-menu")
 }
 
-/// The open menu, if any.
+/// The open menu, if any. One that was not shown any more is gone with its window, or because the
+/// program has other menus now.
 fn state(ctx: &Context) -> Option<Open> {
-    ctx.data(|data| data.get_temp(state_id()))
+    let open: Open = ctx.data(|data| data.get_temp(state_id()))?;
+
+    (open.shown + 1 >= ctx.cumulative_pass_nr()).then_some(open)
 }
 
 /// Opens or replaces the menu and redraws.
@@ -147,6 +152,7 @@ pub fn toggle(ctx: &Context, owner: Id, menu: usize) {
                 owner,
                 menu,
                 highlight: None,
+                shown: ctx.cumulative_pass_nr(),
             },
         );
     }
@@ -237,6 +243,10 @@ pub fn bar<A: Copy>(ui: &Ui, rect: Rect, menus: &[Menu<'_, A>], active: bool) ->
 
 /// Opens menus by Alt plus letter and moves between open ones with the arrow keys.
 fn bar_keys<A>(ui: &Ui, owner: Id, menus: &[Menu<'_, A>]) {
+    if menus.is_empty() {
+        return;
+    }
+
     for (index, menu) in menus.iter().enumerate() {
         let pressed = mnemonic(menu.title)
             .is_some_and(|key| ui.input_mut(|input| input.consume_key(Modifiers::ALT, key)));
@@ -352,6 +362,7 @@ pub fn popup<A: Copy>(
     if chosen.is_some() || pressed_outside || escaped {
         close(ui.ctx());
     } else {
+        open.shown = ui.ctx().cumulative_pass_nr();
         set_state_quietly(ui.ctx(), open);
     }
 
@@ -375,6 +386,8 @@ fn popup_keys<A: Copy>(ui: &Ui, open: &mut Open, entries: &[Entry<'_, A>]) -> Op
     let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
     let count = entries.len();
     let usable = |index: &usize| entries[*index].enabled;
+    // The program may have fewer entries than in the last frame.
+    open.highlight = open.highlight.filter(|index| *index < count);
 
     if pressed(Key::ArrowDown) {
         let start = open.highlight.map_or(0, |index| index + 1);
@@ -387,7 +400,10 @@ fn popup_keys<A: Copy>(ui: &Ui, open: &mut Open, entries: &[Entry<'_, A>]) -> Op
     }
 
     if pressed(Key::Enter) {
-        return open.highlight.and_then(|index| entries[index].action);
+        return open
+            .highlight
+            .filter(usable)
+            .and_then(|index| entries[index].action);
     }
 
     entries

@@ -868,7 +868,7 @@ mod tests {
         }
 
         fixture.step(vec![Command::Load("missing.wasm")]);
-        assert_eq!(fixture.count("Application Error"), 1);
+        assert_eq!(fixture.count("Application Error - MISSING.WASM"), 1);
         assert_eq!(fixture.desktop.loading.len(), 0);
     }
 

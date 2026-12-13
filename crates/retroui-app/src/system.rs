@@ -284,7 +284,20 @@ impl<'a> System<'a> {
         }
     }
 
+    /// Deletes a file. Does nothing if there is none.
+    ///
+    /// # Errors
+    /// Describes the problem if there is no permission.
+    pub fn remove_file(&mut self, name: &str) -> Result<(), String> {
+        match self.call(Request::RemoveFile(name)) {
+            Answer::Written(result) => result,
+            _ => Err(unavailable()),
+        }
+    }
+
     /// Creates or replaces a file. See [`files`](crate::files) for what names are allowed.
+    ///
+    /// All files that are named like a loaded program may take 1 MiB together.
     ///
     /// # Errors
     /// Describes the problem if there is no room or no permission. The old contents are kept

@@ -6,7 +6,10 @@ use eframe::egui::{
 };
 use retroui_app::{Bars, Edit, TextArea};
 
-use crate::{controls::scroll_view, menu, theme};
+use crate::{
+    controls::{scroll_view, takes_clicks_only},
+    menu, theme,
+};
 
 /// Draws the text with its scroll bars. Returns the new text if it was changed, and the selected
 /// characters.
@@ -53,7 +56,7 @@ pub fn show(
             .min_size(view)
             .desired_width(width)
             .lock_focus(true)
-            .interactive(has_keyboard || !active)
+            .interactive(has_keyboard || takes_clicks_only(ui, active))
             .show(ui);
 
         if area.select.is_some()

@@ -12,8 +12,8 @@ use eframe::egui::{
 };
 use jiff::{Timestamp, ZonedDateTime};
 use retroui_app::{
-    Area, Color, Cursor, Drag, Event, Frame, Host, Interaction, Key, LocalTime, Modifiers, Pointer,
-    Role, Sense, TEXT_HEIGHT, View,
+    Area, Border, Color, Cursor, Drag, Event, Frame, Host, Interaction, Key, LocalTime, Modifiers,
+    Pointer, Role, Sense, TEXT_HEIGHT, View,
     request::{self, Answer, Operation, Request},
 };
 
@@ -48,6 +48,8 @@ struct Window {
     bounds: Rect,
     /// Whether the window has the keyboard.
     active: bool,
+    /// Whether screen readers read its texts as soon as they appear, as in dialogs.
+    announces: bool,
     /// Whether a menu was open at the beginning of the frame, which then gets all keys.
     menu_was_open: bool,
     /// For a window inside of another one that must not react: its whole rectangle.
@@ -56,7 +58,7 @@ struct Window {
 
 impl EguiHost {
     /// Begins to draw a window whose client area is the maximum rectangle of `ui`.
-    pub fn begin(&mut self, ui: &mut egui::Ui, active: bool) -> Frame {
+    pub fn begin(&mut self, ui: &mut egui::Ui, active: bool, border: Border) -> Frame {
         let client = ui.max_rect();
         let ui = ui.new_child(UiBuilder::new().id_salt("program").max_rect(client));
         let local = |position: Pos2| position - client.min.to_vec2();
@@ -78,6 +80,7 @@ impl EguiHost {
         self.windows.push(Window {
             bounds: ui.clip_rect(),
             active,
+            announces: border == Border::Dialog,
             menu_was_open: menu::is_open(ui.ctx()),
             blocked: None,
             ui,
@@ -192,6 +195,7 @@ impl Host for EguiHost {
             Request::ListFiles(extension) => Answer::Files(storage::list(extension)),
             Request::ReadFile(name) => Answer::File(storage::read(name)),
             Request::WriteFile { name, text } => Answer::Written(storage::write(name, text)),
+            Request::RemoveFile(name) => Answer::Written(storage::remove(name)),
             Request::DefineImage { key, width, pixels } => {
                 self.define_image(key, width, pixels);
                 Answer::Done
@@ -240,6 +244,7 @@ impl Window {
         let inner = Self {
             bounds: client.clip_rect(),
             active: window.active,
+            announces: self.announces,
             menu_was_open: self.menu_was_open,
             blocked: window.blocked.then_some(window.rect),
             ui: client,
@@ -299,7 +304,8 @@ impl Window {
                 color,
             } => {
                 let (id, rect) = (self.id(id), self.place(rect));
-                let response = theme::push_button(&self.ui, id, rect, label, convert(color));
+                let response =
+                    theme::push_button(&self.ui, id, rect, label, convert(color), self.active);
                 Answer::Interaction(self.interaction(&response))
             }
             Request::CheckBox {
@@ -309,7 +315,7 @@ impl Window {
                 checked,
             } => {
                 let (id, rect) = (self.id(id), self.place(rect));
-                let response = controls::check_box(&self.ui, id, rect, label, checked);
+                let response = controls::check_box(&self.ui, id, rect, label, checked, self.active);
                 Answer::Interaction(self.interaction(&response))
             }
             Request::TextField { id, rect, text } => {
@@ -356,7 +362,12 @@ impl Window {
             Request::Events if self.menu_was_open || !self.active => Answer::Events(Vec::new()),
             Request::Events => Answer::Events(
                 self.ui
-                    .input(|input| input.events.iter().filter_map(event).collect()),
+                    .input(|input| input.events.iter().filter_map(event).collect::<Vec<_>>())
+                    .into_iter()
+                    .filter(
+                        |event| !matches!(event, Event::Key(_, key) if self.is_for_button(*key)),
+                    )
+                    .collect(),
             ),
             Request::Copy(text) => {
                 self.ui.ctx().copy_text(text.into());
@@ -392,7 +403,15 @@ impl Window {
         };
         let take = |key| self.ui.input_mut(|input| input.consume_key(modifiers, key));
 
-        self.active && !self.menu_was_open && to_egui(key).is_some_and(take)
+        self.active
+            && !self.menu_was_open
+            && !self.is_for_button(key)
+            && to_egui(key).is_some_and(take)
+    }
+
+    /// Whether a key presses the button that the user has reached with the tabulator.
+    fn is_for_button(&self, key: Key) -> bool {
+        matches!(key, Key::Enter | Key::Space) && theme::is_button_focused(self.ui.ctx())
     }
 
     /// Whether a key is down, as far as this window has to know.
@@ -505,6 +524,11 @@ impl Window {
             Some(selected) => WidgetInfo::selected(role, true, selected, area.label),
             None => WidgetInfo::labeled(role, true, area.label),
         });
+
+        if self.announces && role == accesskit::Role::Label {
+            let announce = |node: &mut accesskit::Node| node.set_live(accesskit::Live::Polite);
+            self.ui.ctx().accesskit_node_builder(response.id, announce);
+        }
 
         if area.cursor == Cursor::Crosshair && response.hovered() {
             self.ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
@@ -683,7 +707,7 @@ mod tests {
             }
 
             let mut host = EguiHost::default();
-            host.begin(ui, true);
+            host.begin(ui, true, Border::Sizable);
             let outer = host.windows[0].ui.clip_rect();
 
             for depth in 2..20 {

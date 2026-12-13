@@ -37,7 +37,11 @@ use crate::{
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
+
+/// The oldest version that the desktop still understands. Since then, new kinds of messages were
+/// only added at the end.
+pub const OLDEST: u32 = 6;
 
 /// The number of the main program, which always starts first.
 pub const MAIN: u32 = 1;
@@ -305,6 +309,7 @@ mod tests {
                 name: "a.txt",
                 text: "b",
             },
+            Request::RemoveFile("a.txt"),
         ] {
             assert_survives(&request);
         }

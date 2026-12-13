@@ -89,6 +89,22 @@ pub fn write(name: &str, text: &str) -> Result<(), String> {
     })
 }
 
+/// Deletes a file, if it exists.
+pub fn remove(name: &str) -> Result<(), String> {
+    match fs::remove_file(folder()?.join(name)) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Size of a file in bytes, or zero if it cannot be found.
+pub fn size(name: &str) -> usize {
+    folder()
+        .ok()
+        .and_then(|folder| fs::metadata(folder.join(name)).ok())
+        .map_or(0, |file| usize::try_from(file.len()).unwrap_or(usize::MAX))
+}
+
 /// Puts a module into the folder of applications.
 #[cfg(test)]
 pub fn install(name: &str, bytes: &[u8]) {

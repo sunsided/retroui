@@ -3,8 +3,8 @@
 mod scroll;
 
 use eframe::egui::{
-    Align, Align2, AsIdSalt, Frame, Id, Key, Margin, Modifiers, Rect, Response, Sense, TextEdit,
-    Ui, WidgetInfo, accesskit::Role, text::CCursor, text_edit::TextEditState,
+    Align, Align2, AsIdSalt, Event, Frame, Id, Key, Margin, Modifiers, Rect, Response, Sense,
+    TextEdit, Ui, WidgetInfo, accesskit::Role, text::CCursor, text_edit::TextEditState,
     text_selection::CCursorRange, vec2,
 };
 
@@ -14,15 +14,14 @@ use crate::theme;
 
 pub use scroll::scroll_view;
 
-/// A text field for one line. It takes the keyboard while `active`.
+/// A text field for one line. It takes the keyboard when its window becomes `active`, and whenever
+/// nothing else has it. The tabulator leads to other controls.
 ///
 /// At first its text is selected, so that typing replaces it.
 pub fn text_field(ui: &mut Ui, id: Id, rect: Rect, text: &mut String, active: bool) -> Response {
     theme::field(ui.painter(), rect);
 
-    if active {
-        ui.memory_mut(|memory| memory.request_focus(id));
-    }
+    take_keyboard(ui, id, active);
 
     if TextEditState::load(ui.ctx(), id).is_none() {
         let mut state = TextEditState::default();
@@ -37,8 +36,40 @@ pub fn text_field(ui: &mut Ui, id: Id, rect: Rect, text: &mut String, active: bo
         TextEdit::singleline(text)
             .id(id)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(4, 2)))
+            .interactive(active || takes_clicks_only(ui, active))
             .desired_width(rect.width() - 10.0),
     )
+}
+
+/// Whether a text in an inactive window reacts to the pointer at the moment.
+///
+/// egui offers the keyboard to whatever can be clicked. So while a key is pressed the text reacts
+/// to nothing, or it would take the tabulator and the arrow keys from the active window.
+pub fn takes_clicks_only(ui: &Ui, active: bool) -> bool {
+    let is_key = |event: &Event| matches!(event, Event::Key { .. });
+
+    !active && !ui.input(|input| input.events.iter().any(is_key))
+}
+
+/// Gives the keyboard to a text field, unless the user has moved on to something else in its window.
+fn take_keyboard(ui: &Ui, id: Id, active: bool) {
+    if !active {
+        ui.memory_mut(|memory| memory.surrender_focus(id));
+        return;
+    }
+
+    let now = ui.ctx().cumulative_pass_nr();
+    let last = ui.data_mut(|data| {
+        let last = data.get_temp_mut_or(id.with("active"), 0);
+        std::mem::replace(last, now)
+    });
+    let is_new = last + 1 < now;
+
+    ui.memory_mut(|memory| {
+        if is_new || memory.focused().is_none() {
+            memory.request_focus(id);
+        }
+    });
 }
 
 /// A white box with lines of text, one of which can be `selected`.
@@ -89,9 +120,17 @@ pub fn list_box<'a>(
     picked
 }
 
-/// A box to check with a label. Returns what happens to it, but does not change `checked`.
-pub fn check_box(ui: &Ui, id: Id, rect: Rect, label: &str, checked: bool) -> Response {
-    let response = ui.interact(rect, id, Sense::CLICK);
+/// A box to check with a label. Returns what happens to it, but does not change `checked`. While
+/// the window is `active`, the tabulator reaches it, and then the space bar works like a click.
+pub fn check_box(
+    ui: &Ui,
+    id: Id,
+    rect: Rect,
+    label: &str,
+    checked: bool,
+    active: bool,
+) -> Response {
+    let response = theme::focusable(ui, id, rect, active);
     response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, checked, label));
 
     let square = Rect::from_min_size(rect.min + vec2(0.0, 2.0), vec2(13.0, 13.0));
@@ -115,6 +154,10 @@ pub fn check_box(ui: &Ui, id: Id, rect: Rect, label: &str, checked: bool) -> Res
         theme::system_font(),
         theme::BLACK,
     );
+
+    if response.has_focus() {
+        theme::focus_outline(ui.painter(), rect.with_min_x(rect.left() + 16.0));
+    }
 
     response
 }
@@ -143,13 +186,5 @@ pub fn step_selection(ui: &Ui, selected: Option<usize>, count: usize) -> Option<
     let down = pressed(Key::ArrowDown);
     let up = pressed(Key::ArrowUp);
 
-    if count == 0 || !(down || up) {
-        return None;
-    }
-
-    Some(match selected {
-        Some(index) if down => (index + 1).min(count - 1),
-        Some(index) => index.saturating_sub(1),
-        None => 0,
-    })
+    retroui_app::step(selected, count, [up, down])
 }

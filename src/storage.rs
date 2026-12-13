@@ -43,6 +43,24 @@ pub fn write(name: &str, text: &str) -> Result<(), String> {
     backend::write(name, text)
 }
 
+/// Deletes a file. Does nothing if there is none.
+///
+/// # Errors
+/// Describes the problem if there is no permission.
+pub fn remove(name: &str) -> Result<(), String> {
+    backend::remove(name)
+}
+
+/// How many bytes the files take whose names pass the `filter`, with at least `least` for each.
+///
+/// # Errors
+/// Describes the problem if the storage cannot be read.
+pub fn size(filter: impl Fn(&str) -> bool, least: usize) -> Result<usize, String> {
+    let names = backend::list()?.into_iter().filter(|name| filter(name));
+
+    Ok(names.map(|name| backend::size(&name).max(least)).sum())
+}
+
 /// Names of all modules in the folder of applications, sorted. Browsers have none.
 pub fn applications() -> Vec<String> {
     let mut names: Vec<_> = backend::applications()
@@ -80,5 +98,10 @@ mod tests {
 
         assert_eq!(read("b.tst"), Ok(Some("new\näöü".into())));
         assert_eq!(list("tst").unwrap(), ["a.tst", "b.tst"]);
+        assert_eq!(size(|name| name != "other", 5), Ok(15));
+
+        assert_eq!(remove("b.tst"), Ok(()));
+        assert_eq!(remove("b.tst"), Ok(()));
+        assert_eq!(list("tst").unwrap(), ["a.tst"]);
     }
 }

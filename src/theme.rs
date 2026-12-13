@@ -181,10 +181,19 @@ pub fn field(painter: &Painter, rect: Rect) {
 
 /// A push button with a black outline that leaves out the corner pixels.
 ///
-/// It never takes the keyboard focus: programs map keys themselves, so Enter must not press
+/// A click does not give it the keyboard: programs map keys themselves, so Enter must not press
 /// whatever was clicked last.
-pub fn push_button(ui: &Ui, id: Id, rect: Rect, label: &str, color: Color32) -> Response {
-    let response = ui.interact(rect, id, Sense::CLICK);
+///
+/// While the window is `active`, the tabulator reaches it, and then Enter and the space bar press it.
+pub fn push_button(
+    ui: &Ui,
+    id: Id,
+    rect: Rect,
+    label: &str,
+    color: Color32,
+    active: bool,
+) -> Response {
+    let response = focusable(ui, id, rect, active);
     response.widget_info(|| WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
 
     let pressed = response.is_pointer_button_down_on() && response.contains_pointer();
@@ -202,5 +211,53 @@ pub fn push_button(ui: &Ui, id: Id, rect: Rect, label: &str, color: Color32) -> 
         color,
     );
 
+    if response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(focused_button(), id));
+        focus_outline(painter, rect.shrink(5.0).translate(vec2(offset, offset)));
+    }
+
     response
+}
+
+/// Where the button that last had the keyboard is kept in egui's memory.
+fn focused_button() -> Id {
+    Id::unique("retro-focused-button")
+}
+
+/// Whether a push button has the keyboard.
+pub fn is_button_focused(ctx: &Context) -> bool {
+    let button = ctx.data(|data| data.get_temp::<Id>(focused_button()));
+
+    button.is_some() && ctx.memory(egui::Memory::focused) == button
+}
+
+/// Lets something react to clicks, and to the keyboard while its window is `active`.
+pub fn focusable(ui: &Ui, id: Id, rect: Rect, active: bool) -> Response {
+    if active {
+        return ui.interact(rect, id, Sense::click());
+    }
+
+    // Otherwise Enter would still press it behind the active window.
+    ui.memory_mut(|memory| memory.surrender_focus(id));
+
+    ui.interact(rect, id, Sense::CLICK)
+}
+
+/// Draws the dotted line around what has the keyboard.
+pub fn focus_outline(painter: &Painter, rect: Rect) {
+    let dots = |length: f32| {
+        std::iter::successors(Some(0.0_f32), |step| Some(step + 2.0))
+            .take_while(move |step| *step < length)
+    };
+    let dot = |x, y| hline(painter, pos2(x, y), 1.0, BLACK);
+
+    for x in dots(rect.width()) {
+        dot(rect.left() + x, rect.top());
+        dot(rect.left() + x, rect.bottom() - 1.0);
+    }
+
+    for y in dots(rect.height()) {
+        dot(rect.left(), rect.top() + y);
+        dot(rect.right() - 1.0, rect.top() + y);
+    }
 }
