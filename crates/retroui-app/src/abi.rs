@@ -14,7 +14,21 @@
 //!   [`Answer::Done`](crate::request::Answer::Done).
 //! - `answer(address: u32)`: copies that answer into the memory of the module.
 //!
-//! All messages are encoded with [postcard](https://postcard.jamesmunns.com/).
+//! The file `wit/retroui.wit` describes all types in a way that does not depend on Rust. They are
+//! encoded with [postcard](https://postcard.jamesmunns.com/wire-format.html), which follows from
+//! the WIT type:
+//!
+//! - `bool`, `u8` and `s8` are one byte, `f32` and `f64` have their usual bytes, the lowest first.
+//! - Larger whole numbers are a _varint_: seven bits per byte, the lowest first, where the highest
+//!   bit tells that more follow. Signed ones are zigzag encoded before.
+//! - A `string` is its length in bytes as a varint, and then UTF-8. A `char` is such a string.
+//! - A `list` is its length as a varint, and then the items.
+//! - A `record` or `tuple` is all of its fields, with nothing in between.
+//! - An `enum` or `variant` is the index of the case as a varint, and then its payload.
+//! - An `option` is the byte 0, or 1 and the value. A `result` is 0 and the value, or 1 and the
+//!   error.
+//!
+//! New types must be possible in WIT, so there are no maps and no recursion.
 //!
 //! ```mermaid
 //! sequenceDiagram
@@ -276,187 +290,13 @@ impl Programs {
 
 #[cfg(test)]
 mod tests {
-    use emath::{Align2, Rect, pos2, vec2};
+    use emath::vec2;
 
     use super::*;
     use crate::{
-        Area, Bars, Border, Closing, Color, Edit, Handled, Key, Method, Modifiers, Role, TextArea,
-        request::{self, Answer, Entry, Menu, Request},
+        Border, Closing, Handled, Method,
+        request::{Answer, Request},
     };
-
-    /// Encodes and decodes a request, and compares how it looks.
-    fn assert_survives(request: &Request<'_>) {
-        let bytes = postcard::to_stdvec(request).expect("it can be encoded");
-        let decoded: Request<'_> = postcard::from_bytes(&bytes).expect("it can be decoded");
-
-        assert_eq!(format!("{decoded:?}"), format!("{request:?}"));
-    }
-
-    /// Requests that draw or ask for something survive the way out of a module.
-    #[test]
-    fn requests_round_trip() {
-        let rect = Rect::from_min_size(pos2(1.5, -2.0), vec2(3.0, 4.0));
-        let corners = [pos2(0.0, 1.0), pos2(2.0, 3.0)];
-
-        for request in [
-            Request::Fill(rect, Color::TEAL),
-            Request::Polygon(corners.as_slice().into(), Color::RED),
-            Request::Text {
-                position: corners[0],
-                align: Align2::RIGHT_TOP,
-                scale: 2.0,
-                text: "größe 日記",
-                color: Color::BLACK,
-            },
-            Request::Image {
-                key: u64::MAX,
-                corners: corners.as_slice().into(),
-            },
-            Request::DefineImage {
-                key: 0,
-                width: 2,
-                pixels: &[0, 16, 3, 4],
-            },
-            Request::Line {
-                ends: corners,
-                width: 1.0,
-                color: Color::NAVY,
-            },
-            Request::Circle {
-                center: corners[1],
-                radius: 20.0,
-                width: 5.0,
-                color: Color::WHITE,
-            },
-            Request::MeasureText("wide"),
-            Request::Bevel {
-                rect,
-                depth: 2,
-                pressed: true,
-            },
-            Request::Outline(rect, Color::BLACK),
-            Request::Copy("text"),
-            Request::RepaintAfter(0.5),
-            Request::Time,
-            Request::Seed,
-            Request::Version,
-            Request::Find("shell"),
-            Request::ListFiles("txt"),
-            Request::ReadFile("a.txt"),
-            Request::Clip(Some(rect)),
-            Request::Clip(None),
-            Request::WriteFile {
-                name: "a.txt",
-                text: "b",
-            },
-            Request::RemoveFile("a.txt"),
-        ] {
-            assert_survives(&request);
-        }
-    }
-
-    /// So do those for windows inside of windows.
-    #[test]
-    fn windows_round_trip() {
-        let rect = Rect::from_min_size(pos2(1.5, -2.0), vec2(3.0, 4.0));
-
-        for request in [
-            Request::Icon {
-                id: 1,
-                rect,
-                image: 2,
-                label: "Clock",
-                selected: true,
-            },
-            Request::PressedAt(rect),
-            Request::MinimizedWindow {
-                id: 3,
-                rect,
-                image: 4,
-                title: "Games",
-                border: Border::Sizable,
-            },
-            Request::Window(request::Window {
-                id: 5,
-                title: "Games",
-                border: Border::Fixed,
-                maximized: true,
-                rect,
-                caption: rect,
-                client: rect,
-                active: true,
-                blocked: false,
-                hovered: Some((-1, 1)),
-                pressed: None,
-            }),
-            Request::EndWindow,
-            Request::DragOutline(rect),
-        ] {
-            assert_survives(&request);
-        }
-    }
-
-    /// So do those for components, which borrow in many places.
-    #[test]
-    fn components_round_trip() {
-        let rect = Rect::from_min_size(pos2(1.5, -2.0), vec2(3.0, 4.0));
-
-        for request in [
-            Request::Button {
-                id: 7,
-                rect,
-                label: "OK",
-                color: Color::BLACK,
-            },
-            Request::CheckBox {
-                id: 8,
-                rect,
-                label: "Case",
-                checked: true,
-            },
-            Request::TextField {
-                id: 9,
-                rect,
-                text: "name",
-            },
-            Request::Events,
-            Request::Area(Area::new("a", rect, Role::Grid, "Grid").selected(true)),
-            Request::TextArea(TextArea {
-                id: 1,
-                rect,
-                text: "a\nb",
-                wrap: true,
-                replaced: false,
-                edit: Some(Edit::Insert("x".into())),
-                select: Some([1, 2]),
-            }),
-            Request::ListBox {
-                id: 2,
-                rect,
-                lines: vec!["one", "", "three"],
-                selected: Some(2),
-            },
-            Request::Scroll {
-                id: 3,
-                rect,
-                content: vec2(500.0, 600.0),
-                bars: [Bars::Never, Bars::Always],
-            },
-            Request::MenuBar(vec![Menu {
-                title: "&File",
-                entries: vec![Entry {
-                    label: "E&xit",
-                    shortcut: "",
-                    enabled: true,
-                    checked: false,
-                }],
-            }]),
-            Request::Pressed(Modifiers::COMMAND, Key::Char('Z')),
-            Request::Held(Key::ArrowUp),
-        ] {
-            assert_survives(&request);
-        }
-    }
 
     /// A program with a dialog.
     struct Asking;

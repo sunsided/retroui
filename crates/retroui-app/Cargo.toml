@@ -13,8 +13,12 @@ publish = false
 # The same version as in eframe.
 emath = { version = "0.38", features = ["serde"] }
 retroui-wm = { path = "../retroui-wm", features = ["serde"] }
-serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# Compares the interface with its description, see tests/wit.rs.
+wit-parser = { version = "0.264", default-features = false, features = ["std"] }
 
 # The same as for the workspace, but `guest` needs unsafe code to talk to its host.
 [lints.rust]
