@@ -1,8 +1,8 @@
 //! Pictures in the 16 VGA colours and the shapes that are drawn on them.
 
-use crate::random::Random;
+use retroui_app::{Pixels, Random};
 
-/// Index into [`PALETTE`](crate::sprite::PALETTE).
+/// Index into [`PALETTE`](retroui_app::Color::PALETTE).
 pub type Color = u8;
 
 /// White, the colour of an empty picture.
@@ -161,6 +161,14 @@ impl Picture {
             if dx * dx + dy * dy <= radius * radius {
                 self.set((center.0 + dx, center.1 + dy), color);
             }
+        }
+    }
+
+    /// The picture as an image to draw.
+    pub fn to_pixels(&self) -> Pixels {
+        Pixels {
+            width: usize::try_from(self.width).unwrap_or(0),
+            indices: self.pixels.clone(),
         }
     }
 

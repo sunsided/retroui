@@ -1,0 +1,62 @@
+//! The contract between a program and the desktop.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Image, Layout, System, Ui};
+
+/// A program in a window, or a dialog.
+pub trait Application {
+    /// Text of the title bar and of the minimized icon.
+    fn title(&self) -> String;
+
+    /// Icon shown while minimized, 32×32 pixels large.
+    fn icon(&self) -> Image;
+
+    /// Size and border of the window. Read once, when the window opens.
+    fn layout(&self) -> Layout;
+
+    /// Draws the window and handles input.
+    ///
+    /// Called for every frame while the window is visible. Without input there are no frames, so
+    /// a program that changes by itself calls [`System::repaint_after`].
+    fn ui(&mut self, ui: &mut Ui);
+
+    /// Receives the answer of a dialog that was opened with [`System::open`].
+    fn on_reply(&mut self, _reply: Reply, _system: &mut System) {}
+
+    /// Decides what happens when the user closes the window.
+    fn on_close(&mut self, _system: &mut System) -> Closing {
+        Closing::Close
+    }
+}
+
+/// Answer of a program to a request to close its window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Closing {
+    /// Remove the window and drop the program.
+    Close,
+    /// Shrink to an icon instead, like program groups do.
+    Minimize,
+    /// Leave the window alone, for example because a dialog asks first.
+    Keep,
+}
+
+/// The answer of a dialog to the program that opened it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reply {
+    /// Cancelled, or closed after it only showed something.
+    Dismissed,
+    /// Yes or OK.
+    Yes,
+    /// No.
+    No,
+    /// The name of the chosen file.
+    File(String),
+    /// What the user typed.
+    Text {
+        /// The text.
+        text: String,
+        /// The state of the check box, or `false` if there is none.
+        checked: bool,
+    },
+}

@@ -2,26 +2,18 @@
 
 mod search;
 
-use eframe::egui::{
-    Align, Event, Frame, Id, Key, Margin, Modifiers, Ui, ViewportCommand, text::CCursor,
-    text_edit::TextEditState, text_selection::CCursorRange, vec2,
-};
-use jiff::ZonedDateTime;
-
-use super::{
-    MessageBox, Prompt,
+use retroui_app::{
+    Application, Border, Closing, Edit, Entry, Image, Key, Layout, Menu, Modifiers, Reply, System,
+    TextArea, Ui,
+    dialogs::{MessageBox, Prompt},
     document::{self, Content, Document},
+    vec2,
 };
-use crate::{
-    controls::{Bars, scroll_view},
-    icons::Icon,
-    menu::{self, Entry, Menu},
-    program::{Border, Closing, Layout, Program, Reply, Shell},
-    theme,
-};
+
+use crate::icons;
 
 /// The entries of the menu bar.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Action {
     /// An entry of the File menu.
     File(document::Action),
@@ -37,49 +29,6 @@ enum Action {
     FindNext,
     /// Show the version.
     About,
-}
-
-/// An editing command that is passed to the text field as if it came from the keyboard.
-#[derive(Clone, Copy)]
-enum Edit {
-    /// Take back the last change.
-    Undo,
-    /// Move the selection to the clipboard.
-    Cut,
-    /// Copy the selection to the clipboard.
-    Copy,
-    /// Insert the clipboard.
-    Paste,
-    /// Delete the selection.
-    Delete,
-    /// Select everything.
-    SelectAll,
-}
-
-impl Edit {
-    /// Sends the command to the text field, which has to be drawn afterwards.
-    fn send(self, ui: &Ui) {
-        let key = |key, modifiers| Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        };
-        let event = match self {
-            Self::Undo => key(Key::Z, Modifiers::COMMAND),
-            Self::Cut => Event::Cut,
-            Self::Copy => Event::Copy,
-            Self::Delete => key(Key::Delete, Modifiers::NONE),
-            Self::SelectAll => key(Key::A, Modifiers::COMMAND),
-            Self::Paste => {
-                ui.ctx().send_viewport_cmd(ViewportCommand::RequestPaste);
-                return;
-            }
-        };
-
-        ui.input_mut(|input| input.events.push(event));
-    }
 }
 
 /// The text with what is needed to find changes.
@@ -146,11 +95,15 @@ pub struct Notepad {
     wrap: bool,
     /// The current search.
     search: Search,
+    /// The selected characters.
+    selection: [usize; 2],
+    /// What the text field has to do next.
+    edit: Option<Edit>,
 }
 
 impl Notepad {
     /// The menu bar in its current state.
-    fn menus(&self) -> [Menu<Action>; 4] {
+    fn menus(&self, can_paste: bool) -> [Menu<Action>; 4] {
         let edit = |label, edit| Entry::new(label, Action::Edit(edit));
 
         [
@@ -165,10 +118,9 @@ impl Notepad {
                     Entry::separator(),
                     edit("Cu&t", Edit::Cut).shortcut("Ctrl+X"),
                     edit("&Copy", Edit::Copy).shortcut("Ctrl+C"),
-                    // Browsers only hand out the clipboard for a real Ctrl+V.
                     edit("&Paste", Edit::Paste)
                         .shortcut("Ctrl+V")
-                        .enabled(cfg!(not(target_arch = "wasm32"))),
+                        .enabled(can_paste),
                     edit("&Delete", Edit::Delete).shortcut("Del"),
                     Entry::separator(),
                     edit("Select &All", Edit::SelectAll).shortcut("Ctrl+A"),
@@ -193,16 +145,16 @@ impl Notepad {
     }
 
     /// The menu action of a shortcut that the text field does not handle itself.
-    fn shortcut(ui: &Ui) -> Option<Action> {
-        let pressed = |modifiers, key| ui.input_mut(|input| input.consume_key(modifiers, key));
+    fn shortcut(ui: &mut Ui) -> Option<Action> {
+        let mut pressed = |modifiers, key| ui.pressed(modifiers, key);
 
-        if pressed(Modifiers::COMMAND, Key::S) {
+        if pressed(Modifiers::COMMAND, Key::Char('S')) {
             Some(Action::File(document::Action::Save))
-        } else if pressed(Modifiers::COMMAND, Key::F) {
+        } else if pressed(Modifiers::COMMAND, Key::Char('F')) {
             Some(Action::Find)
-        } else if pressed(Modifiers::NONE, Key::F3) {
+        } else if pressed(Modifiers::NONE, Key::Function(3)) {
             Some(Action::FindNext)
-        } else if pressed(Modifiers::NONE, Key::F5) {
+        } else if pressed(Modifiers::NONE, Key::Function(5)) {
             Some(Action::TimeDate)
         } else {
             None
@@ -210,106 +162,52 @@ impl Notepad {
     }
 
     /// Carries out a menu action.
-    fn run(&mut self, action: Action, ui: &Ui, shell: &mut Shell) {
+    fn run(&mut self, action: Action, system: &mut System) {
         match action {
-            Action::File(action) => self.document.run(action, &mut self.text, shell),
-            Action::Edit(edit) => edit.send(ui),
+            Action::File(action) => self.document.run(action, &mut self.text, system),
+            Action::Edit(edit) => self.edit = Some(edit),
             Action::TimeDate => {
-                let now = ZonedDateTime::now().strftime("%H:%M %Y-%m-%d").to_string();
-                ui.input_mut(|input| input.events.push(Event::Text(now)));
+                let now = system.time();
+                let text = format!("{} {}", now.minutes(), now.date());
+                self.edit = Some(Edit::Insert(text));
             }
             Action::ToggleWrap => self.wrap = !self.wrap,
             Action::FindNext if !self.search.needle.is_empty() => self.search.pending = true,
             Action::Find | Action::FindNext => {
                 self.search.asking = true;
-                shell.ask(
+                system.open(
                     Prompt::new("Find", "Find What:", &*self.search.needle)
                         .check_box("Match Case", self.search.match_case),
                 );
             }
-            Action::About => shell.ask(MessageBox::about("Notepad")),
+            Action::About => system.about("Notepad"),
         }
     }
 
-    /// Selects the next match behind the cursor, or tells that there is none.
-    fn find_next(&mut self, ui: &Ui, id: Id, shell: &mut Shell) {
-        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
-        let start = state
-            .cursor
-            .char_range()
-            .map_or(0, |range| range.as_sorted_char_range().end.into());
-        let found = search::find(
-            &self.text.current,
-            &self.search.needle,
-            start,
-            self.search.match_case,
-        );
+    /// The next match behind the cursor. Tells if there is none.
+    fn find_next(&self, system: &mut System) -> Option<[usize; 2]> {
+        let needle = &self.search.needle;
+        let [_, start] = self.selection;
+        let found = search::find(&self.text.current, needle, start, self.search.match_case);
 
-        let Some(found) = found else {
-            let needle = &self.search.needle;
-            shell.ask(MessageBox::inform(
+        if found.is_none() {
+            system.open(MessageBox::inform(
                 "Notepad",
                 &["Cannot find".into(), format!("\"{needle}\".")],
             ));
-            return;
-        };
-
-        let range = CCursorRange::two(CCursor::new(found.start), CCursor::new(found.end));
-        state.cursor.set_char_range(Some(range));
-        state.store(ui.ctx(), id);
-    }
-
-    /// Draws the text with its scroll bars.
-    fn show_text(&mut self, ui: &mut Ui, active: bool, shell: &mut Shell) {
-        let id = ui.scope_id().with("text");
-        let rect = ui.max_rect();
-
-        if std::mem::take(&mut self.text.replaced) {
-            TextEditState::default().store(ui.ctx(), id);
         }
 
-        let searched = std::mem::take(&mut self.search.pending);
-        if searched {
-            self.find_next(ui, id, shell);
-        }
-
-        // Keep the focus, so that menus act on the selection.
-        if active {
-            ui.memory_mut(|memory| memory.request_focus(id));
-        } else if !shell.active {
-            // Answering a dialog by letter must not type into the text behind it.
-            ui.memory_mut(|memory| memory.surrender_focus(id));
-        }
-
-        let horizontal = if self.wrap { Bars::Never } else { Bars::Always };
-        scroll_view(ui, "scroll", rect, [horizontal, Bars::Always], |ui| {
-            let view = ui.available_size();
-            let width = if self.wrap { view.x } else { f32::INFINITY };
-            let output = eframe::egui::TextEdit::multiline(&mut self.text.current)
-                .id(id)
-                .frame(Frame::NONE.inner_margin(Margin::symmetric(4, 2)))
-                .min_size(view)
-                .desired_width(width)
-                .lock_focus(true)
-                .interactive(active || !shell.active)
-                .show(ui);
-
-            if searched && let Some(range) = output.cursor_range {
-                let cursor = output.galley.pos_from_cursor(range.primary);
-                let place = cursor.translate(output.galley_pos.to_vec2());
-                ui.scroll_to_rect(place.expand2(vec2(40.0, 0.0)), Some(Align::Center));
-            }
-        });
+        found.map(|found| [found.start, found.end])
     }
 }
 
-impl Program for Notepad {
+impl Application for Notepad {
     fn title(&self) -> String {
         self.document.title::<Text>()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::Notepad
+    fn icon(&self) -> Image {
+        icons::NOTEPAD
     }
 
     fn layout(&self) -> Layout {
@@ -320,31 +218,38 @@ impl Program for Notepad {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, shell: &mut Shell) {
-        let client = ui.max_rect();
-        let bar = client.with_max_y(client.top() + menu::HEIGHT);
-        let menu_was_open = menu::is_open(ui.ctx());
-        let mut action = menu::bar(ui, bar, &self.menus(), shell.active);
+    fn ui(&mut self, ui: &mut Ui) {
+        let (body, action) = ui.menu_bar(&self.menus(ui.can_paste()));
 
-        if shell.active && !menu_was_open {
-            action = action.or_else(|| Self::shortcut(ui));
+        if let Some(action) = action.or_else(|| Self::shortcut(ui)) {
+            self.run(action, ui);
         }
 
-        if let Some(action) = action {
-            self.run(action, ui, shell);
+        let replaced = std::mem::take(&mut self.text.replaced);
+        if replaced {
+            self.selection = [0, 0];
         }
 
-        let mut body = ui.new_child(
-            eframe::egui::UiBuilder::new()
-                .id_salt("body")
-                .max_rect(client.with_min_y(bar.bottom() + 1.0)),
-        );
-        let active = shell.active && !menu::is_open(ui.ctx());
-        theme::fill(body.painter(), body.max_rect(), theme::WHITE);
-        self.show_text(&mut body, active, shell);
+        let select = std::mem::take(&mut self.search.pending)
+            .then(|| self.find_next(ui))
+            .flatten();
+        let (changed, selection) = ui.text_area(TextArea {
+            id: 0,
+            rect: body,
+            text: &self.text.current,
+            wrap: self.wrap,
+            replaced,
+            edit: self.edit.take(),
+            select,
+        });
+
+        self.selection = selection;
+        if let Some(text) = changed {
+            self.text.current = text;
+        }
     }
 
-    fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {
+    fn on_reply(&mut self, reply: Reply, system: &mut System) {
         if std::mem::take(&mut self.search.asking) {
             if let Reply::Text { text, checked } = reply
                 && !text.is_empty()
@@ -359,10 +264,10 @@ impl Program for Notepad {
             return;
         }
 
-        self.document.on_reply(reply, &mut self.text, shell);
+        self.document.on_reply(reply, &mut self.text, system);
     }
 
-    fn on_close(&mut self, shell: &mut Shell) -> Closing {
-        self.document.on_close(&mut self.text, shell)
+    fn on_close(&mut self, system: &mut System) -> Closing {
+        self.document.on_close(&mut self.text, system)
     }
 }

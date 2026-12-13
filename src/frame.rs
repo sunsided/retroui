@@ -187,7 +187,7 @@ fn show_icons<P: Program + ?Sized>(
         let id = Id::unique(("minimized", window.id()));
         let program = &window.content;
         let selected = menu::is_open_for(ui.ctx(), id);
-        let response = icons::labelled(ui, id, cell, program.icon(), &program.title(), selected);
+        let response = icons::labelled(ui, id, cell, &program.icon(), &program.title(), selected);
 
         if response.double_clicked() {
             menu::close(ui.ctx());
@@ -322,7 +322,10 @@ fn window_layer(id: WindowId) -> LayerId {
 }
 
 /// The entries of the control menu of a window.
-fn control_menu<P: Program + ?Sized>(window: &Window<Box<P>>, host: Host) -> Vec<Entry<Operation>> {
+fn control_menu<P: Program + ?Sized>(
+    window: &Window<Box<P>>,
+    host: Host,
+) -> Vec<Entry<'static, Operation>> {
     let border = window.border();
     let maximized = window.show() == Show::Maximized;
     let minimized = window.is_minimized();

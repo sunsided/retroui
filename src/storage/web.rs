@@ -36,3 +36,13 @@ pub fn write(name: &str, text: &str) -> Result<(), String> {
         .set_item(&format!("{PREFIX}{name}"), text)
         .map_err(|_| "The browser storage is full.".into())
 }
+
+/// Browsers have no folder of applications. Drop files on the desktop instead.
+pub const fn applications() -> Vec<String> {
+    Vec::new()
+}
+
+/// Never called, as there are no applications.
+pub fn read_application(_name: &str) -> Result<Vec<u8>, String> {
+    Err("The browser has no folder of applications.".into())
+}

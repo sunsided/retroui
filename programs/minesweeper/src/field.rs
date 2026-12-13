@@ -1,6 +1,6 @@
 //! The rules of Minesweeper.
 
-use crate::random::Random;
+use retroui_app::Random;
 
 /// Size of the field and number of mines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +18,7 @@ impl Level {
     pub const ALL: [Self; 3] = [Self::Beginner, Self::Intermediate, Self::Expert];
 
     /// Columns, rows and mines.
+    #[must_use]
     pub const fn size(self) -> (usize, usize, usize) {
         match self {
             Self::Beginner => (8, 8, 10),
@@ -27,6 +28,7 @@ impl Level {
     }
 
     /// Name for menus and messages.
+    #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Beginner => "Beginner",
@@ -91,6 +93,7 @@ pub struct Field {
 
 impl Field {
     /// A closed field.
+    #[must_use]
     pub fn new(level: Level) -> Self {
         let (columns, rows, mines) = level.size();
 
@@ -104,11 +107,13 @@ impl Field {
     }
 
     /// Whether cells can still be opened and marked.
+    #[must_use]
     pub const fn is_running(&self) -> bool {
         matches!(self.status, Status::Ready | Status::Playing)
     }
 
     /// Mines without a flag. Negative if there are too many flags.
+    #[must_use]
     pub fn mines_left(&self) -> i32 {
         let flags = self.cells.iter().filter(|c| c.cover == Cover::Flag).count();
         let count = |number: usize| i32::try_from(number).unwrap_or(i32::MAX);

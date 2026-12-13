@@ -1,0 +1,33 @@
+[package]
+name = "retroui-app"
+description = "Everything a program for the retroui desktop needs: windows, components, canvas and files."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The same version as in eframe.
+emath = { version = "0.38", features = ["serde"] }
+retroui-wm = { path = "../retroui-wm", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+
+# Only modules encode their requests.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+
+[dev-dependencies]
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+
+# The same as for the workspace, but `guest` needs unsafe code to talk to its host.
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_docs_in_private_items = "warn"
+mod_module_files = "warn"

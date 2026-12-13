@@ -34,8 +34,17 @@ tasks:
     cmds:
       - trunk build --release {{.CLI_ARGS}}
 
+  module:build:
+    desc: Build the programs in modules/ into target/wasm32-unknown-unknown/release/*.wasm
+    preconditions:
+      - sh: rustup target list --installed | grep -qx wasm32-unknown-unknown
+        msg: "wasm target missing: run rustup target add wasm32-unknown-unknown"
+    cmds:
+      - cargo build --release --target wasm32-unknown-unknown --package winmine
+
   test:
     desc: Run the tests
+    deps: [module:build]
     cmds:
       - cargo test --workspace {{.CLI_ARGS}}
 

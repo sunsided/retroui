@@ -7,16 +7,39 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-/// The folder of all files. Tests get a folder of their own.
+/// The folder of all files. Every test gets a folder of its own.
 fn folder() -> Result<PathBuf, String> {
     if cfg!(test) {
-        let name = format!("retroui-test-{}", std::process::id());
+        let thread = std::thread::current().id();
+        let name = format!("retroui-test-{}-{thread:?}", std::process::id());
         return Ok(std::env::temp_dir().join(name));
     }
 
     dirs::data_dir()
         .map(|folder| folder.join(env!("CARGO_PKG_NAME")))
         .ok_or_else(|| "There is no data folder.".into())
+}
+
+/// The folder of applications. The user puts modules there.
+pub fn application_folder() -> Result<PathBuf, String> {
+    folder().map(|folder| folder.join("apps"))
+}
+
+/// Names of everything in the folder of applications. Without that folder there are none.
+pub fn applications() -> Vec<String> {
+    let entries = application_folder()
+        .and_then(|folder| fs::read_dir(folder).map_err(|error| error.to_string()));
+
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect()
+}
+
+/// The contents of a file in the folder of applications.
+pub fn read_application(name: &str) -> Result<Vec<u8>, String> {
+    fs::read(application_folder()?.join(name)).map_err(|error| error.to_string())
 }
 
 /// Names of all files.
@@ -64,4 +87,12 @@ pub fn write(name: &str, text: &str) -> Result<(), String> {
         let _ = fs::remove_file(&temporary);
         error.to_string()
     })
+}
+
+/// Puts a module into the folder of applications.
+#[cfg(test)]
+pub fn install(name: &str, bytes: &[u8]) {
+    let folder = application_folder().expect("tests have a folder");
+    fs::create_dir_all(&folder).expect("the folder can be created");
+    fs::write(folder.join(name), bytes).expect("the module can be written");
 }

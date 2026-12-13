@@ -1,22 +1,34 @@
 //! Drives the whole desktop without a window, through the same input and accessibility tree as
 //! a user.
 
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, UiBuilder, Vec2, vec2};
+mod minesweeper;
+
+use std::{
+    ops::{Deref, DerefMut},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use eframe::egui::{
+    DroppedFile, Event, Key, Modifiers, PointerButton, Pos2, Rect, UiBuilder, Vec2, vec2,
+};
 use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
 };
 
+use retroui_app::Application;
 use retroui_wm::WindowId;
 
 use crate::{
     app::App,
+    hosted::Hosted,
     program::{Program, Shell},
     storage, theme,
 };
 
 /// A desktop of the given size, right after the start.
-fn desktop(size: Vec2) -> Harness<'static, App> {
+pub fn desktop(size: Vec2) -> Harness<'static, App> {
     let mut harness = Harness::builder()
         .with_size(size)
         .with_step_dt(1.0 / 60.0)
@@ -26,15 +38,31 @@ fn desktop(size: Vec2) -> Harness<'static, App> {
     harness
 }
 
+/// Lets tests look into a program.
+impl<A> Deref for Hosted<A> {
+    type Target = A;
+
+    fn deref(&self) -> &A {
+        &self.application
+    }
+}
+
+/// Lets tests change a program.
+impl<A> DerefMut for Hosted<A> {
+    fn deref_mut(&mut self) -> &mut A {
+        &mut self.application
+    }
+}
+
 /// A program that fills the whole screen and whose requests to the desktop are ignored.
-pub fn program<P: Program>(program: P) -> Harness<'static, P> {
+pub fn program<A: Application>(program: A) -> Harness<'static, Hosted<A>> {
     let window = WindowId::next();
     let size = program.layout().client;
     let mut harness = Harness::builder()
         .with_size(size)
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(
-            move |ui, program: &mut P| {
+            move |ui, program: &mut Hosted<A>| {
                 // The fonts are there from the second frame on.
                 if ui.ctx().cumulative_pass_nr() == 0 {
                     theme::install(ui.ctx());
@@ -51,11 +79,39 @@ pub fn program<P: Program>(program: P) -> Harness<'static, P> {
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(screen));
                 program.ui(&mut ui, &mut shell);
             },
-            program,
+            Hosted::new(Box::new(program)),
         );
     harness.run_steps(3);
 
     harness
+}
+
+/// A file that only exists in the test.
+#[derive(Debug)]
+struct File {
+    /// Its name.
+    name: PathBuf,
+    /// Its contents.
+    bytes: Vec<u8>,
+}
+
+impl DroppedFile for File {
+    fn path(&self) -> &Path {
+        &self.name
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Ok(self.bytes.clone())
+    }
+}
+
+/// Drops a file on the desktop.
+pub fn drop_file(harness: &mut Harness<'static, App>, name: &str, bytes: &[u8]) {
+    harness.input_mut().dropped_files.push(Arc::new(File {
+        name: name.into(),
+        bytes: bytes.into(),
+    }));
+    harness.run_steps(5);
 }
 
 /// Presses or releases the primary button.

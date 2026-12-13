@@ -1,14 +1,19 @@
 //! Program Manager: the shell, with program groups as windows inside of its own window.
 
+use std::borrow::Cow;
+
 use eframe::egui::{Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 use retroui_wm::{Window, WindowId};
 
-use super::{ACCESSORIES, Entry, GAMES, MessageBox};
+use retroui_app::{Bars, Image, dialogs::MessageBox};
+
+use super::{ACCESSORIES, Entry, GAMES, applications};
 use crate::{
-    controls::{self, Bars},
+    controls,
     frame::{self, Host, Windows},
-    icons::{self, Icon},
+    hosted::Hosted,
+    icons,
     menu::{self, Entry as MenuEntry, Menu},
     program::{Border, Closing, Command, Layout, Program, Reply, Shell},
 };
@@ -47,7 +52,16 @@ impl ProgramManager {
     pub fn new() -> Self {
         let mut groups = frame::windows();
 
-        for (name, entries) in [("Games", GAMES), ("Accessories", ACCESSORIES)] {
+        for (name, entries) in [
+            ("Applications", applications().into()),
+            ("Games", GAMES.into()),
+            ("Accessories", ACCESSORIES.into()),
+        ] {
+            let entries: Cow<'static, [Entry]> = entries;
+            if entries.is_empty() {
+                continue;
+            }
+
             let group = Group {
                 name,
                 entries,
@@ -64,7 +78,7 @@ impl ProgramManager {
     }
 
     /// The menu bar in its current state.
-    fn menus(&self) -> [Menu<Action>; 4] {
+    fn menus(&self) -> [Menu<'static, Action>; 4] {
         let open = MenuEntry::new("&Open", Action::Open)
             .shortcut("Enter")
             .enabled(self.groups.active().is_some());
@@ -130,12 +144,12 @@ impl ProgramManager {
                     group.content.start_selected(shell);
                 }
             }
-            Action::Exit => shell.ask(MessageBox::exit()),
+            Action::Exit => shell.ask(exit_dialog()),
             Action::ToggleMinimizeOnUse => self.minimize_on_use = !self.minimize_on_use,
             Action::Cascade => self.groups.cascade(),
             Action::Tile => self.groups.tile(),
             Action::Switch(group) => self.groups.switch_to(group),
-            Action::About => shell.ask(MessageBox::about("Program Manager")),
+            Action::About => shell.ask(about_dialog()),
         }
     }
 }
@@ -145,8 +159,8 @@ impl Program for ProgramManager {
         "Program Manager".into()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::ProgramManager
+    fn icon(&self) -> Image {
+        icons::PROGRAM_MANAGER
     }
 
     fn layout(&self) -> Layout {
@@ -200,10 +214,32 @@ impl Program for ProgramManager {
 
     /// Closing the shell ends the session, so ask first.
     fn on_close(&mut self, shell: &mut Shell) -> Closing {
-        shell.ask(MessageBox::exit());
+        shell.ask(exit_dialog());
 
         Closing::Keep
     }
+}
+
+/// Asks before ending the session.
+fn exit_dialog() -> Hosted<MessageBox> {
+    let lines = [
+        "This will end your".into(),
+        concat!(env!("CARGO_PKG_NAME"), " session.").into(),
+    ];
+    let dialog = MessageBox::confirm(concat!("Exit ", env!("CARGO_PKG_NAME")), &lines);
+
+    Hosted::new(Box::new(dialog))
+}
+
+/// Shows name and version.
+fn about_dialog() -> Hosted<MessageBox> {
+    let version = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
+    let lines = ["Program Manager".into(), version.into()];
+
+    Hosted::new(Box::new(MessageBox::inform(
+        "About Program Manager",
+        &lines,
+    )))
 }
 
 /// A window full of program icons.
@@ -211,7 +247,7 @@ struct Group {
     /// Title of the window.
     name: &'static str,
     /// The programs. Never empty.
-    entries: &'static [Entry],
+    entries: Cow<'static, [Entry]>,
     /// Index of the highlighted program.
     selected: usize,
 }
@@ -219,8 +255,7 @@ struct Group {
 impl Group {
     /// Starts the highlighted program.
     fn start_selected(&self, shell: &mut Shell) {
-        let start = self.entries[self.selected].start;
-        shell.send(Command::Launch(start()));
+        shell.send(self.entries[self.selected].start.command());
     }
 
     /// Moves the highlight with the arrow keys and starts a program with Enter.
@@ -254,15 +289,16 @@ impl Group {
         let origin = ui.max_rect().min;
         let mut top = origin.y + 4.0;
 
-        for (row, entries) in self.entries.chunks(columns).enumerate() {
+        let entries = self.entries.clone();
+        for (row, entries) in entries.chunks(columns).enumerate() {
             let mut left = origin.x + 4.0;
 
             for (column, entry) in entries.iter().enumerate() {
                 let index = row * columns + column;
                 let cell = Rect::from_min_size(pos2(left, top), icons::CELL);
-                let id = ui.scope_id().with(entry.name);
+                let id = ui.scope_id().with((row * columns + column, &*entry.name));
                 let selected = shell.active && index == self.selected;
-                let response = icons::labelled(ui, id, cell, entry.icon, entry.name, selected);
+                let response = icons::labelled(ui, id, cell, &entry.icon, &entry.name, selected);
 
                 if response.clicked() {
                     self.selected = index;
@@ -290,8 +326,8 @@ impl Program for Group {
         self.name.into()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::Group
+    fn icon(&self) -> Image {
+        icons::GROUP
     }
 
     fn layout(&self) -> Layout {

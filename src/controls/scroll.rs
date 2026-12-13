@@ -3,8 +3,11 @@
 //! egui does the scrolling; only its scroll bars are replaced.
 
 use eframe::egui::{
-    Id, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2, scroll_area::ScrollBarVisibility, vec2,
+    AsIdSalt, Id, Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, pos2,
+    scroll_area::ScrollBarVisibility, vec2,
 };
+
+use retroui_app::Bars;
 
 use crate::theme;
 
@@ -17,21 +20,10 @@ const STEP: f32 = 16.0;
 /// How fast a held arrow scrolls, in pixels per second.
 const SPEED: f32 = 240.0;
 
-/// When to show a scroll bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bars {
-    /// The content does not scroll in this direction.
-    Never,
-    /// Only while the content does not fit.
-    Auto,
-    /// Even if there is nothing to scroll.
-    Always,
-}
-
 /// Shows `add_contents` in `rect` with scroll bars, given for x and y.
 pub fn scroll_view<R>(
     ui: &mut Ui,
-    salt: &str,
+    salt: impl AsIdSalt + Copy,
     rect: Rect,
     bars: [Bars; 2],
     add_contents: impl FnOnce(&mut Ui) -> R,

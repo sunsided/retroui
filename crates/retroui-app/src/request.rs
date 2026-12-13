@@ -1,0 +1,348 @@
+//! The protocol between a program and its [`Host`](crate::Host).
+//!
+//! Programs do not use this directly, but by the methods of [`Ui`](crate::Ui) and
+//! [`System`](crate::System). Everything in here can be serialized, so a program may run
+//! anywhere, also outside of the process of its host.
+//!
+//! All rectangles and positions are relative to the top left corner of the window's contents.
+
+use std::borrow::Cow;
+
+use emath::{Align2, Pos2, Rect, Vec2};
+use serde::{Deserialize, Serialize};
+
+use crate::{Area, Color, Event, Interaction, Key, Modifiers};
+
+/// Something a program wants from its host. Carried out at once, in order.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Request<'a> {
+    /// Fill a rectangle. Answer: [`Answer::Done`].
+    Fill(Rect, Color),
+    /// Draw a line. Answer: [`Answer::Done`].
+    Line {
+        /// Both ends.
+        ends: [Pos2; 2],
+        /// Thickness.
+        width: f32,
+        /// Colour.
+        color: Color,
+    },
+    /// Fill a convex polygon. Answer: [`Answer::Done`].
+    Polygon(Cow<'a, [Pos2]>, Color),
+    /// Draw a circle. Answer: [`Answer::Done`].
+    Circle {
+        /// Centre.
+        center: Pos2,
+        /// Distance from the centre to the middle of the line.
+        radius: f32,
+        /// Thickness of the line.
+        width: f32,
+        /// Colour.
+        color: Color,
+    },
+    /// Draw a text in the system font. Answer: [`Answer::Done`].
+    Text {
+        /// Where the text is.
+        position: Pos2,
+        /// Which point of the text is at `position`.
+        align: Align2,
+        /// Size as a multiple of the usual one.
+        scale: f32,
+        /// The text.
+        text: &'a str,
+        /// Colour.
+        color: Color,
+    },
+    /// Measure a text in the system font. Answer: [`Answer::Width`].
+    MeasureText(&'a str),
+    /// Draw the same image at several places. Answer: [`Answer::Flag`], which is `false` if the
+    /// image is unknown and has to be defined first.
+    Image {
+        /// Identifies the image.
+        key: u64,
+        /// The top left corners.
+        corners: Cow<'a, [Pos2]>,
+    },
+    /// Define or replace an image, see [`Pixels`](crate::Pixels). Answer: [`Answer::Done`].
+    DefineImage {
+        /// Identifies the image.
+        key: u64,
+        /// Number of pixels in a row.
+        width: usize,
+        /// Indices into the palette.
+        pixels: &'a [u8],
+    },
+    /// Restrict drawing and input to a rectangle, or to the whole window again. Answer:
+    /// [`Answer::Done`].
+    Clip(Option<Rect>),
+    /// Draw the face of a button. Answer: [`Answer::Done`].
+    Bevel {
+        /// Where it is.
+        rect: Rect,
+        /// Width of the shadow.
+        depth: u8,
+        /// Whether it is pushed in.
+        pressed: bool,
+    },
+    /// Draw an outline of one pixel. Answer: [`Answer::Done`].
+    Outline(Rect, Color),
+
+    /// Let a part of the window react to the pointer. Answer: [`Answer::Interaction`].
+    #[serde(borrow)]
+    Area(Area<'a>),
+    /// Show a push button. Answer: [`Answer::Interaction`].
+    Button {
+        /// Identifies it.
+        id: u64,
+        /// Where it is.
+        rect: Rect,
+        /// Its text.
+        label: &'a str,
+        /// Colour of the text.
+        color: Color,
+    },
+    /// Show a check box. Answer: [`Answer::Interaction`].
+    CheckBox {
+        /// Identifies it.
+        id: u64,
+        /// Where it is, with its label.
+        rect: Rect,
+        /// Its text.
+        label: &'a str,
+        /// Whether it is checked.
+        checked: bool,
+    },
+    /// Show a text field with one line. Answer: [`Answer::Text`] if the text was changed.
+    TextField {
+        /// Identifies it.
+        id: u64,
+        /// Where it is.
+        rect: Rect,
+        /// The text.
+        text: &'a str,
+    },
+    /// Show a text editor. Answer: [`Answer::TextArea`].
+    #[serde(borrow)]
+    TextArea(TextArea<'a>),
+    /// Show a list. Answer: [`Answer::Picked`].
+    ListBox {
+        /// Identifies it.
+        id: u64,
+        /// Where it is.
+        rect: Rect,
+        /// The lines.
+        #[serde(borrow)]
+        lines: Vec<&'a str>,
+        /// The highlighted line.
+        selected: Option<usize>,
+    },
+    /// Show scroll bars. Answer: [`Answer::View`].
+    Scroll {
+        /// Identifies them.
+        id: u64,
+        /// Where the scrolled contents and the bars are.
+        rect: Rect,
+        /// Size of the contents.
+        content: Vec2,
+        /// When to show the horizontal and the vertical bar.
+        bars: [Bars; 2],
+    },
+    /// Show the menu bar. Answer: [`Answer::Chosen`].
+    #[serde(borrow)]
+    MenuBar(Vec<Menu<'a>>),
+
+    /// Take a key from the input if it was pressed. Answer: [`Answer::Flag`].
+    Pressed(Modifiers, Key),
+    /// Get everything that came from the keyboard. Answer: [`Answer::Events`].
+    Events,
+    /// Put a text on the clipboard. Answer: [`Answer::Done`].
+    Copy(&'a str),
+    /// Draw again after some seconds at the latest. Answer: [`Answer::Done`].
+    RepaintAfter(f32),
+    /// Get date and time. Answer: [`Answer::Time`].
+    Time,
+    /// Get an unpredictable number. Answer: [`Answer::Seed`].
+    Seed,
+    /// Get name and version of the desktop. Answer: [`Answer::Text`].
+    Version,
+    /// List the files with an extension. Answer: [`Answer::Files`].
+    ListFiles(&'a str),
+    /// Read a file. Answer: [`Answer::File`].
+    ReadFile(&'a str),
+    /// Write a file. Answer: [`Answer::Written`].
+    WriteFile {
+        /// Name of the file.
+        name: &'a str,
+        /// Its new contents.
+        text: &'a str,
+    },
+}
+
+/// What a [`Request`] results in.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Answer {
+    /// There is nothing to tell.
+    Done,
+    /// Yes or no.
+    Flag(bool),
+    /// A width in pixels.
+    Width(f32),
+    /// What the pointer does.
+    Interaction(Interaction),
+    /// A text, if there is one.
+    Text(Option<String>),
+    /// What happened to a text editor.
+    TextArea {
+        /// The new text, if it was changed.
+        text: Option<String>,
+        /// The selected characters, or twice the position of the cursor.
+        selection: [usize; 2],
+    },
+    /// The clicked line of a list.
+    Picked(Option<Picked>),
+    /// The visible part of scrolled contents.
+    View(View),
+    /// Indices of the chosen menu and entry.
+    Chosen(Option<(usize, usize)>),
+    /// What came from the keyboard.
+    Events(Vec<Event>),
+    /// Date and time.
+    Time(LocalTime),
+    /// A random number.
+    Seed(u64),
+    /// Names of files, or the problem.
+    Files(Result<Vec<String>, String>),
+    /// The contents of a file if it exists, or the problem.
+    File(Result<Option<String>, String>),
+    /// Whether a file was written, or the problem.
+    Written(Result<(), String>),
+}
+
+/// A title in the menu bar with its drop-down.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Menu<'a> {
+    /// Text with an `&` before its mnemonic letter.
+    pub title: &'a str,
+    /// The drop-down, from top to bottom.
+    #[serde(borrow)]
+    pub entries: Vec<Entry<'a>>,
+}
+
+/// A line of a menu, or a separator if it has no label.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Entry<'a> {
+    /// Text with an `&` before its mnemonic letter.
+    pub label: &'a str,
+    /// Key combination shown at the right edge.
+    pub shortcut: &'a str,
+    /// Disabled entries are grey and do nothing.
+    pub enabled: bool,
+    /// Draws a check mark.
+    pub checked: bool,
+}
+
+/// A text editor with scroll bars. It has the keyboard while the window is active.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TextArea<'a> {
+    /// Identifies it.
+    pub id: u64,
+    /// Where it is.
+    pub rect: Rect,
+    /// The text.
+    pub text: &'a str,
+    /// Whether long lines are broken at the border.
+    pub wrap: bool,
+    /// Whether the text was replaced, so that cursor and undo history start over.
+    pub replaced: bool,
+    /// Something to do with the selection.
+    pub edit: Option<Edit>,
+    /// Characters to select and scroll to.
+    pub select: Option<[usize; 2]>,
+}
+
+/// What can be done with the selection of a [`TextArea`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Edit {
+    /// Take back the last change.
+    Undo,
+    /// Move the selection to the clipboard.
+    Cut,
+    /// Copy the selection to the clipboard.
+    Copy,
+    /// Insert the clipboard.
+    Paste,
+    /// Delete the selection, or the character behind the cursor.
+    Delete,
+    /// Select everything.
+    SelectAll,
+    /// Replace the selection by a text.
+    Insert(String),
+}
+
+/// When to show a scroll bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Bars {
+    /// The content does not scroll in this direction.
+    Never,
+    /// Only while the content does not fit.
+    Auto,
+    /// Even if there is nothing to scroll.
+    Always,
+}
+
+/// The clicked line of a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picked {
+    /// Its index.
+    pub index: usize,
+    /// Whether it was a double click, which also confirms a dialog.
+    pub confirmed: bool,
+}
+
+/// Scrolled contents.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    /// The part of the window in which they are visible.
+    pub visible: Rect,
+    /// Where their top left corner is, which may be outside of `visible`.
+    pub origin: Pos2,
+}
+
+/// Date and time where the user is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTime {
+    /// Year.
+    pub year: i16,
+    /// Month, from 1 to 12.
+    pub month: u8,
+    /// Day, from 1 to 31.
+    pub day: u8,
+    /// Hour, from 0 to 23.
+    pub hour: u8,
+    /// Minute, from 0 to 59.
+    pub minute: u8,
+    /// Second, from 0 to 59.
+    pub second: u8,
+    /// Millisecond, from 0 to 999.
+    pub millisecond: u16,
+}
+
+impl LocalTime {
+    /// The date as `2026-12-31`.
+    #[must_use]
+    pub fn date(&self) -> String {
+        format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
+    }
+
+    /// The time as `23:59`.
+    #[must_use]
+    pub fn minutes(&self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    /// The time as `23:59:59`.
+    #[must_use]
+    pub fn seconds(&self) -> String {
+        format!("{}:{:02}", self.minutes(), self.second)
+    }
+}

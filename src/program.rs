@@ -4,20 +4,18 @@ use eframe::egui::{Ui, Vec2};
 
 use retroui_wm::WindowId;
 
-use crate::icons::Icon;
-
-pub use retroui_wm::{Border, Layout};
+pub use retroui_app::{Border, Closing, Image, Layout, Reply};
 
 /// Something that lives in a window.
 ///
-/// To add a program, implement this trait and list it in
-/// [`ACCESSORIES`](crate::programs::ACCESSORIES).
+/// This is for parts of the desktop, which need egui or know of other windows. Programs are an
+/// [`Application`](retroui_app::Application) and run as [`Hosted`](crate::hosted::Hosted).
 pub trait Program {
     /// Text of the title bar and of the minimized icon.
     fn title(&self) -> String;
 
     /// Icon shown while minimized.
-    fn icon(&self) -> Icon;
+    fn icon(&self) -> Image;
 
     /// Size and border of the window. Read once, when the window opens.
     fn layout(&self) -> Layout;
@@ -28,41 +26,16 @@ pub trait Program {
     /// Receives the answer of a dialog this program opened with [`Shell::ask`].
     fn on_reply(&mut self, _reply: Reply, _shell: &mut Shell) {}
 
+    /// Whether the window may be removed against the will of the program, because nobody knows
+    /// what it does.
+    fn can_be_forced(&self) -> bool {
+        false
+    }
+
     /// Decides what happens when the user closes the window.
     fn on_close(&mut self, _shell: &mut Shell) -> Closing {
         Closing::Close
     }
-}
-
-/// Answer of a program to a request to close its window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Closing {
-    /// Remove the window and drop the program.
-    Close,
-    /// Shrink to an icon instead, like program groups do.
-    Minimize,
-    /// Leave the window alone, for example because a dialog asks first.
-    Keep,
-}
-
-/// The answer of a dialog to the program that opened it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reply {
-    /// Cancelled, or closed after it only showed something.
-    Dismissed,
-    /// Yes or OK.
-    Yes,
-    /// No.
-    No,
-    /// The name of the chosen file.
-    File(String),
-    /// What the user typed.
-    Text {
-        /// The text.
-        text: String,
-        /// The state of the check box, or `false` if there is none.
-        checked: bool,
-    },
 }
 
 /// An open window as listed by the Task List.
@@ -93,6 +66,8 @@ pub enum Command {
     SwitchTo(WindowId),
     /// Ask the window to close, see [`Program::on_close`].
     Close(WindowId),
+    /// The same, but the second time in a row a loaded program cannot refuse any more.
+    End(WindowId),
     /// Remove the window without asking, because its program is done.
     Dismiss(WindowId),
     /// Shrink the window to an icon.

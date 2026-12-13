@@ -3,17 +3,16 @@
 mod scroll;
 
 use eframe::egui::{
-    Align, Align2, Frame, Id, Key, Margin, Modifiers, Rect, Response, Sense, TextEdit, Ui,
-    WidgetInfo, accesskit::Role, text::CCursor, text_edit::TextEditState,
+    Align, Align2, AsIdSalt, Frame, Id, Key, Margin, Modifiers, Rect, Response, Sense, TextEdit,
+    Ui, WidgetInfo, accesskit::Role, text::CCursor, text_edit::TextEditState,
     text_selection::CCursorRange, vec2,
 };
 
+use retroui_app::{Bars, LINE, Picked};
+
 use crate::theme;
 
-pub use scroll::{Bars, scroll_view};
-
-/// Height of a line in a list.
-pub const LINE: f32 = 17.0;
+pub use scroll::scroll_view;
 
 /// A text field for one line. It takes the keyboard while `active`.
 ///
@@ -42,18 +41,10 @@ pub fn text_field(ui: &mut Ui, id: Id, rect: Rect, text: &mut String, active: bo
     )
 }
 
-/// What happened to a [`list_box`].
-pub struct Picked {
-    /// The line that was clicked.
-    pub index: usize,
-    /// Whether it was a double click, which also confirms the dialog.
-    pub confirmed: bool,
-}
-
 /// A white box with lines of text, one of which can be `selected`.
 pub fn list_box<'a>(
     ui: &mut Ui,
-    salt: &str,
+    salt: impl AsIdSalt + Copy,
     rect: Rect,
     lines: impl ExactSizeIterator<Item = &'a str>,
     selected: Option<usize>,
@@ -96,6 +87,36 @@ pub fn list_box<'a>(
     );
 
     picked
+}
+
+/// A box to check with a label. Returns what happens to it, but does not change `checked`.
+pub fn check_box(ui: &Ui, id: Id, rect: Rect, label: &str, checked: bool) -> Response {
+    let response = ui.interact(rect, id, Sense::CLICK);
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, checked, label));
+
+    let square = Rect::from_min_size(rect.min + vec2(0.0, 2.0), vec2(13.0, 13.0));
+    theme::field(ui.painter(), square);
+
+    // The check mark of 3.1 is a cross.
+    if checked {
+        let cross = square.shrink(1.0);
+        for step in (0..11u8).map(f32::from) {
+            for x in [step, 10.0 - step] {
+                let pixel = Rect::from_min_size(cross.min + vec2(x, step), vec2(1.0, 1.0));
+                theme::fill(ui.painter(), pixel, theme::BLACK);
+            }
+        }
+    }
+
+    ui.painter().text(
+        rect.min + vec2(19.0, 0.0),
+        Align2::LEFT_TOP,
+        label,
+        theme::system_font(),
+        theme::BLACK,
+    );
+
+    response
 }
 
 /// Draws one line of a list.

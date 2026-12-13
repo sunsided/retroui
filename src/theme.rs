@@ -16,12 +16,6 @@ pub const FACE: Color32 = Color32::from_rgb(0xC0, 0xC0, 0xC0);
 pub const SHADOW: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
 /// The active title bar and every selection.
 pub const NAVY: Color32 = Color32::from_rgb(0x00, 0x00, 0x80);
-/// Accent of the analog clock.
-pub const TEAL: Color32 = Color32::from_rgb(0x00, 0x80, 0x80);
-/// Operators on the calculator.
-pub const RED: Color32 = Color32::from_rgb(0xFF, 0x00, 0x00);
-/// Digits on the calculator.
-pub const BLUE: Color32 = Color32::from_rgb(0x00, 0x00, 0xFF);
 /// Text and outlines.
 pub const BLACK: Color32 = Color32::BLACK;
 /// Window backgrounds and highlights.

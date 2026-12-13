@@ -1,21 +1,15 @@
 //! Random numbers for games. Not suitable for anything that must not be guessed.
 
-use jiff::Timestamp;
-
 /// A generator of the `SplitMix64` family.
 #[derive(Clone, Debug)]
 pub struct Random(u64);
 
 impl Random {
-    /// A generator that always yields the same sequence for the same `seed`.
+    /// A generator that always yields the same sequence for the same `seed`. To start differently
+    /// every time, use [`System::seed`](crate::System::seed).
+    #[must_use]
     pub const fn new(seed: u64) -> Self {
         Self(seed)
-    }
-
-    /// A generator that starts differently every time.
-    pub fn from_clock() -> Self {
-        // The lowest bits change fastest; the sign and the seconds do not matter.
-        Self::new(Timestamp::now().as_microsecond().unsigned_abs())
     }
 
     /// The next 64 random bits.

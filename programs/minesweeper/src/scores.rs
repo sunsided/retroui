@@ -2,8 +2,9 @@
 
 use std::fmt::Write as _;
 
+use retroui_app::System;
+
 use super::field::Level;
-use crate::storage;
 
 /// Name of the file.
 const FILE: &str = "winmine.ini";
@@ -37,16 +38,16 @@ impl Scores {
     ///
     /// # Errors
     /// Describes the problem if there is a file that cannot be read.
-    pub fn load() -> Result<Self, String> {
-        Ok(Self::decode(&storage::read(FILE)?.unwrap_or_default()))
+    pub fn load(system: &mut System) -> Result<Self, String> {
+        Ok(Self::decode(&system.read_file(FILE)?.unwrap_or_default()))
     }
 
     /// Writes the file.
     ///
     /// # Errors
     /// Describes the problem if that fails.
-    pub fn save(&self) -> Result<(), String> {
-        storage::write(FILE, &self.encode())
+    pub fn save(&self, system: &mut System) -> Result<(), String> {
+        system.write_file(FILE, &self.encode())
     }
 
     /// The best time of a level.

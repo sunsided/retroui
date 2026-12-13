@@ -4,27 +4,20 @@ mod cards;
 mod cascade;
 mod game;
 
-use eframe::egui::{
-    Color32, Key, Modifiers, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, WidgetInfo,
-    accesskit::Role, vec2,
+use retroui_app::{
+    Application, Area, Border, Color, Drag, Entry, Image, Interaction, Key, Layout, Menu,
+    Modifiers, Pos2, Random, Rect, Reply, Role, Sense, System, Ui, Vec2, dialogs::MessageBox, vec2,
 };
 
 use cascade::Cascade;
 use game::{Card, Source, Suit, Table, Target};
 
-use super::MessageBox;
-use crate::{
-    icons::Icon,
-    menu::{self, Entry, Menu},
-    program::{Border, Command, Layout, Program, Reply, Shell},
-    random::Random,
-    sprite, theme,
-};
+use crate::icons;
 
 /// The table.
-const GREEN: Color32 = Color32::from_rgb(0x00, 0x80, 0x00);
+const GREEN: Color = Color::rgb(0x00, 0x80, 0x00);
 /// Symbols on the table.
-const LIGHT_GREEN: Color32 = Color32::from_rgb(0x00, 0xFF, 0x00);
+const LIGHT_GREEN: Color = Color::rgb(0x00, 0xFF, 0x00);
 /// Space around the cards.
 const MARGIN: f32 = 11.0;
 /// Visible part of covered cards that are face down.
@@ -52,7 +45,7 @@ enum Action {
 }
 
 /// Cards that follow the pointer.
-struct Drag {
+struct Held {
     /// Where they come from.
     source: Source,
     /// Distance from the corner of the first card to the pointer.
@@ -68,7 +61,7 @@ pub struct Solitaire {
     /// How many cards are turned over at once.
     draw: usize,
     /// The cards that are being moved.
-    drag: Option<Drag>,
+    drag: Option<Held>,
     /// The animation after winning.
     cascade: Option<Cascade>,
     /// Whether the player was asked to deal again.
@@ -77,9 +70,10 @@ pub struct Solitaire {
     random: Random,
 }
 
-impl Default for Solitaire {
-    fn default() -> Self {
-        let mut random = Random::from_clock();
+impl Solitaire {
+    /// A new game. The cards are shuffled depending on `seed`.
+    pub fn new(seed: u64) -> Self {
+        let mut random = Random::new(seed);
 
         Self {
             table: Table::deal(&mut random),
@@ -221,20 +215,18 @@ impl Solitaire {
     }
 
     /// The menu action of a shortcut that was just pressed.
-    fn shortcut(ui: &Ui) -> Option<Action> {
-        ui.input_mut(|input| {
-            if input.consume_key(Modifiers::NONE, Key::F2) {
-                Some(Action::Deal)
-            } else if input.consume_key(Modifiers::COMMAND, Key::Z) {
-                Some(Action::Undo)
-            } else {
-                None
-            }
-        })
+    fn shortcut(ui: &mut Ui) -> Option<Action> {
+        if ui.pressed(Modifiers::NONE, Key::Function(2)) {
+            Some(Action::Deal)
+        } else if ui.pressed(Modifiers::COMMAND, Key::Char('Z')) {
+            Some(Action::Undo)
+        } else {
+            None
+        }
     }
 
     /// Carries out a menu action.
-    fn run(&mut self, action: Action, shell: &mut Shell) {
+    fn run(&mut self, action: Action, system: &mut System) {
         match action {
             Action::Deal => self.deal(),
             Action::Undo => {
@@ -246,8 +238,8 @@ impl Solitaire {
                 }
             }
             Action::Draw(count) => self.draw = count,
-            Action::Exit => shell.send(Command::Dismiss(shell.window)),
-            Action::About => shell.ask(MessageBox::about("Solitaire")),
+            Action::Exit => system.close(),
+            Action::About => system.about("Solitaire"),
         }
     }
 
@@ -269,19 +261,18 @@ impl Solitaire {
     }
 
     /// Draws cards, plays cards home by double click, and moves them by dragging.
-    fn handle_pointer(&mut self, ui: &Ui, response: &Response, places: Places) {
-        let (origin, pointer) =
-            ui.input(|input| (input.pointer.press_origin(), input.pointer.interact_pos()));
+    fn handle_pointer(&mut self, ui: &Ui, interaction: Interaction, places: Places) {
+        let pointer = ui.pointer();
 
-        if response.clicked()
-            && let Some(pointer) = response.interact_pointer_pos()
+        if interaction.clicked()
+            && let Some(pointer) = interaction.position
         {
             let source = places.source_at(&self.table, pointer);
             let count = self.draw;
 
             if places.top(0).contains(pointer) && source.is_none() {
                 self.attempt(|table| table.draw(count));
-            } else if response.double_clicked()
+            } else if interaction.double_clicked()
                 && let Some((source, _)) = source
                 && !matches!(source, Source::Foundation(_))
             {
@@ -289,20 +280,20 @@ impl Solitaire {
             }
         }
 
-        if response.drag_started()
-            && let Some(origin) = origin
+        if interaction.drag == Drag::Started
+            && let Some(origin) = pointer.origin
         {
             self.drag = places
                 .source_at(&self.table, origin)
-                .map(|(source, place)| Drag {
+                .map(|(source, place)| Held {
                     source,
                     grip: origin - place.min,
                 });
         }
 
-        if response.drag_stopped()
+        if interaction.drag == Drag::Stopped
             && let Some(drag) = self.drag.take()
-            && let Some(pointer) = pointer
+            && let Some(pointer) = pointer.position
         {
             let dropped = Rect::from_min_size(pointer - drag.grip, cards::SIZE);
             self.attempt(|table| drop_cards(table, drag.source, dropped, places));
@@ -310,24 +301,24 @@ impl Solitaire {
     }
 
     /// Draws all piles and the cards that are being dragged.
-    fn paint(&self, painter: &Painter, places: Places, mouse: Option<Pos2>) {
+    fn paint(&self, ui: &mut Ui, places: Places, mouse: Option<Pos2>) {
         let table = &self.table;
         let dragged = self.drag.as_ref().map(|drag| drag.source);
 
         if table.stock.is_empty() {
-            paint_empty_stock(painter, places.top(0));
+            paint_empty_stock(ui, places.top(0));
         } else {
-            paint_card(painter, places.top(0), None);
+            paint_card(ui, places.top(0), None);
         }
 
-        self.paint_waste(painter, places, dragged == Some(Source::Waste));
+        self.paint_waste(ui, places, dragged == Some(Source::Waste));
 
         for (index, pile) in table.foundations.iter().enumerate() {
             let taken = usize::from(dragged == Some(Source::Foundation(index)));
             let place = places.foundation(index);
             match pile.len().checked_sub(1 + taken) {
-                Some(top) => paint_card(painter, place, Some(pile[top])),
-                None => theme::outline(painter, place, theme::BLACK),
+                Some(top) => paint_card(ui, place, Some(pile[top])),
+                None => ui.outline(place, Color::BLACK),
             }
         }
 
@@ -339,42 +330,42 @@ impl Solitaire {
             };
 
             for place in hidden {
-                paint_card(painter, place, None);
+                paint_card(ui, place, None);
             }
 
             for (card, place) in column.shown.iter().zip(shown).take(left) {
-                paint_card(painter, place, Some(*card));
+                paint_card(ui, place, Some(*card));
             }
         }
 
         if let (Some(drag), Some(mouse)) = (&self.drag, mouse) {
             let mut place = Rect::from_min_size((mouse - drag.grip).round(), cards::SIZE);
             for card in table.cards(drag.source) {
-                paint_card(painter, place, Some(*card));
+                paint_card(ui, place, Some(*card));
                 place = place.translate(vec2(0.0, SHOWN_STEP));
             }
         }
     }
 
     /// Draws the fanned cards of the waste, without the top one if that is `taken`.
-    fn paint_waste(&self, painter: &Painter, places: Places, taken: bool) {
+    fn paint_waste(&self, ui: &mut Ui, places: Places, taken: bool) {
         let waste = &self.table.waste;
         let fanned = self.table.fanned.min(waste.len());
         let first = waste.len() - fanned;
 
         // Below the only fanned card there may be another one to uncover.
         if taken && fanned == 1 && first > 0 {
-            paint_card(painter, places.waste(1), Some(waste[first - 1]));
+            paint_card(ui, places.waste(1), Some(waste[first - 1]));
         }
 
         for index in 0..fanned - usize::from(taken && fanned > 0) {
-            paint_card(painter, places.waste(index + 1), Some(waste[first + index]));
+            paint_card(ui, places.waste(index + 1), Some(waste[first + index]));
         }
     }
 
     /// Starts the animation once all cards are home, and asks for another game after it.
-    fn show_cascade(&mut self, ui: &Ui, response: &Response, places: Places, shell: &mut Shell) {
-        let now = ui.input(|input| input.time);
+    fn show_cascade(&mut self, ui: &mut Ui, interaction: Interaction, places: Places) {
+        let now = ui.now();
         let table = places.table;
 
         let cascade = self.cascade.get_or_insert_with(|| {
@@ -385,17 +376,17 @@ impl Solitaire {
                 .filter_map(|pile| Some(pile.first()?.suit))
                 .collect();
             let place = |i: usize| (places.foundation(i).min - table.min).to_pos2();
-            Cascade::new([0, 1, 2, 3].map(|i| (suits[i], place(i))), now)
+            Cascade::new([0, 1, 2, 3].map(|i| (suits[i], place(i))), now, ui.seed())
         });
 
         let running = !self.asking && cascade.advance(now, table.size());
-        cascade.paint(&ui.painter_at(table), table.min);
+        cascade.paint(ui, table.min);
 
-        if running && !response.clicked() {
-            ui.ctx().request_repaint();
+        if running && !interaction.clicked() {
+            ui.repaint_after(0.0);
         } else if !self.asking {
             self.asking = true;
-            shell.ask(MessageBox::confirm(
+            ui.open(MessageBox::confirm(
                 "Solitaire",
                 &["You have won!".into(), "Deal again?".into()],
             ));
@@ -420,24 +411,23 @@ fn drop_cards(table: &mut Table, source: Source, dropped: Rect, places: Places) 
 }
 
 /// Draws a card, or its back for `None`.
-fn paint_card(painter: &Painter, place: Rect, card: Option<Card>) {
-    let texture = cards::texture(painter.ctx(), card);
-    sprite::paint_texture(painter, &texture, place.min);
+fn paint_card(ui: &mut Ui, place: Rect, card: Option<Card>) {
+    cards::paint(ui, card, &[place.min]);
 }
 
 /// Draws the circle that means: click to turn over the waste.
-fn paint_empty_stock(painter: &Painter, place: Rect) {
-    theme::outline(painter, place, theme::BLACK);
-    painter.circle_stroke(place.center(), 20.0, Stroke::new(5.0, LIGHT_GREEN));
+fn paint_empty_stock(ui: &mut Ui, place: Rect) {
+    ui.outline(place, Color::BLACK);
+    ui.circle(place.center(), 20.0, 5.0, LIGHT_GREEN);
 }
 
-impl Program for Solitaire {
+impl Application for Solitaire {
     fn title(&self) -> String {
         "Solitaire".into()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::Solitaire
+    fn icon(&self) -> Image {
+        icons::SOLITAIRE
     }
 
     fn layout(&self) -> Layout {
@@ -448,44 +438,34 @@ impl Program for Solitaire {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, shell: &mut Shell) {
-        let client = ui.max_rect();
-        let bar = client.with_max_y(client.top() + menu::HEIGHT);
-        let mut action = menu::bar(ui, bar, &self.menus(), shell.active);
+    fn ui(&mut self, ui: &mut Ui) {
+        let (table, action) = ui.menu_bar(&self.menus());
 
-        if shell.active {
-            action = action.or_else(|| Self::shortcut(ui));
+        if let Some(action) = action.or_else(|| Self::shortcut(ui)) {
+            self.run(action, ui);
         }
 
-        if let Some(action) = action {
-            self.run(action, shell);
-        }
-
-        let table = client.with_min_y(bar.bottom() + 1.0);
-        let painter = ui.painter_at(table);
-        theme::fill(&painter, table, GREEN);
+        ui.clip(Some(table));
+        ui.fill(table, GREEN);
 
         let places = Places::new(table);
-        let id = ui.scope_id().with("table");
-        let response = ui.interact(table, id, Sense::CLICK | Sense::DRAG);
-        response.widget_info(|| WidgetInfo::labeled(Role::Group, true, "Card table"));
+        let area = Area::new("table", table, Role::Group, "Card table").sense(Sense::ClickAndDrag);
+        let interaction = ui.area(area);
 
         if self.table.is_won() {
-            self.show_cascade(ui, &response, places, shell);
+            self.show_cascade(ui, interaction, places);
             return;
         }
 
-        self.handle_pointer(ui, &response, places);
-
-        let mouse = ui.input(|input| input.pointer.interact_pos());
-        self.paint(&painter, places, mouse);
+        self.handle_pointer(ui, interaction, places);
+        self.paint(ui, places, ui.pointer().position);
 
         if self.table.is_won() {
-            ui.ctx().request_repaint();
+            ui.repaint_after(0.0);
         }
     }
 
-    fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {
+    fn on_reply(&mut self, reply: Reply, system: &mut System) {
         if !std::mem::take(&mut self.asking) {
             return;
         }
@@ -493,14 +473,15 @@ impl Program for Solitaire {
         if reply == Reply::Yes {
             self.deal();
         } else {
-            shell.send(Command::Dismiss(shell.window));
+            system.close();
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::pos2;
+    use eframe::egui::{Key, Modifiers};
+    use retroui_app::pos2;
 
     use super::*;
     use crate::tests;
@@ -511,7 +492,7 @@ mod tests {
         let card = |rank, suit| Card { rank, suit };
         let mut game = Solitaire {
             draw: 1,
-            ..Solitaire::default()
+            ..Solitaire::new(1)
         };
         game.table = Table {
             stock: vec![card(1, Suit::Hearts)],
@@ -548,7 +529,7 @@ mod tests {
     fn winning() {
         let mut game = Solitaire {
             table: Table::default(),
-            ..Solitaire::default()
+            ..Solitaire::new(1)
         };
         for (pile, suit) in game.table.foundations.iter_mut().zip(Suit::ALL) {
             pile.extend((1..=13).map(|rank| Card { rank, suit }));

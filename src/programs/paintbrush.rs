@@ -6,25 +6,16 @@
 
 mod picture;
 
-use eframe::egui::{
-    ColorImage, CursorIcon, Key, Modifiers, PointerButton, Pos2, Rect, Response, Sense,
-    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, accesskit::Role, pos2, vec2,
-};
-
-use picture::{BLACK, Color, Picture, Point, WHITE};
-
-use super::{
-    MessageBox,
+use retroui_app::{
+    Application, Area, Bars, Border, Closing, Color, Cursor, Entry, Image, Interaction, Key,
+    Layout, Menu, Modifiers, Pos2, Random, Rect, Reply, Role, Sense, System, Ui, Vec2,
     document::{self, Content, Document},
+    pos2, vec2,
 };
-use crate::{
-    controls::{Bars, scroll_view},
-    icons::Icon,
-    menu::{self, Entry, Menu},
-    program::{Border, Closing, Layout, Program, Reply, Shell},
-    random::Random,
-    sprite, theme,
-};
+
+use picture::{BLACK, Picture, Point, WHITE};
+
+use crate::icons;
 
 /// Width and height of a new picture.
 const PICTURE: (i32, i32) = (480, 300);
@@ -64,56 +55,56 @@ enum Tool {
 
 impl Tool {
     /// All tools with their names and symbols.
-    const ALL: [(Self, &'static str, &'static str); 10] = [
+    const ALL: [(Self, &'static str, Image); 10] = [
         (
             Self::Airbrush,
             "Airbrush",
-            include_str!("../../assets/sprites/tool_airbrush.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_airbrush.txt")),
         ),
         (
             Self::Roller,
             "Paint Roller",
-            include_str!("../../assets/sprites/tool_roller.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_roller.txt")),
         ),
         (
             Self::Brush,
             "Brush",
-            include_str!("../../assets/sprites/tool_brush.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_brush.txt")),
         ),
         (
             Self::Line,
             "Line",
-            include_str!("../../assets/sprites/tool_line.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_line.txt")),
         ),
         (
             Self::ColorEraser,
             "Color Eraser",
-            include_str!("../../assets/sprites/tool_color_eraser.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_color_eraser.txt")),
         ),
         (
             Self::Eraser,
             "Eraser",
-            include_str!("../../assets/sprites/tool_eraser.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_eraser.txt")),
         ),
         (
             Self::Rectangle,
             "Box",
-            include_str!("../../assets/sprites/tool_box.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_box.txt")),
         ),
         (
             Self::FilledRectangle,
             "Filled Box",
-            include_str!("../../assets/sprites/tool_filled_box.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_filled_box.txt")),
         ),
         (
             Self::Ellipse,
             "Ellipse",
-            include_str!("../../assets/sprites/tool_ellipse.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_ellipse.txt")),
         ),
         (
             Self::FilledEllipse,
             "Filled Ellipse",
-            include_str!("../../assets/sprites/tool_filled_ellipse.txt"),
+            Image::new(include_str!("../../assets/sprites/tool_filled_ellipse.txt")),
         ),
     ];
 }
@@ -199,34 +190,32 @@ pub struct Paintbrush {
     canvas: Canvas,
     /// The file.
     document: Document,
-    /// The picture on the graphics card.
-    texture: Option<TextureHandle>,
     /// The selected tool.
     tool: Tool,
     /// Width of lines.
     size: i32,
     /// The colour to draw with.
-    foreground: Color,
+    foreground: picture::Color,
     /// The colour to erase with.
-    background: Color,
+    background: picture::Color,
     /// The current stroke.
     stroke: Option<Stroke>,
     /// Sprays.
     random: Random,
 }
 
-impl Default for Paintbrush {
-    fn default() -> Self {
+impl Paintbrush {
+    /// An empty picture. The airbrush depends on `seed`.
+    pub fn new(seed: u64) -> Self {
         Self {
             canvas: Canvas::default(),
             document: Document::default(),
-            texture: None,
             tool: Tool::Brush,
             size: 2,
             foreground: BLACK,
             background: WHITE,
             stroke: None,
-            random: Random::from_clock(),
+            random: Random::new(seed),
         }
     }
 }
@@ -255,31 +244,29 @@ impl Paintbrush {
     }
 
     /// The menu action of a shortcut that was just pressed.
-    fn shortcut(ui: &Ui) -> Option<Action> {
-        ui.input_mut(|input| {
-            if input.consume_key(Modifiers::COMMAND, Key::S) {
-                Some(Action::File(document::Action::Save))
-            } else if input.consume_key(Modifiers::COMMAND, Key::Z) {
-                Some(Action::Undo)
-            } else {
-                None
-            }
-        })
+    fn shortcut(ui: &mut Ui) -> Option<Action> {
+        if ui.pressed(Modifiers::COMMAND, Key::Char('S')) {
+            Some(Action::File(document::Action::Save))
+        } else if ui.pressed(Modifiers::COMMAND, Key::Char('Z')) {
+            Some(Action::Undo)
+        } else {
+            None
+        }
     }
 
     /// Carries out a menu action.
-    fn run(&mut self, action: Action, shell: &mut Shell) {
+    fn run(&mut self, action: Action, system: &mut System) {
         self.end_stroke();
 
         match action {
-            Action::File(action) => self.document.run(action, &mut self.canvas, shell),
+            Action::File(action) => self.document.run(action, &mut self.canvas, system),
             Action::Undo => {
                 if let Some(undo) = &mut self.canvas.undo {
                     std::mem::swap(undo, &mut self.canvas.current);
                     self.canvas.outdated = true;
                 }
             }
-            Action::About => shell.ask(MessageBox::about("Paintbrush")),
+            Action::About => system.about("Paintbrush"),
         }
     }
 
@@ -293,51 +280,49 @@ impl Paintbrush {
     }
 
     /// Draws the tool box and selects the tool that is clicked.
-    fn show_tools(&mut self, ui: &Ui, origin: Pos2) {
+    fn show_tools(&mut self, ui: &mut Ui, origin: Pos2) {
         for (index, (tool, name, symbol)) in Tool::ALL.into_iter().enumerate() {
             let cell = vec2(small(index % 2), small(index / 2)) * TOOL;
             let rect = Rect::from_min_size(origin + cell, TOOL);
-            let response = ui.interact(rect, ui.scope_id().with(name), Sense::CLICK);
             let selected = self.tool == tool;
-            response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, name));
+            let area = Area::button(name, rect, name).selected(selected);
+            let clicked = ui.area(area).clicked();
 
-            theme::fill(ui.painter(), rect, theme::BLACK);
+            ui.fill(rect, Color::BLACK);
             let face = Rect::from_min_max(rect.min, rect.max - vec2(1.0, 1.0));
-            theme::bevel(ui.painter(), face, 1, selected);
+            ui.bevel(face, 1, selected);
             if selected {
-                theme::fill(ui.painter(), face.shrink(1.0), theme::WHITE);
+                ui.fill(face.shrink(1.0), Color::WHITE);
             }
-            sprite::paint_centered(ui.painter(), name, symbol, face.center());
+            ui.centered_image(&symbol, face.center());
 
-            if response.clicked() {
+            if clicked {
                 self.tool = tool;
             }
         }
     }
 
     /// Draws the list of line widths and selects the one that is clicked.
-    fn show_sizes(&mut self, ui: &Ui, origin: Pos2) {
+    fn show_sizes(&mut self, ui: &mut Ui, origin: Pos2) {
         let size = vec2(2.0 * TOOL.x, SIZE_LINE * small(SIZES.len()) + 4.0);
         let list = Rect::from_min_size(origin, size);
-        theme::field(ui.painter(), list);
+        ui.field(list);
 
         for (index, width) in SIZES.into_iter().enumerate() {
             let line = Rect::from_min_size(
                 list.min + vec2(1.0, 2.0 + SIZE_LINE * small(index)),
                 vec2(list.width() - 2.0, SIZE_LINE),
             );
-            let response = ui.interact(line, ui.scope_id().with(("size", width)), Sense::CLICK);
             let selected = self.size == width;
-            response.widget_info(|| {
-                let label = format!("Line width {width}");
-                WidgetInfo::selected(Role::ListItem, true, selected, label)
-            });
+            let label = format!("Line width {width}");
+            let area = Area::new(("size", width), line, Role::ListItem, &label).selected(selected);
+            let clicked = ui.area(area).clicked();
 
             let color = if selected {
-                theme::fill(ui.painter(), line, theme::NAVY);
-                theme::WHITE
+                ui.fill(line, Color::NAVY);
+                Color::WHITE
             } else {
-                theme::BLACK
+                Color::BLACK
             };
             let thickness = pixels(width);
             let top = (line.center().y - thickness / 2.0).round();
@@ -345,42 +330,40 @@ impl Paintbrush {
                 pos2(line.left() + 8.0, top),
                 vec2(line.width() - 16.0, thickness),
             );
-            theme::fill(ui.painter(), sample, color);
+            ui.fill(sample, color);
 
-            if response.clicked() {
+            if clicked {
                 self.size = width;
             }
         }
     }
 
     /// Draws the selected colours and the palette, and selects the colour that is clicked.
-    fn show_palette(&mut self, ui: &Ui, origin: Pos2) {
+    fn show_palette(&mut self, ui: &mut Ui, origin: Pos2) {
         let selected = Rect::from_min_size(origin, vec2(2.0 * TOOL.x, 2.0 * SWATCH));
-        let color = |color: Color| sprite::PALETTE[usize::from(color)];
-        theme::fill(ui.painter(), selected, color(self.background));
-        theme::outline(ui.painter(), selected, theme::BLACK);
+        let color = |color: picture::Color| Color::PALETTE[usize::from(color)];
+        ui.fill(selected, color(self.background));
+        ui.outline(selected, Color::BLACK);
         let inner = selected.shrink2(vec2(14.0, 8.0));
-        theme::fill(ui.painter(), inner, color(self.foreground));
-        theme::outline(ui.painter(), inner, theme::BLACK);
+        ui.fill(inner, color(self.foreground));
+        ui.outline(inner, Color::BLACK);
 
         for index in 0..16u8 {
             let cell = vec2(f32::from(index % 8), f32::from(index / 8)) * SWATCH;
             let corner = selected.right_top() + vec2(8.0, 0.0) + cell;
             let rect = Rect::from_min_size(corner, Vec2::splat(SWATCH));
-            let response = ui.interact(rect, ui.scope_id().with(("color", index)), Sense::CLICK);
-            response
-                .widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Color {index}")));
+            let label = format!("Color {index}");
+            let interaction = ui.area(Area::button(("color", index), rect, &label));
 
-            theme::fill(ui.painter(), rect, theme::BLACK);
-            theme::fill(
-                ui.painter(),
+            ui.fill(rect, Color::BLACK);
+            ui.fill(
                 Rect::from_min_max(rect.min + vec2(1.0, 1.0), rect.max),
                 color(index),
             );
 
-            if response.clicked() {
+            if interaction.clicked() {
                 self.foreground = index;
-            } else if response.secondary_clicked() {
+            } else if interaction.secondary_clicked {
                 self.background = index;
             }
         }
@@ -390,39 +373,37 @@ impl Paintbrush {
             pos2(selected.right() + 8.0, selected.top()),
             pos2(right + 1.0, selected.bottom() + 1.0),
         );
-        theme::outline(ui.painter(), frame, theme::BLACK);
+        ui.outline(frame, Color::BLACK);
     }
 
     /// Draws the picture with scroll bars and lets the tools work on it.
     fn show_picture(&mut self, ui: &mut Ui, rect: Rect) {
-        theme::fill(ui.painter(), rect, theme::SHADOW);
+        ui.fill(rect, Color::SHADOW);
 
-        scroll_view(ui, "picture", rect, [Bars::Always, Bars::Always], |ui| {
-            let size = vec2(
-                pixels(self.canvas.current.width),
-                pixels(self.canvas.current.height),
-            );
-            let (place, response) = ui.allocate_exact_size(size, Sense::CLICK | Sense::DRAG);
-            response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Picture"));
-            let response = response.on_hover_cursor(CursorIcon::Crosshair);
+        let picture = &self.canvas.current;
+        let size = vec2(pixels(picture.width), pixels(picture.height));
+        let view = ui.scroll("picture", rect, size, [Bars::Always, Bars::Always]);
+        let place = Rect::from_min_size(view.origin, size);
 
-            self.handle_pointer(ui, &response, place.min);
+        ui.clip(Some(view.visible));
+        let interaction = ui.area(
+            Area::new("canvas", place, Role::Canvas, "Picture")
+                .sense(Sense::ClickAndDrag)
+                .cursor(Cursor::Crosshair),
+        );
+        self.handle_pointer(ui, interaction, place.min);
 
-            let texture = self.update_texture(ui);
-            sprite::paint_texture(ui.painter(), &texture, place.min);
-        });
+        let pixels = || self.canvas.current.to_pixels();
+        if std::mem::take(&mut self.canvas.outdated) {
+            ui.replace_image("picture", &pixels());
+        }
+        ui.images("picture", &[place.min], pixels);
+        ui.clip(None);
     }
 
     /// Starts, continues and ends strokes.
-    fn handle_pointer(&mut self, ui: &Ui, response: &Response, origin: Pos2) {
-        let (held, pointer) = ui.input(|input| {
-            (
-                input.pointer.button_down(PointerButton::Primary),
-                input.pointer.interact_pos(),
-            )
-        });
-
-        let Some(pointer) = pointer.filter(|_| held) else {
+    fn handle_pointer(&mut self, ui: &mut Ui, interaction: Interaction, origin: Pos2) {
+        let Some(pointer) = ui.pointer().position.filter(|_| ui.pointer().held) else {
             self.end_stroke();
             return;
         };
@@ -431,8 +412,7 @@ impl Paintbrush {
         let is_new = self.stroke.is_none();
 
         if is_new {
-            let pressed = ui.input(|input| input.pointer.primary_pressed());
-            if !pressed || !response.is_pointer_button_down_on() {
+            if !ui.pointer().pressed || !interaction.held {
                 return;
             }
 
@@ -446,7 +426,7 @@ impl Paintbrush {
         self.apply(point, is_new);
 
         if self.tool == Tool::Airbrush {
-            ui.ctx().request_repaint();
+            ui.repaint_after(0.0);
         }
     }
 
@@ -498,33 +478,6 @@ impl Paintbrush {
             }
         }
     }
-
-    /// The texture with the current picture.
-    fn update_texture(&mut self, ui: &Ui) -> TextureHandle {
-        let canvas = &mut self.canvas;
-
-        if let Some(texture) = self.texture.as_ref().filter(|_| !canvas.outdated) {
-            return texture.clone();
-        }
-
-        canvas.outdated = false;
-        let picture = &canvas.current;
-        let size = [picture.width, picture.height].map(|side| usize::try_from(side).unwrap_or(0));
-        let colors = picture
-            .pixels
-            .iter()
-            .map(|color| sprite::PALETTE[usize::from(*color)])
-            .collect();
-        let image = ColorImage::new(size, colors);
-
-        let texture = self.texture.get_or_insert_with(|| {
-            ui.ctx()
-                .load_texture("picture", ColorImage::default(), TextureOptions::NEAREST)
-        });
-        texture.set(image, TextureOptions::NEAREST);
-
-        texture.clone()
-    }
 }
 
 /// Converts a small number of things.
@@ -548,13 +501,13 @@ fn to_pixel(distance: Vec2) -> Point {
     (round(distance.x), round(distance.y))
 }
 
-impl Program for Paintbrush {
+impl Application for Paintbrush {
     fn title(&self) -> String {
         self.document.title::<Canvas>()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::Paintbrush
+    fn icon(&self) -> Image {
+        icons::PAINTBRUSH
     }
 
     fn layout(&self) -> Layout {
@@ -565,21 +518,14 @@ impl Program for Paintbrush {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, shell: &mut Shell) {
-        let client = ui.max_rect();
-        let bar = client.with_max_y(client.top() + menu::HEIGHT);
-        let mut action = menu::bar(ui, bar, &self.menus(), shell.active);
+    fn ui(&mut self, ui: &mut Ui) {
+        let (body, action) = ui.menu_bar(&self.menus());
 
-        if shell.active {
-            action = action.or_else(|| Self::shortcut(ui));
+        if let Some(action) = action.or_else(|| Self::shortcut(ui)) {
+            self.run(action, ui);
         }
 
-        if let Some(action) = action {
-            self.run(action, shell);
-        }
-
-        let body = client.with_min_y(bar.bottom() + 1.0);
-        theme::fill(ui.painter(), body, theme::FACE);
+        ui.fill(body, Color::FACE);
 
         let tools = body.min + vec2(4.0, 4.0);
         self.show_tools(ui, tools);
@@ -591,32 +537,33 @@ impl Program for Paintbrush {
             pos2(tools.x + 2.0 * TOOL.x + 4.0, body.top()),
             pos2(body.right(), palette.y - 4.0),
         );
-        theme::fill(ui.painter(), picture, theme::BLACK);
+        ui.fill(picture, Color::BLACK);
         let picture =
             Rect::from_min_max(picture.min + vec2(1.0, 0.0), picture.max - vec2(0.0, 1.0));
-        let mut content = ui.new_child(UiBuilder::new().id_salt("canvas").max_rect(picture));
-        self.show_picture(&mut content, picture);
+        self.show_picture(ui, picture);
     }
 
-    fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {
-        self.document.on_reply(reply, &mut self.canvas, shell);
+    fn on_reply(&mut self, reply: Reply, system: &mut System) {
+        self.document.on_reply(reply, &mut self.canvas, system);
     }
 
-    fn on_close(&mut self, shell: &mut Shell) -> Closing {
+    fn on_close(&mut self, system: &mut System) -> Closing {
         self.end_stroke();
-        self.document.on_close(&mut self.canvas, shell)
+        self.document.on_close(&mut self.canvas, system)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use eframe::egui::{Key, Modifiers};
+
+    use super::{Content as _, PICTURE, Paintbrush, Picture, vec2};
     use crate::tests;
 
     /// A line follows the pointer until the button is released, and can be taken back.
     #[test]
     fn draws_by_pointer() {
-        let mut harness = tests::program(Paintbrush::default());
+        let mut harness = tests::program(Paintbrush::new(1));
         let line = tests::find(&harness, "Line").center();
         tests::click(&mut harness, line, 1);
         let thin = tests::find(&harness, "Line width 1").center();

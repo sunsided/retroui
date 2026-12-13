@@ -1,9 +1,9 @@
 //! The rules of Klondike.
 
-use crate::random::Random;
+use retroui_app::Random;
 
 /// The four suits. Clubs and spades are black.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Suit {
     /// ♣
     Clubs,
@@ -26,7 +26,7 @@ impl Suit {
 }
 
 /// A playing card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Card {
     /// From 1 for the ace to 13 for the king.
     pub rank: u8,

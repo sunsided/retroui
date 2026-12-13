@@ -1,12 +1,14 @@
 //! The desktop: the background, the top-level windows and the commands programs send.
 
+use std::{cell::RefCell, rc::Rc};
+
 use eframe::egui::{Key, Modifiers, Sense, Ui};
 
 use retroui_wm::{Window, WindowId};
 
 use crate::{
     frame::{self, Host, Windows},
-    menu,
+    loader, menu,
     program::{Border, Command, Program, Reply, Shell, Task},
     programs::{ProgramManager, TaskList},
     theme,
@@ -20,6 +22,10 @@ pub struct Desktop {
     program_manager: WindowId,
     /// Set while the session ends and the programs are asked to close one after the other.
     ending: Option<Ending>,
+    /// The program that was last ended in the Task List, and may have refused.
+    ended: Option<WindowId>,
+    /// Files that were dropped and wait to be started.
+    inbox: Inbox,
 }
 
 /// Progress of ending the session.
@@ -39,6 +45,8 @@ impl Desktop {
             windows,
             program_manager,
             ending: None,
+            ended: None,
+            inbox: Inbox::default(),
         }
     }
 
@@ -63,6 +71,11 @@ impl Desktop {
         let background = ui.interact(screen, ui.scope_id().with("desktop"), Sense::CLICK);
         if background.double_clicked() {
             shell.send(Command::ShowTaskList);
+        }
+
+        read_dropped(ui, &self.inbox);
+        for (name, bytes) in self.inbox.take() {
+            shell.send(loader::launch(&name, bytes));
         }
 
         self.handle_keys(ui, &mut shell);
@@ -167,12 +180,30 @@ impl Desktop {
                 shell.window = window;
                 frame::close(&mut self.windows, window, shell);
             }
+            Command::End(window) => self.end_task(window, shell),
             Command::Dismiss(window) => self.windows.remove(window),
             Command::Minimize(window) => self.windows.minimize(window),
             Command::Cascade => self.windows.cascade(),
             Command::Tile => self.windows.tile(),
             Command::ShowTaskList => self.launch(Box::new(TaskList::default())),
             Command::Exit => self.end(),
+        }
+    }
+
+    /// Asks a program to close. If it was asked before and cannot be trusted, it has to go.
+    fn end_task(&mut self, id: WindowId, shell: &mut Shell) {
+        let was_asked = self.ended.replace(id) == Some(id);
+        let window = self.windows.get_mut(id);
+
+        if !was_asked || !window.is_some_and(|window| window.content.can_be_forced()) {
+            self.execute(Command::Close(id), shell);
+            return;
+        }
+
+        let mut next = Some(id);
+        while let Some(window) = next {
+            next = self.windows.dialog_of(window);
+            self.windows.remove(window);
         }
     }
 
@@ -203,6 +234,30 @@ impl Desktop {
             self.windows.switch_to(id);
         } else {
             frame::open(&mut self.windows, program, None);
+        }
+    }
+}
+
+/// Contents of dropped files with their names. Browsers read files in the background.
+type Inbox = Rc<RefCell<Vec<(String, Result<Vec<u8>, String>)>>>;
+
+/// Reads the files that were just dropped on the desktop into `inbox`.
+fn read_dropped(ui: &Ui, inbox: &Inbox) {
+    for file in ui.input(|input| input.raw.dropped_files.clone()) {
+        let name = file.path().file_name().unwrap_or_default();
+        let name = name.to_string_lossy().into_owned();
+
+        #[cfg(not(target_arch = "wasm32"))]
+        inbox.borrow_mut().push((name, file.bytes()));
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (inbox, ctx) = (inbox.clone(), ui.ctx().clone());
+            wasm_bindgen_futures::spawn_local(async move {
+                let bytes = file.bytes_async().await;
+                inbox.borrow_mut().push((name, bytes));
+                ctx.request_repaint();
+            });
         }
     }
 }

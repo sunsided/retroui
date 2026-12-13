@@ -1,12 +1,11 @@
 //! The reward for winning: all cards jump off the table and leave trails.
 
-use eframe::egui::{Color32, Mesh, Painter, Pos2, Rect, Vec2, pos2, vec2};
+use retroui_app::{Pos2, Random, Ui, Vec2, vec2};
 
 use super::{
     cards,
     game::{Card, Suit},
 };
-use crate::random::Random;
 
 /// Steps of the animation per second.
 const RATE: f64 = 60.0;
@@ -41,7 +40,8 @@ pub struct Cascade {
 
 impl Cascade {
     /// Starts with complete foundations, given by suit and place, at the time `now`.
-    pub fn new(foundations: [(Suit, Pos2); 4], now: f64) -> Self {
+    /// The jumps depend on `seed`.
+    pub fn new(foundations: [(Suit, Pos2); 4], now: f64, seed: u64) -> Self {
         // The kings lie on top and jump first.
         let waiting = (1..=13)
             .flat_map(|rank| foundations.map(|(suit, place)| (Card { rank, suit }, place)))
@@ -52,7 +52,7 @@ impl Cascade {
             flight: None,
             trail: Vec::new(),
             next_step: now,
-            random: Random::from_clock(),
+            random: Random::new(seed),
         }
     }
 
@@ -105,28 +105,19 @@ impl Cascade {
     }
 
     /// Draws the waiting cards and the trails on a table whose corner is at `origin`.
-    pub fn paint(&self, painter: &Painter, origin: Pos2) {
+    pub fn paint(&self, ui: &mut Ui, origin: Pos2) {
         // Only the top card of each foundation is visible.
         let tops = &self.waiting[self.waiting.len().saturating_sub(4)..];
-        let all = tops.iter().chain(&self.trail);
-        let mut mesh = Mesh::default();
-        let mut last = None;
 
-        for (card, position) in all {
-            if last != Some(*card) {
-                painter.add(std::mem::take(&mut mesh));
-                mesh.texture_id = cards::texture(painter.ctx(), Some(*card)).id();
-                last = Some(*card);
+        for pile in [tops, &self.trail] {
+            for flight in pile.chunk_by(|(a, _), (b, _)| a == b) {
+                let corners: Vec<_> = flight
+                    .iter()
+                    .map(|(_, position)| origin + position.to_vec2())
+                    .collect();
+                cards::paint(ui, Some(flight[0].0), &corners);
             }
-
-            mesh.add_rect_with_uv(
-                Rect::from_min_size(origin + position.to_vec2(), cards::SIZE),
-                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
         }
-
-        painter.add(mesh);
     }
 }
 
@@ -141,13 +132,15 @@ fn launch(random: &mut Random) -> Vec2 {
 
 #[cfg(test)]
 mod tests {
+    use retroui_app::pos2;
+
     use super::*;
 
     /// All cards leave even a wide table, one after the other.
     #[test]
     fn cascade_ends() {
         let places = Suit::ALL.map(|suit| (suit, pos2(300.0, 10.0)));
-        let mut cascade = Cascade::new(places, 0.0);
+        let mut cascade = Cascade::new(places, 0.0, 1);
         let mut steps = 0;
 
         while cascade.step(vec2(1200.0, 600.0)) {

@@ -1,19 +1,21 @@
 //! Small dialogs with an icon, a few lines of text and up to three buttons.
 
-use eframe::egui::{Align2, Key, Modifiers, Rect, Ui, Vec2, pos2, vec2};
+use emath::{Vec2, vec2};
 
+use super::INFORMATION;
 use crate::{
-    icons::Icon,
-    program::{Border, Closing, Layout, Program, Reply, Shell},
-    theme,
+    Application, Border, Closing, Image, Key, Layout, Modifiers, Reply, System, TEXT_HEIGHT, Ui,
+    elements::{button, canvas, column, label, row, space},
 };
 
 /// Size of the push buttons.
 const BUTTON: Vec2 = vec2(80.0, 26.0);
 /// Space between the push buttons.
 const GAP: f32 = 12.0;
+/// Where the icon is.
+const ICON: Vec2 = vec2(16.0, 14.0);
 /// Where the text starts, right of the icon.
-const TEXT: Vec2 = vec2(64.0, 14.0);
+const TEXT: f32 = 64.0;
 
 /// Longest line of the message before it is wrapped, see [`columns`].
 const MAX_COLUMNS: u8 = 36;
@@ -58,6 +60,7 @@ pub struct MessageBox {
 
 impl MessageBox {
     /// Shows something. The answer is always [`Reply::Dismissed`].
+    #[must_use]
     pub fn inform(title: impl Into<String>, lines: &[String]) -> Self {
         Self {
             title: title.into(),
@@ -66,17 +69,8 @@ impl MessageBox {
         }
     }
 
-    /// Shows name and version of a program.
-    pub fn about(program: &str) -> Self {
-        let version = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
-
-        Self::inform(
-            format!("About {program}"),
-            &[program.into(), version.into()],
-        )
-    }
-
     /// Asks a question that is answered by OK or Cancel.
+    #[must_use]
     pub fn confirm(title: impl Into<String>, lines: &[String]) -> Self {
         Self {
             buttons: Buttons::OkCancel,
@@ -84,18 +78,8 @@ impl MessageBox {
         }
     }
 
-    /// Asks before ending the session.
-    pub fn exit() -> Self {
-        Self::confirm(
-            concat!("Exit ", env!("CARGO_PKG_NAME")),
-            &[
-                "This will end your".into(),
-                concat!(env!("CARGO_PKG_NAME"), " session.").into(),
-            ],
-        )
-    }
-
     /// Asks whether to save the changes to a document before they get lost.
+    #[must_use]
     pub fn save_changes(program: &str, document: &str) -> Self {
         Self {
             buttons: Buttons::YesNoCancel,
@@ -109,42 +93,24 @@ impl MessageBox {
         }
     }
 
-    /// Draws the buttons centred at the bottom of `client`. Returns the answer, if any.
-    fn show_buttons(&self, ui: &Ui, client: Rect) -> Option<Reply> {
-        let buttons = self.buttons.list();
-        let mut left = (client.center().x - buttons_width(buttons.len()) / 2.0).round();
-        let mut answer = None;
-
-        for (label, reply) in buttons {
-            let corner = pos2(left, client.bottom() - BUTTON.y - 10.0);
-            let rect = Rect::from_min_size(corner, BUTTON);
-            left = rect.right() + GAP;
-
-            let id = ui.scope_id().with(label);
-            if theme::push_button(ui, id, rect, label, theme::BLACK).clicked() {
-                answer = Some(reply.clone());
-            }
-        }
-
-        answer
-    }
-
     /// Presses buttons by Enter, Escape or the first letter of Yes and No.
-    fn keys(&self, ui: &Ui) -> Option<Reply> {
-        let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+    fn keys(&self, ui: &mut Ui) -> Option<Reply> {
         let list = self.buttons.list();
 
-        if pressed(Key::Enter) {
+        if ui.pressed(Modifiers::NONE, Key::Enter) {
             return Some(list[0].1.clone());
         }
 
-        if pressed(Key::Escape) {
+        if ui.pressed(Modifiers::NONE, Key::Escape) {
             return Some(Reply::Dismissed);
         }
 
         list.iter()
             .filter(|(label, _)| matches!(*label, "Yes" | "No"))
-            .find(|(label, _)| Key::from_name(&label[..1]).is_some_and(pressed))
+            .find(|(label, _)| {
+                let letter = label.chars().next().unwrap_or_default();
+                ui.pressed(Modifiers::NONE, Key::Char(letter))
+            })
             .map(|(_, reply)| reply.clone())
     }
 }
@@ -183,13 +149,13 @@ fn buttons_width(count: usize) -> f32 {
     std::iter::repeat_n(BUTTON.x + GAP, count).sum::<f32>() - GAP
 }
 
-impl Program for MessageBox {
+impl Application for MessageBox {
     fn title(&self) -> String {
         self.title.clone()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::Information
+    fn icon(&self) -> Image {
+        INFORMATION
     }
 
     fn layout(&self) -> Layout {
@@ -199,49 +165,46 @@ impl Program for MessageBox {
                 .sum::<f32>()
         };
         let widest = self.lines.iter().map(text).fold(0.0, f32::max);
-        let width = (TEXT.x + widest + 12.0)
+        let width = (TEXT + widest + 12.0)
             .max(buttons_width(self.buttons.list().len()) + 24.0)
             .max(260.0);
         let height = self
             .lines
             .iter()
-            .map(|_| theme::SYSTEM_SIZE)
+            .map(|_| TEXT_HEIGHT)
             .sum::<f32>()
             .max(34.0);
 
         Layout::fixed(Border::Dialog, vec2(width, height + 70.0))
     }
 
-    fn ui(&mut self, ui: &mut Ui, shell: &mut Shell) {
-        let client = ui.max_rect();
-        self.icon()
-            .paint(ui.painter(), client.min + vec2(16.0, 14.0));
+    fn ui(&mut self, ui: &mut Ui) {
+        let icon = canvas(|ui, rect| {
+            ui.image(&INFORMATION, rect.min + ICON);
+            None
+        });
+        let lines = column(self.lines.iter().map(|line| label(line.as_str())));
+        let buttons = self.buttons.list().iter().map(|(label, reply)| {
+            button(*label, reply.clone())
+                .width(BUTTON.x)
+                .height(BUTTON.y)
+        });
 
-        let mut line = client.min + TEXT;
-        for text in &self.lines {
-            ui.painter().text(
-                line,
-                Align2::LEFT_TOP,
-                text,
-                theme::system_font(),
-                theme::BLACK,
-            );
-            line.y += theme::SYSTEM_SIZE;
-        }
+        let content = column([
+            row([icon.width(TEXT), column([space().height(ICON.y), lines])]),
+            space().grow(),
+            row([space().grow(), row(buttons).gap(GAP), space().grow()]),
+            space().height(10.0),
+        ]);
+        let clicked = ui.show(ui.client(), content).pop();
 
-        let mut answer = self.show_buttons(ui, client);
-
-        if shell.active {
-            answer = answer.or(self.keys(ui));
-        }
-
-        if let Some(answer) = answer {
-            shell.reply(answer);
+        if let Some(answer) = clicked.or_else(|| self.keys(ui)) {
+            ui.reply(answer);
         }
     }
 
-    fn on_close(&mut self, shell: &mut Shell) -> Closing {
-        shell.reply(Reply::Dismissed);
+    fn on_close(&mut self, system: &mut System) -> Closing {
+        system.reply(Reply::Dismissed);
 
         Closing::Keep
     }

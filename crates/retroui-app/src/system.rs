@@ -1,0 +1,186 @@
+//! What a program can ask of the desktop, also while nothing is drawn.
+
+use emath::Vec2;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Application, Reply,
+    dialogs::MessageBox,
+    request::{Answer, LocalTime, Request},
+};
+
+/// Carries out the requests of a program.
+pub trait Host {
+    /// Carries out one request. The answer that belongs to each is described at [`Request`].
+    /// Requests that make no sense at the moment, like drawing while a dialog is answered, are
+    /// ignored and answered by [`Answer::Done`].
+    fn call(&mut self, request: Request<'_>) -> Answer;
+}
+
+/// Which file to ask the user for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileQuery {
+    /// Extension of the file, in lower case and without the dot.
+    pub extension: String,
+    /// The suggested name if the file is going to be written, or `None` to open an existing one.
+    pub save_as: Option<String>,
+}
+
+/// Something that happens to windows. Carried out after the program returns.
+pub enum Effect {
+    /// Open a dialog that blocks this window until it is answered.
+    Open(Box<dyn Application>),
+    /// Open the dialog that asks for a file.
+    AskFile(FileQuery),
+    /// Close this dialog and answer the window that opened it.
+    Reply(Reply),
+    /// Give this window another size of the client area.
+    Resize(Vec2),
+    /// Remove this window without asking.
+    Close,
+}
+
+/// The view a program has of the desktop.
+pub struct System<'a> {
+    /// Carries out the requests.
+    host: &'a mut dyn Host,
+    /// What to do with the windows, in order.
+    effects: Vec<Effect>,
+}
+
+impl<'a> System<'a> {
+    /// Only for those who run programs.
+    pub fn new(host: &'a mut dyn Host) -> Self {
+        Self {
+            host,
+            effects: Vec::new(),
+        }
+    }
+
+    /// Only for those who run programs: what is left to do.
+    #[must_use]
+    pub fn finish(self) -> Vec<Effect> {
+        self.effects
+    }
+
+    /// Passes a request on.
+    pub(crate) fn call(&mut self, request: Request<'_>) -> Answer {
+        self.host.call(request)
+    }
+
+    /// Opens a dialog that blocks this window. [`Application::on_reply`] gets its answer.
+    pub fn open(&mut self, dialog: impl Application + 'static) {
+        self.effects.push(Effect::Open(Box::new(dialog)));
+    }
+
+    /// Lets the user choose an existing file. The answer is [`Reply::File`].
+    pub fn ask_open(&mut self, extension: &str) {
+        self.effects.push(Effect::AskFile(FileQuery {
+            extension: extension.into(),
+            save_as: None,
+        }));
+    }
+
+    /// Lets the user choose where to save, and suggests a name. The answer is [`Reply::File`].
+    /// Before a file is replaced, the user was asked.
+    pub fn ask_save(&mut self, extension: &str, name: &str) {
+        self.effects.push(Effect::AskFile(FileQuery {
+            extension: extension.into(),
+            save_as: Some(name.into()),
+        }));
+    }
+
+    /// Shows the name of the program and the version of the desktop.
+    pub fn about(&mut self, program: &str) {
+        let version = match self.call(Request::Version) {
+            Answer::Text(Some(version)) => version,
+            _ => String::new(),
+        };
+        let lines = [program.into(), version];
+
+        self.open(MessageBox::inform(format!("About {program}"), &lines));
+    }
+
+    /// Closes this dialog and answers the window that opened it.
+    pub fn reply(&mut self, reply: Reply) {
+        self.effects.push(Effect::Reply(reply));
+    }
+
+    /// Gives the window another size of the client area.
+    pub fn resize(&mut self, client: Vec2) {
+        self.effects.push(Effect::Resize(client));
+    }
+
+    /// Closes the window without calling [`Application::on_close`].
+    pub fn close(&mut self) {
+        self.effects.push(Effect::Close);
+    }
+
+    /// Draws the window again after some seconds, or earlier if something happens.
+    pub fn repaint_after(&mut self, seconds: f32) {
+        self.call(Request::RepaintAfter(seconds));
+    }
+
+    /// Puts a text on the clipboard.
+    pub fn copy(&mut self, text: &str) {
+        self.call(Request::Copy(text));
+    }
+
+    /// Date and time where the user is.
+    pub fn time(&mut self) -> LocalTime {
+        match self.call(Request::Time) {
+            Answer::Time(time) => time,
+            _ => LocalTime::default(),
+        }
+    }
+
+    /// A number that is different every time, for [`Random::new`](crate::Random::new).
+    pub fn seed(&mut self) -> u64 {
+        match self.call(Request::Seed) {
+            Answer::Seed(seed) => seed,
+            _ => 0,
+        }
+    }
+
+    /// All files with the given extension, sorted by name.
+    ///
+    /// Programs that are loaded from a file only see, read and write files that are named like
+    /// themselves, as `chess.ini` is for `chess.wasm`, and those the user chose in a dialog.
+    ///
+    /// # Errors
+    /// Describes the problem if the storage cannot be read.
+    pub fn list_files(&mut self, extension: &str) -> Result<Vec<String>, String> {
+        match self.call(Request::ListFiles(extension)) {
+            Answer::Files(files) => files,
+            _ => Err(unavailable()),
+        }
+    }
+
+    /// The contents of a file, or `None` if there is no such file.
+    ///
+    /// # Errors
+    /// Describes the problem if the file exists but cannot be read as text.
+    pub fn read_file(&mut self, name: &str) -> Result<Option<String>, String> {
+        match self.call(Request::ReadFile(name)) {
+            Answer::File(file) => file,
+            _ => Err(unavailable()),
+        }
+    }
+
+    /// Creates or replaces a file. See [`files`](crate::files) for what names are allowed.
+    ///
+    /// # Errors
+    /// Describes the problem if there is no room or no permission. The old contents are kept
+    /// then.
+    pub fn write_file(&mut self, name: &str, text: &str) -> Result<(), String> {
+        match self.call(Request::WriteFile { name, text }) {
+            Answer::Written(result) => result,
+            _ => Err(unavailable()),
+        }
+    }
+}
+
+/// The problem if the host has no files at all.
+fn unavailable() -> String {
+    "There is no storage.".into()
+}

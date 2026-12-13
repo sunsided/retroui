@@ -1,0 +1,371 @@
+//! What a loaded program and the desktop say to each other.
+//!
+//! A loaded program is a WebAssembly module, made by the macro `export!`. It exports:
+//!
+//! - `retroui_version() -> u32`: the [`VERSION`] it was made for.
+//! - `retroui_buffer(length: u32) -> u32`: room in its memory for a [`Call`].
+//! - `retroui_handle() -> u64`: carries out the call in that room. The address of the
+//!   [`Outcome`] is in the upper half of the result, its length in the lower half.
+//!
+//! It imports two functions from the module `retroui`:
+//!
+//! - `request(address: u32, length: u32) -> u32`: carries out a [`Request`](crate::request::Request).
+//!   Returns the length of the [`Answer`](crate::request::Answer), or zero for
+//!   [`Answer::Done`](crate::request::Answer::Done).
+//! - `answer(address: u32)`: copies that answer into the memory of the module.
+//!
+//! All messages are encoded with [postcard](https://postcard.jamesmunns.com/).
+//!
+//! ```mermaid
+//! sequenceDiagram
+//!     desktop->>module: handle(Call::Show)
+//!     loop everything the program draws or asks
+//!         module->>desktop: request(Request)
+//!         desktop-->>module: answer(Answer)
+//!     end
+//!     module-->>desktop: Outcome
+//! ```
+
+use std::collections::BTreeMap;
+
+use emath::Vec2;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Application, Closing, FileQuery, Frame, Host, Image, Layout, Reply, System, Ui, system,
+};
+
+/// Changes whenever a message does.
+pub const VERSION: u32 = 1;
+
+/// Starts a program.
+pub type Start = fn(&mut System) -> Box<dyn Application>;
+
+/// What a module has to do. Its programs are the main window and its dialogs, by number.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Call {
+    /// Start the main program. The only effect is [`Effect::Open`].
+    Start,
+    /// Draw a window, see [`Application::ui`].
+    Show(u32, Frame),
+    /// Receive an answer, see [`Application::on_reply`].
+    Reply(u32, Reply),
+    /// Decide about closing, see [`Application::on_close`].
+    Close(u32),
+    /// Forget a program whose window is gone.
+    Drop(u32),
+}
+
+/// What came out of a [`Call`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Outcome {
+    /// The current title of the window.
+    pub title: String,
+    /// What to do with the windows, in order.
+    pub effects: Vec<Effect>,
+    /// The decision, if the call was [`Call::Close`].
+    pub closing: Option<Closing>,
+}
+
+/// Something that happens to windows, see [`Effect`](system::Effect).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Effect {
+    /// Open a program of the module in a window.
+    Open(Window),
+    /// Open the dialog that asks for a file.
+    AskFile(FileQuery),
+    /// Close this dialog and answer the window that opened it.
+    Reply(Reply),
+    /// Give this window another size of the client area.
+    Resize(Vec2),
+    /// Remove this window without asking.
+    Close,
+}
+
+/// A new window.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Window {
+    /// The number of the program in it.
+    pub program: u32,
+    /// See [`Application::title`].
+    pub title: String,
+    /// See [`Application::icon`].
+    pub icon: Image,
+    /// See [`Application::layout`].
+    pub layout: Layout,
+}
+
+/// The running programs inside of a module.
+#[derive(Default)]
+pub struct Programs {
+    /// The programs by number.
+    running: BTreeMap<u32, Box<dyn Application>>,
+    /// How many were started so far.
+    started: u32,
+}
+
+impl Programs {
+    /// Carries out a call of the desktop. Calls for unknown programs do nothing.
+    pub fn handle(&mut self, call: Call, start: Start, host: &mut dyn Host) -> Outcome {
+        let (Call::Show(id, _) | Call::Reply(id, _) | Call::Close(id)) = call else {
+            let mut outcome = Outcome::default();
+
+            if let Call::Drop(id) = call {
+                self.running.remove(&id);
+            } else {
+                let program = start(&mut System::new(host));
+                outcome.effects.push(Effect::Open(self.open(program)));
+            }
+
+            return outcome;
+        };
+
+        let Some(program) = self.running.get_mut(&id) else {
+            return Outcome::default();
+        };
+
+        let mut closing = None;
+        let effects = match call {
+            Call::Show(_, frame) => {
+                let mut ui = Ui::new(host, frame);
+                program.ui(&mut ui);
+                ui.into_system().finish()
+            }
+            Call::Reply(_, reply) => {
+                let mut system = System::new(host);
+                program.on_reply(reply, &mut system);
+                system.finish()
+            }
+            _ => {
+                let mut system = System::new(host);
+                closing = Some(program.on_close(&mut system));
+                system.finish()
+            }
+        };
+
+        Outcome {
+            title: program.title(),
+            effects: effects.into_iter().map(|e| self.convert(e)).collect(),
+            closing,
+        }
+    }
+
+    /// Keeps a program and describes its window.
+    fn open(&mut self, program: Box<dyn Application>) -> Window {
+        self.started += 1;
+
+        let window = Window {
+            program: self.started,
+            title: program.title(),
+            icon: program.icon(),
+            layout: program.layout(),
+        };
+        self.running.insert(self.started, program);
+
+        window
+    }
+
+    /// Replaces dialogs by their numbers.
+    fn convert(&mut self, effect: system::Effect) -> Effect {
+        match effect {
+            system::Effect::Open(dialog) => Effect::Open(self.open(dialog)),
+            system::Effect::AskFile(query) => Effect::AskFile(query),
+            system::Effect::Reply(reply) => Effect::Reply(reply),
+            system::Effect::Resize(size) => Effect::Resize(size),
+            system::Effect::Close => Effect::Close,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use emath::{Align2, Rect, pos2, vec2};
+
+    use super::*;
+    use crate::{
+        Area, Bars, Closing, Color, Edit, Key, Modifiers, Role, TextArea,
+        request::{Answer, Entry, Menu, Request},
+    };
+
+    /// Encodes and decodes a request, and compares how it looks.
+    fn assert_survives(request: &Request<'_>) {
+        let bytes = postcard::to_stdvec(request).expect("it can be encoded");
+        let decoded: Request<'_> = postcard::from_bytes(&bytes).expect("it can be decoded");
+
+        assert_eq!(format!("{decoded:?}"), format!("{request:?}"));
+    }
+
+    /// Requests that draw or ask for something survive the way out of a module.
+    #[test]
+    fn requests_round_trip() {
+        let rect = Rect::from_min_size(pos2(1.5, -2.0), vec2(3.0, 4.0));
+        let corners = [pos2(0.0, 1.0), pos2(2.0, 3.0)];
+
+        for request in [
+            Request::Fill(rect, Color::TEAL),
+            Request::Polygon(corners.as_slice().into(), Color::RED),
+            Request::Text {
+                position: corners[0],
+                align: Align2::RIGHT_TOP,
+                scale: 2.0,
+                text: "größe 日記",
+                color: Color::BLACK,
+            },
+            Request::Image {
+                key: u64::MAX,
+                corners: corners.as_slice().into(),
+            },
+            Request::DefineImage {
+                key: 0,
+                width: 2,
+                pixels: &[0, 16, 3, 4],
+            },
+            Request::Line {
+                ends: corners,
+                width: 1.0,
+                color: Color::NAVY,
+            },
+            Request::Circle {
+                center: corners[1],
+                radius: 20.0,
+                width: 5.0,
+                color: Color::WHITE,
+            },
+            Request::MeasureText("wide"),
+            Request::Bevel {
+                rect,
+                depth: 2,
+                pressed: true,
+            },
+            Request::Outline(rect, Color::BLACK),
+            Request::Copy("text"),
+            Request::RepaintAfter(0.5),
+            Request::Time,
+            Request::Seed,
+            Request::Version,
+            Request::ListFiles("txt"),
+            Request::ReadFile("a.txt"),
+            Request::Clip(Some(rect)),
+            Request::Clip(None),
+            Request::WriteFile {
+                name: "a.txt",
+                text: "b",
+            },
+        ] {
+            assert_survives(&request);
+        }
+    }
+
+    /// So do those for components, which borrow in many places.
+    #[test]
+    fn components_round_trip() {
+        let rect = Rect::from_min_size(pos2(1.5, -2.0), vec2(3.0, 4.0));
+
+        for request in [
+            Request::Button {
+                id: 7,
+                rect,
+                label: "OK",
+                color: Color::BLACK,
+            },
+            Request::CheckBox {
+                id: 8,
+                rect,
+                label: "Case",
+                checked: true,
+            },
+            Request::TextField {
+                id: 9,
+                rect,
+                text: "name",
+            },
+            Request::Events,
+            Request::Area(Area::new("a", rect, Role::Grid, "Grid").selected(true)),
+            Request::TextArea(TextArea {
+                id: 1,
+                rect,
+                text: "a\nb",
+                wrap: true,
+                replaced: false,
+                edit: Some(Edit::Insert("x".into())),
+                select: Some([1, 2]),
+            }),
+            Request::ListBox {
+                id: 2,
+                rect,
+                lines: vec!["one", "", "three"],
+                selected: Some(2),
+            },
+            Request::Scroll {
+                id: 3,
+                rect,
+                content: vec2(500.0, 600.0),
+                bars: [Bars::Never, Bars::Always],
+            },
+            Request::MenuBar(vec![Menu {
+                title: "&File",
+                entries: vec![Entry {
+                    label: "E&xit",
+                    shortcut: "",
+                    enabled: true,
+                    checked: false,
+                }],
+            }]),
+            Request::Pressed(Modifiers::COMMAND, Key::Char('Z')),
+        ] {
+            assert_survives(&request);
+        }
+    }
+
+    /// A program with a dialog.
+    struct Asking;
+
+    impl Application for Asking {
+        fn title(&self) -> String {
+            "Asking".into()
+        }
+
+        fn icon(&self) -> Image {
+            Image::new("0")
+        }
+
+        fn layout(&self) -> Layout {
+            Layout::fixed(crate::Border::Fixed, vec2(1.0, 1.0))
+        }
+
+        fn ui(&mut self, _ui: &mut Ui) {}
+
+        fn on_close(&mut self, system: &mut System) -> Closing {
+            system.open(Self);
+
+            Closing::Keep
+        }
+    }
+
+    /// A host that knows nothing.
+    struct Nobody;
+
+    impl Host for Nobody {
+        fn call(&mut self, _request: Request<'_>) -> Answer {
+            Answer::Done
+        }
+    }
+
+    /// Windows get their own numbers, and dropped ones are forgotten.
+    #[test]
+    fn programs_by_number() {
+        let mut programs = Programs::default();
+        let mut handle = |call| programs.handle(call, |_| Box::new(Asking), &mut Nobody);
+
+        let started = handle(Call::Start);
+        assert!(matches!(&started.effects[..], [Effect::Open(w)] if w.program == 1));
+
+        let asked = handle(Call::Close(1));
+        assert_eq!(asked.closing, Some(Closing::Keep));
+        assert!(matches!(&asked.effects[..], [Effect::Open(w)] if w.program == 2));
+
+        handle(Call::Drop(1));
+        assert_eq!(handle(Call::Close(1)).closing, None);
+        assert_eq!(handle(Call::Close(2)).title, "Asking");
+    }
+}

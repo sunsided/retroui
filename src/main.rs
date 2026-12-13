@@ -3,25 +3,30 @@
 //! ```mermaid
 //! flowchart TD
 //!     main --> app --> desktop
-//!     desktop -->|"Windows&lt;dyn Program&gt;"| frame
-//!     desktop --> programs
-//!     programs -->|"groups: Windows&lt;Group&gt;"| frame
-//!     frame --> retroui_wm
-//!     frame --> menu --> theme
-//!     programs --> controls --> theme
-//!     programs --> icons --> sprite
-//!     programs --> storage
+//!     desktop -->|"Windows&lt;dyn Program&gt;"| frame --> retroui_wm
+//!     desktop --> manager["Program Manager, Task List"]
+//!     manager -->|"groups: Windows&lt;Group&gt;"| frame
+//!     manager -->|starts| hosted
+//!     hosted --> programs --> retroui_app
+//!     hosted --> host -->|carries out requests| retroui_app
+//!     desktop --> loader -->|runs modules| host
+//!     host --> controls --> theme
+//!     host --> menu --> theme
+//!     host --> storage
 //! ```
 
 mod app;
 mod controls;
 mod desktop;
+mod editor;
 mod frame;
+mod host;
+mod hosted;
 mod icons;
+mod loader;
 mod menu;
 mod program;
 mod programs;
-mod random;
 mod sprite;
 mod storage;
 #[cfg(test)]

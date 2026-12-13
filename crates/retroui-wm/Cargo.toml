@@ -9,10 +9,15 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# Makes `Border` and `Layout` serializable.
+serde = ["dep:serde", "emath/serde"]
+
 [dependencies]
 # The vector math of egui, which is all this crate has in common with it. The version has to match
 # the one of eframe, so that both use the same types.
 emath = "0.38"
+serde = { version = "1", features = ["derive"], optional = true }
 
 [lints]
 workspace = true

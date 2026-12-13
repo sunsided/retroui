@@ -1,0 +1,435 @@
+//! Runs programs from WebAssembly files.
+//!
+//! A module cannot do anything but compute and send requests, see [`abi`](retroui_app::abi). It
+//! is not trusted:
+//!
+//! - Memory and computing time are limited, so a module cannot block the desktop.
+//! - Every number in a request is checked before egui sees it.
+//! - It can only touch files that are named like itself or that the user has chosen. That is why
+//!   the dialog for files runs outside of the module.
+//!
+//! When a module breaks a rule or crashes, all its windows close, and a message tells why.
+//!
+//! ```mermaid
+//! flowchart LR
+//!     desktop --> loaded["Loaded: one per window"]
+//!     loaded -->|shared| instance["Instance: the module"]
+//!     instance -->|Call| module[("guest memory")]
+//!     module -->|Request| guard["State::answer: checks"]
+//!     guard --> host["EguiHost"]
+//! ```
+
+mod check;
+
+use std::{cell::RefCell, rc::Rc};
+
+use eframe::egui;
+use retroui_app::{
+    Closing, Host as _, Image, Layout, Reply, System,
+    abi::{Call, Effect, Outcome, VERSION, Window},
+    dialogs::{FileDialog, MessageBox},
+    files::file_name,
+    request::{Answer, Request},
+};
+use wasmi::{
+    Caller, Config, Engine, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
+    TrapCode, TypedFunc,
+};
+
+use crate::{
+    host::EguiHost,
+    hosted::Hosted,
+    program::{Command, Program, Shell},
+};
+
+/// How much a module may compute per call, roughly in instructions. The largest field of Minesweeper
+/// takes a tenth of it per frame.
+const FUEL: u64 = 100_000_000;
+/// What a request costs in addition, as the desktop works for the module then.
+const REQUEST_FUEL: u64 = 1000;
+/// The same for each byte of a request.
+const BYTE_FUEL: u64 = 64;
+/// How many dialogs and the like a module may want per call. The rest is ignored.
+const MAX_EFFECTS: usize = 8;
+/// How much memory a module may use, in bytes.
+const MEMORY: usize = 64 << 20;
+
+/// What belongs to a module while it runs.
+struct State {
+    /// Carries out the requests.
+    host: EguiHost,
+    /// Limits the memory.
+    limits: StoreLimits,
+    /// Name of the module without extension, which its files share.
+    name: String,
+    /// The files that the user has chosen.
+    chosen: Vec<String>,
+    /// The encoded answer that the module has not fetched yet.
+    answer: Vec<u8>,
+}
+
+impl State {
+    /// Whether the module may use a file.
+    fn may_use(&self, file: &str) -> bool {
+        let is_valid = file
+            .rsplit_once('.')
+            .is_some_and(|(_, extension)| file_name(file, extension).as_deref() == Some(file));
+        let is_own = file
+            .split_at_checked(self.name.len())
+            .is_some_and(|(stem, rest)| {
+                stem.eq_ignore_ascii_case(&self.name) && rest.starts_with('.')
+            });
+
+        is_valid && (is_own || self.chosen.iter().any(|chosen| chosen == file))
+    }
+
+    /// Carries out a request if that is allowed.
+    fn answer(&mut self, request: Request<'_>) -> Answer {
+        let denied = || "This program may not use that file.".into();
+
+        match request {
+            Request::ReadFile(name) if !self.may_use(name) => Answer::File(Err(denied())),
+            Request::WriteFile { name, .. } if !self.may_use(name) => {
+                Answer::Written(Err(denied()))
+            }
+            Request::ListFiles(_) => match self.host.call(request) {
+                Answer::Files(Ok(mut files)) => {
+                    files.retain(|file| self.may_use(file));
+                    Answer::Files(Ok(files))
+                }
+                answer => answer,
+            },
+            request if check::is_valid(&request) => self.host.call(request),
+            _ => Answer::Done,
+        }
+    }
+}
+
+/// A module in memory, with all its windows.
+struct Instance {
+    /// Memory and state of the module.
+    store: Store<State>,
+    /// The memory alone.
+    memory: Memory,
+    /// See [`abi`](retroui_app::abi).
+    buffer: TypedFunc<u32, u32>,
+    /// See [`abi`](retroui_app::abi).
+    handle: TypedFunc<(), u64>,
+    /// Whether the module has crashed. It is never called again then.
+    crashed: bool,
+}
+
+impl Instance {
+    /// Prepares a module.
+    fn new(name: &str, bytes: &[u8]) -> Result<Self, wasmi::Error> {
+        let mut config = Config::default();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config);
+        let module = Module::new(&engine, bytes)?;
+
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(MEMORY)
+            .table_elements(100_000)
+            .memories(1)
+            .build();
+        let state = State {
+            host: EguiHost::default(),
+            limits,
+            name: name.into(),
+            chosen: Vec::new(),
+            answer: Vec::new(),
+        };
+        let mut store = Store::new(&engine, state);
+        store.limiter(|state| &mut state.limits);
+        store.set_fuel(FUEL)?;
+
+        let mut linker = Linker::new(&engine);
+        linker.func_wrap("retroui", "request", request)?;
+        linker.func_wrap("retroui", "answer", answer)?;
+        let instance = linker.instantiate_and_start(&mut store, &module)?;
+
+        let version = instance.get_typed_func::<(), u32>(&store, "retroui_version")?;
+        let version = version.call(&mut store, ())?;
+        if version != VERSION {
+            return Err(wasmi::Error::new(format!(
+                "it was made for version {version} of the interface, not {VERSION}"
+            )));
+        }
+
+        Ok(Self {
+            memory: instance
+                .get_memory(&store, "memory")
+                .ok_or_else(|| wasmi::Error::new("it has no memory"))?,
+            buffer: instance.get_typed_func(&store, "retroui_buffer")?,
+            handle: instance.get_typed_func(&store, "retroui_handle")?,
+            store,
+            crashed: false,
+        })
+    }
+
+    /// Lets the module do something. Fails if it crashes or sends nonsense.
+    fn call(&mut self, call: &Call) -> Result<Outcome, wasmi::Error> {
+        let invalid = |_| wasmi::Error::new("it sent an invalid message");
+        let call = postcard::to_stdvec(call).map_err(invalid)?;
+        let length = u32::try_from(call.len()).expect("calls are small");
+
+        self.store.set_fuel(FUEL)?;
+        let address = self.buffer.call(&mut self.store, length)?;
+        let address = usize::try_from(address).expect("at least 32 bits");
+        self.memory.write(&mut self.store, address, &call)?;
+
+        let place = self.handle.call(&mut self.store, ())?;
+        let [address, length] = [place >> 32, place & u64::from(u32::MAX)]
+            .map(|half| usize::try_from(half).expect("at least 32 bits"));
+
+        self.memory
+            .data(&self.store)
+            .get(address..)
+            .and_then(|rest| rest.get(..length))
+            .and_then(|bytes| postcard::from_bytes(bytes).ok())
+            .ok_or_else(|| wasmi::Error::new("it sent an invalid message"))
+    }
+}
+
+/// Carries out a request of a module. Returns the length of the answer, or zero if that is
+/// [`Answer::Done`].
+fn request(mut caller: Caller<'_, State>, address: u32, length: u32) -> Result<u32, wasmi::Error> {
+    charge(&mut caller, REQUEST_FUEL + BYTE_FUEL * u64::from(length))?;
+
+    let [address, length] =
+        [address, length].map(|number| usize::try_from(number).expect("at least 32 bits"));
+    let fuel = caller.get_fuel()?;
+    let memory = memory(&caller)?;
+    let (data, state) = memory.data_and_store_mut(&mut caller);
+    let request = data
+        .get(address..)
+        .and_then(|rest| rest.get(..length))
+        .and_then(|bytes| postcard::from_bytes(bytes).ok())
+        .ok_or_else(|| wasmi::Error::new("it sent an invalid message"))?;
+
+    let left = fuel
+        .checked_sub(check::fuel(&request))
+        .ok_or(TrapCode::OutOfFuel)?;
+    let answer = state.answer(request);
+    let too_large = |_| wasmi::Error::new("it asked for too much");
+    state.answer = match answer {
+        Answer::Done => Vec::new(),
+        answer => postcard::to_stdvec(&answer).map_err(too_large)?,
+    };
+
+    let length = u32::try_from(state.answer.len());
+    caller.set_fuel(left)?;
+
+    length.map_err(|_| wasmi::Error::new("it asked for too much"))
+}
+
+/// Takes fuel away from a module for what the desktop does for it.
+fn charge(caller: &mut Caller<'_, State>, cost: u64) -> Result<(), wasmi::Error> {
+    let left = caller.get_fuel()?.checked_sub(cost);
+
+    caller.set_fuel(left.ok_or(TrapCode::OutOfFuel)?)
+}
+
+/// Copies the last answer into the memory of the module.
+fn answer(mut caller: Caller<'_, State>, address: u32) -> Result<(), wasmi::Error> {
+    let answer = std::mem::take(&mut caller.data_mut().answer);
+    let address = usize::try_from(address).expect("at least 32 bits");
+    memory(&caller)?.write(&mut caller, address, &answer)?;
+
+    Ok(())
+}
+
+/// The memory of the module that calls.
+fn memory(caller: &Caller<'_, State>) -> Result<Memory, wasmi::Error> {
+    caller
+        .get_export("memory")
+        .and_then(wasmi::Extern::into_memory)
+        .ok_or_else(|| wasmi::Error::new("it has no memory"))
+}
+
+/// A window of a loaded program.
+pub struct Loaded {
+    /// The module, which is shared by all windows of the program.
+    instance: Rc<RefCell<Instance>>,
+    /// Number of the program inside of the module.
+    program: u32,
+    /// The title after the last call.
+    title: String,
+    /// The icon.
+    icon: Image,
+    /// Size and border of the window.
+    layout: Layout,
+}
+
+impl Loaded {
+    /// Starts a program from the contents of a file.
+    ///
+    /// # Errors
+    /// Describes the problem if it is no program, or crashes right away.
+    pub fn start(file: &str, bytes: &[u8]) -> Result<Self, String> {
+        let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        let start = || {
+            let mut instance = Instance::new(name, bytes)?;
+            let outcome = instance.call(&Call::Start)?;
+
+            Ok((instance, outcome))
+        };
+        let (instance, outcome) = start().map_err(|error| reason(&error))?;
+
+        match outcome.effects.into_iter().next() {
+            Some(Effect::Open(window)) => Ok(Self::open(Rc::new(RefCell::new(instance)), window)),
+            _ => Err("It has no window.".into()),
+        }
+    }
+
+    /// A window that the module wants to open.
+    fn open(instance: Rc<RefCell<Instance>>, window: Window) -> Self {
+        Self {
+            instance,
+            program: window.program,
+            title: check::title(window.title),
+            icon: check::icon(window.icon),
+            layout: check::layout(window.layout),
+        }
+    }
+
+    /// Lets the module do something, and carries out what it wants. Returns its decision about
+    /// closing.
+    fn call(&mut self, call: &Call, shell: &mut Shell) -> Option<Closing> {
+        let result = {
+            let mut instance = self.instance.borrow_mut();
+            if instance.crashed {
+                shell.send(Command::Dismiss(shell.window));
+                return None;
+            }
+
+            let result = instance.call(call);
+            instance.crashed = result.is_err();
+            result
+        };
+
+        match result {
+            Ok(outcome) => {
+                self.title = check::title(outcome.title);
+                for effect in outcome.effects.into_iter().take(MAX_EFFECTS) {
+                    self.carry_out(effect, shell);
+                }
+
+                outcome.closing
+            }
+            Err(error) => {
+                let name = self.instance.borrow().store.data().name.to_uppercase();
+                shell.send(Command::Dismiss(shell.window));
+                shell.send(Command::Launch(Box::new(fault(&name, &reason(&error)))));
+
+                None
+            }
+        }
+    }
+
+    /// Carries out what a program wants to happen to its window.
+    fn carry_out(&self, effect: Effect, shell: &mut Shell) {
+        match effect {
+            Effect::Open(window) => shell.ask(Self::open(self.instance.clone(), window)),
+            Effect::AskFile(query) => {
+                let dialog = Hosted::with(|system: &mut System| FileDialog::new(query, system));
+                shell.ask(dialog);
+            }
+            // Only the dialog of the desktop may tell that the user has chosen a file.
+            Effect::Reply(Reply::File(_)) => shell.reply(Reply::Dismissed),
+            Effect::Reply(reply) => shell.reply(reply),
+            Effect::Resize(size) => {
+                let size = check::size(size);
+                shell.send(Command::Resize(shell.window, size));
+            }
+            Effect::Close => shell.send(Command::Dismiss(shell.window)),
+        }
+    }
+}
+
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        let mut instance = self.instance.borrow_mut();
+
+        if !instance.crashed {
+            instance.crashed = instance.call(&Call::Drop(self.program)).is_err();
+        }
+    }
+}
+
+impl Program for Loaded {
+    fn title(&self) -> String {
+        self.title.clone()
+    }
+
+    fn icon(&self) -> Image {
+        self.icon.clone()
+    }
+
+    fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, shell: &mut Shell) {
+        let frame = {
+            let mut instance = self.instance.borrow_mut();
+            instance.store.data_mut().host.begin(ui, shell.active)
+        };
+        self.call(&Call::Show(self.program, frame), shell);
+
+        self.instance.borrow_mut().store.data_mut().host.end();
+    }
+
+    fn can_be_forced(&self) -> bool {
+        true
+    }
+
+    fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {
+        if let Reply::File(name) = &reply {
+            let mut instance = self.instance.borrow_mut();
+            instance.store.data_mut().chosen.push(name.clone());
+        }
+
+        self.call(&Call::Reply(self.program, reply), shell);
+    }
+
+    fn on_close(&mut self, shell: &mut Shell) -> Closing {
+        self.call(&Call::Close(self.program), shell)
+            .unwrap_or(Closing::Close)
+    }
+}
+
+/// Starts a program from the contents of a file, or tells why that is not possible.
+pub fn launch(file: &str, bytes: Result<Vec<u8>, String>) -> Command {
+    match bytes.and_then(|bytes| Loaded::start(file, &bytes)) {
+        Ok(program) => Command::Launch(Box::new(program)),
+        Err(problem) => {
+            let lines = [format!("Cannot run {}.", file.to_uppercase()), problem];
+            let message = MessageBox::inform("Application Error", &lines);
+            Command::Launch(Box::new(Hosted::new(Box::new(message))))
+        }
+    }
+}
+
+/// The message after a crash, which every user of Windows 3.1 knows.
+fn fault(name: &str, reason: &str) -> Hosted<MessageBox> {
+    let lines = [
+        format!("{name} caused a General Protection Fault"),
+        format!("in module {name}.WASM."),
+        reason.into(),
+    ];
+
+    Hosted::new(Box::new(MessageBox::inform("Application Error", &lines)))
+}
+
+/// Why a module cannot run, in a sentence.
+fn reason(error: &wasmi::Error) -> String {
+    match error.as_trap_code() {
+        Some(TrapCode::OutOfFuel) => "It did not respond in time.".into(),
+        Some(_) => "It crashed.".into(),
+        None => format!("Reason: {error}."),
+    }
+}
+
+#[cfg(test)]
+mod tests;

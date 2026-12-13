@@ -23,10 +23,64 @@ page. The browser asks nothing when you close the tab, so save before that.
 Names can be long and use any script. The ones that would have fit on a DOS disk are shown in
 capitals.
 
-## Adding a program
+## Writing a program
 
-Implement `Program` (`src/program.rs`) in a module below `src/programs/`, and list it in
-`ACCESSORIES` or `GAMES` (`src/programs.rs`).
+A program is an `Application` from the crate `crates/retroui-app`, which is all it depends on:
+
+```rust
+use retroui_app::{Application, Border, Image, Layout, Ui, elements::{button, column, label}, vec2};
+
+#[derive(Default)]
+struct Counter(u32);
+
+impl Application for Counter {
+    fn title(&self) -> String {
+        "Counter".into()
+    }
+
+    fn icon(&self) -> Image {
+        Image::new(include_str!("icon.txt")) // 32 lines with 32 hexadecimal digits, one per pixel
+    }
+
+    fn layout(&self) -> Layout {
+        Layout::fixed(Border::Fixed, vec2(120.0, 80.0))
+    }
+
+    fn ui(&mut self, ui: &mut Ui) {
+        let text = format!("{} clicks", self.0);
+        let content = column([label(text), button("More", 1)]).gap(8.0).padding(12.0, 12.0);
+
+        for more in ui.show(ui.client(), content) {
+            self.0 += more;
+        }
+    }
+}
+```
+
+There is no loop to write: retroui calls `ui` whenever the window has to be drawn or something
+happens. Rows and columns are one way to fill the window. The others are components at fixed places
+(`ui.button(rect, "OK")`), and drawing and reading the pointer directly (`ui.fill`, `ui.images`,
+`ui.area`), as Solitaire does. They can be mixed.
+
+To make the program a part of retroui, list it in `ACCESSORIES` or `GAMES` (`src/programs.rs`).
+
+To load it from a file instead, export it from a crate of the type `cdylib` and build that for
+`wasm32-unknown-unknown`:
+
+```rust
+retroui_app::export!(|_system| Box::new(Counter::default()));
+```
+
+`modules/winmine` does that with Minesweeper; `task module:build` builds it. The `.wasm` file runs
+when you drop it on the desktop, natively and in the browser. Natively, files in the folder `apps`
+next to your saved files (on Linux `~/.local/share/retroui/apps`) also appear in the group
+"Applications" at the next start.
+
+A loaded program cannot reach anything but its window, the clipboard, files with its own name such
+as `winmine.ini` for `winmine.wasm`, and files you choose in a dialog. If it crashes, hangs or uses
+too much memory, only its windows close. If it refuses to close, choose "End Task" in the Task List
+twice. Its own files are all whose names start with its name and a dot, so do not call a module
+`untitled.wasm`.
 
 ## Window manager
 

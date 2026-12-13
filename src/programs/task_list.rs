@@ -6,10 +6,10 @@ use eframe::egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 
 use retroui_wm::WindowId;
 
+use retroui_app::{Image, LINE};
+
 use crate::{
-    controls::{self, LINE},
-    icons::Icon,
-    menu,
+    controls, icons, menu,
     program::{Border, Command, Layout, Program, Shell},
     theme,
 };
@@ -92,8 +92,8 @@ impl Program for TaskList {
         "Task List".into()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::TaskList
+    fn icon(&self) -> Image {
+        icons::TASK_LIST
     }
 
     fn layout(&self) -> Layout {
@@ -147,7 +147,7 @@ impl Program for TaskList {
 
         match (action, target) {
             (Action::SwitchTo, Some(window)) => shell.send(Command::SwitchTo(window)),
-            (Action::EndTask, Some(window)) => shell.send(Command::Close(window)),
+            (Action::EndTask, Some(window)) => shell.send(Command::End(window)),
             (Action::Cascade, _) => shell.send(Command::Cascade),
             (Action::Tile, _) => shell.send(Command::Tile),
             (Action::Cancel, _) | (_, None) => {}

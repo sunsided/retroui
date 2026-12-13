@@ -21,11 +21,11 @@ const PADDING: f32 = 8.0;
 const CHECK_COLUMN: f32 = 18.0;
 
 /// One line of a drop-down menu.
-pub struct Entry<A> {
+pub struct Entry<'a, A> {
     /// Text with an `&` before its mnemonic letter.
-    label: &'static str,
+    label: &'a str,
     /// Key combination shown at the right edge. The owner of the menu handles it.
-    shortcut: &'static str,
+    shortcut: &'a str,
     /// Disabled entries are grey and do nothing.
     enabled: bool,
     /// Draws a check mark.
@@ -34,9 +34,9 @@ pub struct Entry<A> {
     action: Option<A>,
 }
 
-impl<A> Entry<A> {
+impl<'a, A> Entry<'a, A> {
     /// An enabled entry.
-    pub const fn new(label: &'static str, action: A) -> Self {
+    pub const fn new(label: &'a str, action: A) -> Self {
         Self {
             label,
             shortcut: "",
@@ -58,7 +58,7 @@ impl<A> Entry<A> {
     }
 
     /// Shows a key combination next to the label.
-    pub const fn shortcut(mut self, shortcut: &'static str) -> Self {
+    pub const fn shortcut(mut self, shortcut: &'a str) -> Self {
         self.shortcut = shortcut;
         self
     }
@@ -86,11 +86,11 @@ impl<A> Entry<A> {
 }
 
 /// A title in the menu bar with its drop-down.
-pub struct Menu<A> {
+pub struct Menu<'a, A> {
     /// Text with an `&` before its mnemonic letter.
-    pub title: &'static str,
+    pub title: &'a str,
     /// The drop-down, from top to bottom.
-    pub entries: Vec<Entry<A>>,
+    pub entries: Vec<Entry<'a, A>>,
 }
 
 /// The menu that is currently open.
@@ -209,7 +209,7 @@ fn label_width(ui: &Ui, label: &str) -> f32 {
 ///
 /// Only the bar of the active window reacts. A press activates a window first, unless that waits
 /// for a dialog.
-pub fn bar<A: Copy>(ui: &Ui, rect: Rect, menus: &[Menu<A>], active: bool) -> Option<A> {
+pub fn bar<A: Copy>(ui: &Ui, rect: Rect, menus: &[Menu<'_, A>], active: bool) -> Option<A> {
     let owner = ui.scope_id().with("menu-bar");
     theme::fill(ui.painter(), rect, theme::WHITE);
     theme::hline(ui.painter(), rect.left_bottom(), rect.width(), theme::BLACK);
@@ -236,7 +236,7 @@ pub fn bar<A: Copy>(ui: &Ui, rect: Rect, menus: &[Menu<A>], active: bool) -> Opt
 }
 
 /// Opens menus by Alt plus letter and moves between open ones with the arrow keys.
-fn bar_keys<A>(ui: &Ui, owner: Id, menus: &[Menu<A>]) {
+fn bar_keys<A>(ui: &Ui, owner: Id, menus: &[Menu<'_, A>]) {
     for (index, menu) in menus.iter().enumerate() {
         let pressed = mnemonic(menu.title)
             .is_some_and(|key| ui.input_mut(|input| input.consume_key(Modifiers::ALT, key)));
@@ -302,12 +302,13 @@ pub fn popup<A: Copy>(
     menu: usize,
     (pivot, anchor): (Align2, Pos2),
     keep: Rect,
-    entries: &[Entry<A>],
+    entries: &[Entry<'_, A>],
 ) -> Option<A> {
     let mut open = state(ui.ctx()).filter(|open| open.owner == owner && open.menu == menu)?;
     let mut chosen = popup_keys(ui, &mut open, entries);
 
-    let widest = |width: &dyn Fn(&Entry<A>) -> f32| entries.iter().map(width).fold(0.0, f32::max);
+    let widest =
+        |width: &dyn Fn(&Entry<'_, A>) -> f32| entries.iter().map(width).fold(0.0, f32::max);
     let labels = widest(&|entry| label_width(ui, entry.label));
     let shortcuts = widest(&|entry| label_width(ui, entry.shortcut));
     let gap = if shortcuts > 0.0 { 24.0 } else { 12.0 };
@@ -363,7 +364,7 @@ fn set_state_quietly(ctx: &Context, open: Open) {
 }
 
 /// Moves the highlight with the arrow keys. Returns the action chosen by Enter or a letter.
-fn popup_keys<A: Copy>(ui: &Ui, open: &mut Open, entries: &[Entry<A>]) -> Option<A> {
+fn popup_keys<A: Copy>(ui: &Ui, open: &mut Open, entries: &[Entry<'_, A>]) -> Option<A> {
     // Whatever is typed is meant for the menu, not for a text field behind it.
     ui.input_mut(|input| {
         input
@@ -402,7 +403,7 @@ fn popup_entry<A>(
     owner: Id,
     index: usize,
     rect: Rect,
-    entry: &Entry<A>,
+    entry: &Entry<'_, A>,
     open: &mut Open,
 ) -> bool {
     if entry.action.is_none() {
@@ -435,7 +436,7 @@ fn popup_entry<A>(
 }
 
 /// Draws background, check mark, label and shortcut of one entry.
-fn paint_entry<A>(ui: &Ui, rect: Rect, entry: &Entry<A>, highlighted: bool) {
+fn paint_entry<A>(ui: &Ui, rect: Rect, entry: &Entry<'_, A>, highlighted: bool) {
     let painter = ui.painter();
 
     if highlighted {

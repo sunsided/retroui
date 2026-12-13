@@ -48,6 +48,7 @@ struct Placement {
 
 /// The border style of a window, which also decides what the user can do with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Border {
     /// Thick frame: can be resized, minimized and maximized.
     Sizable,
@@ -60,6 +61,7 @@ pub enum Border {
 
 /// Initial geometry of a window.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Layout {
     /// Border style.
     pub border: Border,

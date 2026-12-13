@@ -2,20 +2,14 @@
 
 mod engine;
 
-use eframe::egui::{
-    self, Align2, Color32, Event, Modifiers, Rect, Sense, Ui, WidgetInfo, accesskit::Role, pos2,
-    vec2,
+use retroui_app::{
+    Align2, Application, Area, Border, Color, Entry, Event, Image, Layout, MENU_HEIGHT, Menu,
+    Modifiers, Pos2, Rect, Role, Sense, Ui, pos2, vec2,
 };
 
 use engine::{Engine, Key, Operator};
 
-use super::MessageBox;
-use crate::{
-    icons::Icon,
-    menu::{self, Entry, Menu},
-    program::{Border, Layout, Program, Shell},
-    theme,
-};
+use crate::icons;
 
 /// Width of the keys in the grid.
 const KEY_WIDTH: f32 = 36.0;
@@ -87,44 +81,32 @@ pub struct Calculator {
 
 impl Calculator {
     /// Puts the displayed number on the clipboard, without a trailing point.
-    fn copy(&self, ui: &Ui) {
+    fn copy(&self, ui: &mut Ui) {
         let text = self.engine.display();
-        ui.ctx().copy_text(text.trim_end_matches('.').into());
+        ui.copy(text.trim_end_matches('.'));
     }
 
     /// Draws the number, right aligned in a white field.
-    fn show_display(&self, ui: &Ui, rect: Rect) {
+    fn show_display(&self, ui: &mut Ui, rect: Rect) {
         let text = self.engine.display();
-        ui.interact(rect, ui.scope_id().with("display"), Sense::hover())
-            .widget_info(|| WidgetInfo::labeled(Role::Label, true, &text));
+        ui.area(Area::new("display", rect, Role::Label, &text).sense(Sense::Nothing));
 
-        theme::field(ui.painter(), rect);
-        ui.painter().text(
-            pos2(rect.right() - 5.0, rect.top() + 4.0),
-            Align2::RIGHT_TOP,
-            text,
-            theme::system_font(),
-            theme::BLACK,
-        );
+        ui.field(rect);
+        let corner = pos2(rect.right() - 5.0, rect.top() + 4.0);
+        ui.text(corner, Align2::RIGHT_TOP, &text, Color::BLACK);
     }
 
     /// Draws the sunken box that shows an M while the memory is in use.
-    fn show_memory(&self, ui: &Ui, rect: Rect) {
-        theme::bevel(ui.painter(), rect, 1, true);
+    fn show_memory(&self, ui: &mut Ui, rect: Rect) {
+        ui.bevel(rect, 1, true);
 
         if self.engine.has_memory() {
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "M",
-                theme::system_font(),
-                theme::BLACK,
-            );
+            ui.text(rect.center(), Align2::CENTER_CENTER, "M", Color::BLACK);
         }
     }
 
     /// Draws all keys with the top left corner at `origin` and presses what was clicked.
-    fn show_keys(&mut self, ui: &Ui, origin: egui::Pos2) {
+    fn show_keys(&mut self, ui: &mut Ui, origin: Pos2) {
         let grid = origin.x + KEY_WIDTH + MARGIN;
         let wide = (5.0 * KEY_WIDTH + 2.0 * GAP) / 3.0;
         let mut rect = Rect::from_min_size(pos2(grid, origin.y), vec2(wide.floor(), KEY_HEIGHT));
@@ -153,18 +135,16 @@ impl Calculator {
     }
 
     /// Draws one key.
-    fn show_key(&mut self, ui: &Ui, rect: Rect, label: &str, key: Key) {
-        if theme::push_button(ui, ui.scope_id().with(label), rect, label, color(key)).clicked() {
+    fn show_key(&mut self, ui: &mut Ui, rect: Rect, label: &str, key: Key) {
+        if ui.colored_button(rect, label, color(key)) {
             self.engine.press(key);
-            ui.ctx().request_repaint();
+            ui.repaint_after(0.0);
         }
     }
 
     /// Reads numbers, operators and the clipboard shortcuts from the keyboard.
-    fn handle_keys(&mut self, ui: &Ui) {
-        let events = ui.input(|input| input.events.clone());
-
-        for event in events {
+    fn handle_keys(&mut self, ui: &mut Ui) {
+        for event in ui.events() {
             match event {
                 Event::Text(text) => text
                     .chars()
@@ -178,62 +158,55 @@ impl Calculator {
                     }
                 }
                 Event::Copy => self.copy(ui),
-                Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers: Modifiers::NONE,
-                    ..
-                } => {
+                Event::Key(Modifiers::NONE, key) => {
                     if let Some(key) = control_key(key) {
                         self.engine.press(key);
                     }
                 }
-                _ => {}
+                Event::Key(..) | Event::Cut => {}
             }
         }
     }
 }
 
 /// The calculator key for a key that types no character.
-const fn control_key(key: egui::Key) -> Option<Key> {
+const fn control_key(key: retroui_app::Key) -> Option<Key> {
     match key {
-        egui::Key::Enter => Some(Key::Equals),
-        egui::Key::Escape => Some(Key::Clear),
-        egui::Key::Delete => Some(Key::ClearEntry),
-        egui::Key::Backspace => Some(Key::Backspace),
-        egui::Key::F9 => Some(Key::Negate),
+        retroui_app::Key::Enter => Some(Key::Equals),
+        retroui_app::Key::Escape => Some(Key::Clear),
+        retroui_app::Key::Delete => Some(Key::ClearEntry),
+        retroui_app::Key::Backspace => Some(Key::Backspace),
+        retroui_app::Key::Function(9) => Some(Key::Negate),
         _ => None,
     }
 }
 
 /// Text colour of a key: numbers are blue, operators and memory red, functions navy.
-const fn color(key: Key) -> Color32 {
+const fn color(key: Key) -> Color {
     match key {
-        Key::Digit(_) | Key::Point | Key::Negate => theme::BLUE,
-        Key::SquareRoot | Key::Percent | Key::Reciprocal => theme::NAVY,
-        _ => theme::RED,
+        Key::Digit(_) | Key::Point | Key::Negate => Color::BLUE,
+        Key::SquareRoot | Key::Percent | Key::Reciprocal => Color::NAVY,
+        _ => Color::RED,
     }
 }
 
-impl Program for Calculator {
+impl Application for Calculator {
     fn title(&self) -> String {
         "Calculator".into()
     }
 
-    fn icon(&self) -> Icon {
-        Icon::Calculator
+    fn icon(&self) -> Image {
+        icons::CALCULATOR
     }
 
     fn layout(&self) -> Layout {
         let width = 6.0 * KEY_WIDTH + 4.0 * GAP + 3.0 * MARGIN;
-        let height = 6.0 * KEY_HEIGHT + 4.0 * GAP + 3.0 * MARGIN + menu::HEIGHT + 1.0;
+        let height = 6.0 * KEY_HEIGHT + 4.0 * GAP + 3.0 * MARGIN + MENU_HEIGHT + 1.0;
 
         Layout::fixed(Border::Fixed, vec2(width, height))
     }
 
-    fn ui(&mut self, ui: &mut Ui, shell: &mut Shell) {
-        let client = ui.max_rect();
-        let bar = client.with_max_y(client.top() + menu::HEIGHT);
+    fn ui(&mut self, ui: &mut Ui) {
         let menus = [
             Menu {
                 title: "&Edit",
@@ -245,23 +218,16 @@ impl Program for Calculator {
             },
         ];
 
-        // Ask first: the key that closes a menu must not reach the engine.
-        let menu_was_open = menu::is_open(ui.ctx());
+        let (body, action) = ui.menu_bar(&menus);
 
-        match menu::bar(ui, bar, &menus, shell.active) {
+        match action {
             Some(Action::Copy) => self.copy(ui),
-            Some(Action::About) => {
-                shell.ask(MessageBox::about("Calculator"));
-            }
+            Some(Action::About) => ui.about("Calculator"),
             None => {}
         }
 
-        if shell.active && !menu_was_open {
-            self.handle_keys(ui);
-        }
-
-        let body = client.with_min_y(bar.bottom() + 1.0);
-        theme::fill(ui.painter(), body, theme::FACE);
+        self.handle_keys(ui);
+        ui.fill(body, Color::FACE);
 
         let display = Rect::from_min_size(
             body.min + vec2(MARGIN, MARGIN),
