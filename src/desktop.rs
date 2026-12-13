@@ -416,17 +416,44 @@ impl Desktop {
         false
     }
 
-    /// The open windows without dialogs of other windows, in the order they were opened.
+    /// The open windows without dialogs of other windows, in the order they were opened. Each is
+    /// followed by its workers.
     fn tasks(&self) -> Vec<Task> {
-        self.windows
-            .by_age()
-            .into_iter()
+        let windows = self.windows.by_age().into_iter();
+
+        windows
             .filter(|window| window.owner().is_none())
-            .map(|window| Task {
-                window: window.id(),
-                title: window.content.title(),
+            .flat_map(|window| {
+                let task = Task {
+                    window: window.id(),
+                    title: window.content.title(),
+                    worker: None,
+                };
+
+                std::iter::once(task).chain(self.worker_tasks(window.id()))
             })
             .collect()
+    }
+
+    /// The workers of a window and its dialogs.
+    fn worker_tasks(&self, id: WindowId) -> Vec<Task> {
+        let mut tasks = Vec::new();
+        let mut next = Some(id);
+
+        while let Some(window) = next {
+            let workers = self.workers.iter();
+            for worker in workers.filter(|worker| worker.owner() == window.number()) {
+                tasks.push(Task {
+                    window,
+                    title: format!("    Worker {}", tasks.len() + 1),
+                    worker: Some(worker.peer().clone()),
+                });
+            }
+
+            next = self.windows.dialog_of(window);
+        }
+
+        tasks
     }
 
     /// Ctrl+F4 closes the active window, Ctrl+F6 activates the next one.

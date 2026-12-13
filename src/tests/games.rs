@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{Event, Key, Modifiers, Pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use mastermind::Mastermind;
 use reversi::Reversi;
@@ -98,6 +98,16 @@ fn reversi_thinks_in_the_background() {
     assert_eq!(workers(&harness).len(), 1);
     assert_ne!(workers(&harness), first);
     press(&mut harness, Key::F2);
+    assert_eq!(workers(&harness), []);
+    play(&mut harness);
+    wait(&mut harness);
+
+    // The Task List ends the worker alone, and the game goes on with a new one.
+    tests::click(&mut harness, pos2(1000.0, 700.0), 2);
+    let line = tests::find(&harness, "    Worker 1").center();
+    tests::click(&mut harness, line, 1);
+    let end_task = tests::find(&harness, "End Task").center();
+    tests::click(&mut harness, end_task, 1);
     assert_eq!(workers(&harness), []);
     play(&mut harness);
     wait(&mut harness);

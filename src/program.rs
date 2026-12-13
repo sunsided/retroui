@@ -54,13 +54,15 @@ pub trait Program {
     }
 }
 
-/// An open window as listed by the Task List.
+/// An open window or a worker, as listed by the Task List.
 #[derive(Clone, Debug)]
 pub struct Task {
-    /// Its window.
+    /// Its window. Workers have the one that has made them.
     pub window: WindowId,
-    /// Its title.
+    /// The title of the window, or the name of the worker.
     pub title: String,
+    /// The worker, if this is one.
+    pub worker: Option<Peer>,
 }
 
 /// A service that a window offers to others.
@@ -123,7 +125,8 @@ pub struct Shell<'a> {
     pub window: WindowId,
     /// Whether that window is the active one and may read the keyboard.
     pub active: bool,
-    /// All open top-level windows but dialogs with an owner, in the order they were opened.
+    /// All open top-level windows but dialogs with an owner, in the order they were opened. Each is
+    /// followed by its workers.
     pub tasks: &'a [Task],
     /// The services of all windows at the beginning of the frame.
     pub services: Rc<[Service]>,
