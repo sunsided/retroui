@@ -20,6 +20,10 @@
 //! - The methods of [`Ui`] put components at fixed rectangles.
 //! - Other methods of [`Ui`] draw shapes, texts and images, and tell what the pointer does.
 //!
+//! Programs reach each other and the desktop in two ways: a call with [`System::call`] gets an
+//! answer, a message with [`System::post`] does not. [`shell`] has what the desktop can do, and
+//! [`tasks`] helps with several calls in a row.
+//!
 //! ```
 //! use retroui_app::{Application, Border, Image, Layout, Ui, elements::{button, column, label}, vec2};
 //!

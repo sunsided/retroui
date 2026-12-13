@@ -5,6 +5,10 @@
 //! anywhere, also outside of the process of its host.
 //!
 //! All rectangles and positions are relative to the top left corner of the window's contents.
+//!
+//! A request is for what the desktop can answer at once, and what only concerns the window, the files
+//! or the surroundings of the program itself. Whatever involves other windows, other programs or the
+//! user is a [`Method`](crate::Method) of the desktop, see [`shell`](crate::shell).
 
 use std::borrow::Cow;
 

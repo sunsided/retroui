@@ -109,28 +109,59 @@ the files from `target/modules`. To give the native version to someone, copy
 They are trusted more than other modules: their limits only catch mistakes, and "End Task" never
 closes them without asking.
 
-### Messages
+### Calls
 
-Windows can talk to each other, in the spirit of `PostMessage` and DDE. A program offers a service
-by naming it in `Application::service`. Others find it and send it a topic with some data:
+Windows can call functions of each other. Both sides share a `Method`, which has a name and the types
+of the parameter and the result:
 
 ```rust
-const TOTAL: Topic = Topic::Custom(0);
+const TOTAL: Method<u16, i64> = Method::new("example:ledger/totals#total");
+```
 
-if let Some(peer) = system.find("ledger").first() {
-    system.post(peer, TOTAL, "2026")?; // arrives at `on_message` in the next frame
+A program offers a service by naming it in `Application::service`, and answers in `on_call`:
+
+```rust
+fn on_call(&mut self, call: Invocation, _system: &mut System) -> Handled {
+    match call.arguments(TOTAL) {
+        Some(year) => TOTAL.answer(&self.total(year)),
+        None => Handled::Unknown,
+    }
 }
 ```
 
-A topic is a number: programs choose their own with `Topic::Custom`, and the others belong to
-retroui. The data is bytes, and may be text.
+Others find the service and call it. The result arrives at `on_response`, in a later frame:
 
-The receiver gets the sender along with the message and answers in the same way. Nothing waits for
-an answer. `on_disconnect` tells when the other window is gone.
+```rust
+if let Some(ledger) = system.find("ledger").first() {
+    self.asked = system.call(ledger, TOTAL, &2026).ok();
+}
+```
 
-The desktop offers the service `shell`, which lists and runs programs (see `retroui_app::SHELL`). If
-a loaded program wants to run something, you are asked first. `modules/runner` is an example for
-that.
+Nothing waits for a result, as all windows share one thread. But every call gets exactly one response,
+unless the other side keeps it open with `Handled::Later`. If the other window closes or crashes, it is
+`CallError::Gone`.
+
+When one call needs the result of another one, `retroui_app::tasks` lets you write them down in order:
+
+```rust
+let done = self.tasks.spawn(system, async move |link| {
+    let ledger = link.call(&Peer::DESKTOP, shell::RUN, program).await?;
+    link.call(&ledger, TOTAL, 2026).await
+});
+```
+
+If nobody has to answer, `system.post` sends a message with a topic, which is a number of your choice,
+and some bytes. It arrives at `on_message`. `on_disconnect` tells when a window is gone that this one
+has exchanged messages with.
+
+### The desktop
+
+The desktop itself is `Peer::DESKTOP`, and its functions are in `retroui_app::shell`. Every program may
+list the programs and run one, but you are asked first if it is a loaded one. `modules/runner` is an
+example for that. Listing, switching, ending and arranging windows and ending the session are for the
+programs of retroui only. Program Manager and the Task List are built with these functions: both are an
+`Application` like any other and a module. If Program Manager ever crashes, the same program without
+WebAssembly takes over.
 
 ### Workers
 
@@ -138,14 +169,14 @@ All windows share one thread, so a program must not compute for long. For that i
 
 ```rust
 if let Some(worker) = system.fork() {
-    system.post(&worker, SEARCH, position)?; // arrives at `on_work` in the worker
+    self.search = system.call(&worker, SEARCH, &position).ok(); // arrives at `on_call` in the worker
 }
 ```
 
 A worker is a second copy of the module without a window and with a memory of its own. It may take as
-long as it needs, but can do nothing except compute and answer with messages, which arrive at
-`on_message`. `system.kill(worker)` ends it at once, and it never outlives its window. A crash only
-ends the worker, and `on_disconnect` tells. `fork` returns `None` where there are no workers, so a
+long as it needs, but can do nothing except compute, answer, and send messages to its window.
+`system.kill(worker)` ends it at once, and it never outlives its window. A crash only ends the worker.
+Then its calls fail, and `on_disconnect` tells. `fork` returns `None` where there are no workers, so a
 program has to manage without. Reversi does its thinking this way.
 
 The worker starts through the same `export!` as the window. `system.parent()` tells them apart: it is the
@@ -154,12 +185,13 @@ window that has made the worker, and `None` in the window itself.
 Natively a worker is a thread with the interpreter. In the browser it is a Web Worker, where the
 browser runs the module by itself.
 
-### The shell
+### Other languages
 
-Program Manager uses the service `shell`, too. It is an `Application` like any other
-(`programs/program-manager`) and a module, but a part of retroui, as it is always needed. It and
-the bundled programs may run others without asking, and end the session. If the module ever crashes, the same
-program without WebAssembly takes over.
+`wit/retroui.wit` describes everything that a module and the desktop say to each other, in
+[WIT](https://component-model.bytecodealliance.org/design/wit.html). Modules are no components, though:
+they have three exports and two imports, and encode all values with
+[postcard](https://postcard.jamesmunns.com/wire-format.html). The docs of `retroui_app::abi` tell how.
+So far there is only a library for Rust.
 
 ## Window manager
 
