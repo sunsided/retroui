@@ -221,6 +221,13 @@ fn debugging() {
     harness.run_steps(3);
     press(&mut harness, Modifiers::NONE, Key::Enter);
     assert!(exists(&harness, "Count * 2 = 82"));
+    // `Print` means this window, but not if it names a file.
+    for line in ["Open \"b.txt\" For Output As 1", "Print #1, 7;: Close"] {
+        harness.event(Event::Text(line.into()));
+        harness.run_steps(3);
+        press(&mut harness, Modifiers::NONE, Key::Enter);
+    }
+    assert_eq!(storage::read("winbas.demo.b.txt"), Ok(Some(" 7 ".into())));
     press(&mut harness, Modifiers::NONE, Key::F5);
     assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
     assert!(exists(&harness, "Counted41"));

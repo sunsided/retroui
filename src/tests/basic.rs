@@ -503,3 +503,25 @@ fn large_files() {
     assert!(exists(&harness, "256000"));
     assert!(!exists(&harness, ERROR));
 }
+
+/// All files that a program leaves open are written in a single call when its window closes.
+#[test]
+fn large_files_at_the_end() {
+    let mut harness = run(&with_button(
+        "For i = 1 To 8\nOpen \"f\" & i For Output As i\nPrint #i, String$(32000, \"x\")\nNext\n\
+         Label1 = \"Ready\"",
+    ));
+    click_on(&mut harness, "Go");
+    harness.run_steps(40);
+    assert!(exists(&harness, "Ready"));
+    assert_eq!(storage::read("demo.f1"), Ok(None));
+
+    press(&mut harness, Modifiers::CTRL, Key::F4);
+    harness.run_steps(10);
+    assert!(!exists(&harness, ERROR));
+    assert!(!exists(&harness, "Demo"));
+    for i in 1..=8 {
+        let file = storage::read(&format!("demo.f{i}")).unwrap();
+        assert_eq!(file.map(|file| file.len()), Some(32001), "{i}");
+    }
+}

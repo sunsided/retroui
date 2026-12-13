@@ -338,11 +338,12 @@ impl Run {
     fn evaluate(&mut self, line: &str, system: &mut System) -> Result<(), String> {
         let procedure = self.session.machine.procedure();
         let procedure = procedure.ok_or("No procedure is running.")?;
-        // Here it is clear where to print.
+        // Here it is clear where to print, unless that is a file.
         let line = line.trim_start();
         let printed = line
             .get(..6)
             .filter(|word| word.eq_ignore_ascii_case("print "))
+            .filter(|_| !line[6..].trim_start().starts_with('#'))
             .map(|_| format!("? {}", &line[6..]));
         let snippet = self
             .debugger
