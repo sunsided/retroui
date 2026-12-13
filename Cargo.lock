@@ -2624,6 +2624,7 @@ dependencies = [
  "reversi",
  "serde",
  "solitaire",
+ "task-list",
  "tiles",
  "walls",
  "wasm-bindgen-futures",
@@ -3029,6 +3030,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "task-list"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
+name = "taskman"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+ "task-list",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! A window full of program icons.
 
 use retroui_app::{
-    Bars, Drag, Image, Interaction, Key, Modifiers, Pos2, Rect, Ui, Vec2, pos2, vec2,
+    Bars, Drag, Image, Interaction, Key, Modifiers, Pos2, Rect, Ui, Vec2, pos2, shell, vec2,
     windows::ICON_CELL,
 };
 
@@ -11,7 +11,7 @@ const MARGIN: f32 = 4.0;
 /// A program that can be started.
 pub struct Program {
     /// Its number at the desktop.
-    number: usize,
+    number: u32,
     /// Label below the icon.
     name: String,
     /// The icon.
@@ -21,28 +21,14 @@ pub struct Program {
 }
 
 impl Program {
-    /// Reads the data of a message about a [`Topic::Program`](retroui_app::Topic::Program). Also
-    /// returns the name of the group.
-    pub fn parse(text: &str) -> Option<(Self, &str)> {
-        let mut lines = text.splitn(4, '\n');
-        let number = lines.next()?.parse().ok()?;
-        let group = lines.next()?;
-        let name = lines.next()?.into();
-        let icon = lines.next()?.to_owned().into();
-
-        let program = Self {
-            number,
-            name,
-            icon,
-            place: None,
-        };
-
-        Some((program, group))
-    }
-
-    /// The same at a place that was saved before.
-    pub fn at(self, place: Option<Pos2>) -> Self {
-        Self { place, ..self }
+    /// A program at the place that was saved before, if there is one.
+    pub fn new(program: shell::Program, place: Option<Pos2>) -> Self {
+        Self {
+            number: program.id,
+            name: program.name,
+            icon: program.icon,
+            place,
+        }
     }
 
     /// Label below the icon.
@@ -99,7 +85,7 @@ impl Group {
     }
 
     /// Number of the highlighted program.
-    pub fn selected(&self) -> usize {
+    pub fn selected(&self) -> u32 {
         self.programs[self.selected].number
     }
 
@@ -133,7 +119,7 @@ impl Group {
     }
 
     /// Draws the group. Returns the number of the program to start.
-    pub fn show(&mut self, ui: &mut Ui) -> Option<usize> {
+    pub fn show(&mut self, ui: &mut Ui) -> Option<u32> {
         let mut columns = 1;
         let mut right = MARGIN + 2.0 * ICON_CELL.x;
         while right <= ui.client().right() {
@@ -169,7 +155,7 @@ impl Group {
     }
 
     /// Moves the highlight with the arrow keys and starts a program with Enter.
-    fn handle_keys(&mut self, ui: &mut Ui, columns: usize, places: &[Pos2]) -> Option<usize> {
+    fn handle_keys(&mut self, ui: &mut Ui, columns: usize, places: &[Pos2]) -> Option<u32> {
         let mut pressed = |key| ui.pressed(Modifiers::NONE, key);
         let is_arranged = self.arranged().next().is_some();
         let last = self.programs.len() - 1;
@@ -204,7 +190,7 @@ impl Group {
     }
 
     /// Draws the icons at their `places`. Returns the number of the one with a double click.
-    fn show_icons(&mut self, ui: &mut Ui, mut places: Vec<Pos2>) -> Option<usize> {
+    fn show_icons(&mut self, ui: &mut Ui, mut places: Vec<Pos2>) -> Option<u32> {
         let extent = places.iter().fold(Vec2::ZERO, |size, place| {
             size.max(cell(*place).max.to_vec2())
         });
@@ -346,13 +332,18 @@ mod tests {
     /// the closest icon.
     #[test]
     fn places_and_neighbours() {
-        let program = |number: usize| {
-            let text = format!("{number}\nGroup\nName\n0");
-            Program::parse(&text).expect("the text is complete").0
+        let program = |id, place| {
+            let program = shell::Program {
+                id,
+                group: "Group".into(),
+                name: "Name".into(),
+                icon: Image::new("0"),
+            };
+            Program::new(program, place)
         };
-        let mut group = Group::new(program(0));
-        group.add(program(1).at(Some(pos2(10.0, 10.0))));
-        group.add(program(2));
+        let mut group = Group::new(program(0, None));
+        group.add(program(1, Some(pos2(10.0, 10.0))));
+        group.add(program(2, None));
 
         let [width, height] = [ICON_CELL.x, ICON_CELL.y];
         let places = group.places(3);

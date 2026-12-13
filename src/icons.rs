@@ -1,16 +1,11 @@
-//! The 32×32 icons of programs and windows, see [`Image`] for their format.
+//! The 32×32 icons of programs and windows, see [`Image`](retroui_app::Image) for their format.
 
 use eframe::egui::{
     self, Align, Id, Rect, Response, Sense, TextureHandle, Ui, WidgetInfo, pos2, text::LayoutJob,
     vec2,
 };
 
-use retroui_app::Image;
-
 use crate::{sprite, theme};
-
-/// A list in a window.
-pub const TASK_LIST: Image = Image::new(include_str!("../assets/icons/task_list.txt"));
 
 /// An icon above its label, as in program groups and for minimized windows.
 ///
@@ -73,9 +68,9 @@ mod tests {
             program_manager::GROUP,
             program_manager::ICON,
             solitaire::ICON,
+            task_list::ICON,
             tiles::ICON,
             walls::ICON,
-            TASK_LIST,
             retroui_app::dialogs::INFORMATION,
         ] {
             let pixels = icon.pixels();

@@ -3,8 +3,8 @@
 mod scroll;
 
 use eframe::egui::{
-    Align, Align2, AsIdSalt, Event, Frame, Id, Key, Margin, Modifiers, Rect, Response, Sense,
-    TextEdit, Ui, WidgetInfo, accesskit::Role, text::CCursor, text_edit::TextEditState,
+    Align, Align2, AsIdSalt, Event, Frame, Id, Margin, Rect, Response, Sense, TextEdit, Ui,
+    WidgetInfo, accesskit::Role, text::CCursor, text_edit::TextEditState,
     text_selection::CCursorRange, vec2,
 };
 
@@ -178,13 +178,4 @@ fn paint_line(ui: &Ui, rect: Rect, text: &str, selected: bool) {
         theme::system_font(),
         color,
     );
-}
-
-/// Moves a selection among `count` lines with the arrow keys. Returns the new line, if any.
-pub fn step_selection(ui: &Ui, selected: Option<usize>, count: usize) -> Option<usize> {
-    let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
-    let down = pressed(Key::ArrowDown);
-    let up = pressed(Key::ArrowUp);
-
-    retroui_app::step(selected, count, [up, down])
 }

@@ -154,8 +154,7 @@ impl<'a> System<'a> {
         self.open(MessageBox::inform(format!("About {program}"), &lines));
     }
 
-    /// All windows that offer a service, starting with those of the desktop itself. Upper and
-    /// lower case do not matter. While a program starts, it does not find anything yet.
+    /// All windows that offer a service. Upper and lower case do not matter. While a program starts, it does not find anything yet.
     pub fn find(&mut self, service: &str) -> Vec<Peer> {
         match self.request(Request::Find(service)) {
             Answer::Peers(peers) => peers,
@@ -167,8 +166,8 @@ impl<'a> System<'a> {
     /// order. They are lost if the receiver is gone, or cannot keep up with them.
     ///
     /// # Errors
-    /// Describes the problem if the data is longer than [`MAX_MESSAGE`], the number of the topic
-    /// does not fit into 32 bits, or the program has done [`MAX_EFFECTS`] such things at once.
+    /// Describes the problem if the data is longer than [`MAX_MESSAGE`], or the program has done
+    /// [`MAX_EFFECTS`] such things at once.
     pub fn post(
         &mut self,
         to: &Peer,
@@ -178,9 +177,6 @@ impl<'a> System<'a> {
         let data = data.into();
         if data.len() > MAX_MESSAGE {
             return Err("The message is too long.".into());
-        }
-        if !topic.is_portable() {
-            return Err("The number of the topic is too large.".into());
         }
         if self.is_full() {
             return Err(CallError::Busy.to_string());

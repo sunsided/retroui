@@ -43,7 +43,7 @@ fn start(code: &Arc<[u8]>, ctx: &Context) -> Worker {
     let mut worker = Worker::start(fork, ctx).expect("there are threads");
     worker.send(Message {
         from: peer(OWNER),
-        topic: Topic::Custom(0),
+        topic: Topic(0),
         data: Vec::new(),
     });
 
@@ -54,7 +54,7 @@ fn start(code: &Arc<[u8]>, ctx: &Context) -> Worker {
 fn post(to: u64, size: usize) -> Effect {
     Effect::Post {
         to: peer(to),
-        topic: Topic::Custom(1),
+        topic: Topic(1),
         data: vec![0; size],
     }
 }

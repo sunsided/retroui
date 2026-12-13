@@ -7,6 +7,9 @@
 /// Program Manager, which is always needed and thus a part of retroui itself.
 pub const PROGRAM_MANAGER: &[u8] = include_bytes!(concat!(env!("MODULES"), "/progman.wasm"));
 
+/// The Task List, which has to open whatever happens to the network.
+pub const TASK_LIST: &[u8] = include_bytes!(concat!(env!("MODULES"), "/taskman.wasm"));
+
 /// Reads a module and hands its contents to `done`, or the reason why that failed.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load(file: &str, done: impl FnOnce(Result<Vec<u8>, String>)) {

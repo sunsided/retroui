@@ -1,17 +1,16 @@
 //! Program Manager: the shell, with program groups as windows inside of its own window.
 //!
-//! It is a program like any other and talks to the desktop with messages, see
-//! [`SHELL`]. The desktop tells it all programs when it starts.
+//! It is a program like any other and lets the desktop do everything by calls, see [`shell`].
 
 mod group;
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
 use retroui_app::{
-    Application, Border, Closing, Entry, Image, Key, Layout, Menu, Message, Modifiers, Pos2, Reply,
-    SHELL, System, Topic, Ui, WindowId,
+    Application, Border, CallId, Closing, Entry, Image, Key, Layout, Menu, Modifiers, Peer, Pos2,
+    Reply, Response, System, Ui, WindowId,
     dialogs::MessageBox,
-    pos2, vec2,
+    pos2, shell, vec2,
     windows::{self, Child, Window, Windows},
 };
 
@@ -61,6 +60,8 @@ pub struct ProgramManager {
     system: String,
     /// The saved places of icons by group and program, once they were read.
     places: Option<BTreeMap<String, Pos2>>,
+    /// The call that returns the next programs.
+    asked: Option<CallId>,
 }
 
 impl Default for ProgramManager {
@@ -71,11 +72,17 @@ impl Default for ProgramManager {
             arranged: false,
             system: String::new(),
             places: None,
+            asked: None,
         }
     }
 }
 
 impl ProgramManager {
+    /// Asks the desktop for its programs, beginning with this number.
+    fn ask_programs(&mut self, first: u32, system: &mut System) {
+        self.asked = system.call(&Peer::DESKTOP, shell::PROGRAMS, &first).ok();
+    }
+
     /// Puts a program into its group, which is opened if it is the first one.
     fn add(&mut self, program: Program, group: &str) {
         let groups = self.groups.by_age();
@@ -186,8 +193,9 @@ impl ProgramManager {
     }
 
     /// Lets the desktop start the program with this number.
-    fn start(&self, number: usize, system: &mut System) {
-        send(system, Topic::Run, &number.to_string());
+    fn start(&self, number: u32, system: &mut System) {
+        // If the program cannot run, the desktop tells that by itself.
+        let _ = system.call(&Peer::DESKTOP, shell::RUN, &number);
 
         if self.minimize_on_use {
             system.minimize();
@@ -255,6 +263,10 @@ impl Application for ProgramManager {
         }
     }
 
+    fn on_start(&mut self, system: &mut System) {
+        self.ask_programs(0, system);
+    }
+
     fn ui(&mut self, ui: &mut Ui) {
         if self.system.is_empty() {
             let version = ui.version();
@@ -296,22 +308,29 @@ impl Application for ProgramManager {
         }
     }
 
-    fn on_message(&mut self, message: Message, system: &mut System) {
-        // Anyone can send messages, but only the desktop knows its programs.
-        if message.topic == Topic::Program
-            && system.find(SHELL).first() == Some(&message.from)
-            && let Some((program, group)) = message.text().and_then(Program::parse)
-        {
+    fn on_response(&mut self, response: Response, system: &mut System) {
+        if Some(response.id) != self.asked {
+            return;
+        }
+        let programs = response.result(shell::PROGRAMS).unwrap_or_default();
+
+        // There may be more, and the last answer is empty.
+        if let Some(last) = programs.last() {
+            self.ask_programs(last.id + 1, system);
+        }
+
+        for program in programs {
+            let group = program.group.clone();
             let places = self.places.get_or_insert_with(|| load(system));
-            let place = places.get(&key(group, program.name())).copied();
-            self.add(program.at(place), group);
+            let place = places.get(&key(&group, &program.name)).copied();
+            self.add(Program::new(program, place), &group);
         }
     }
 
     /// The only question with a choice is whether to end the session.
     fn on_reply(&mut self, reply: Reply, system: &mut System) {
         if reply == Reply::Yes {
-            send(system, Topic::Exit, "");
+            let _ = system.call(&Peer::DESKTOP, shell::EXIT, &());
         }
     }
 
@@ -342,12 +361,4 @@ fn parse(line: &str) -> Option<(String, Pos2)> {
     let [x, y] = [x, y].map(|number| number.parse().ok().filter(|n| (0.0..=FAR).contains(n)));
 
     Some((key.into(), pos2(x?, y?)))
-}
-
-/// Sends a message to the desktop.
-fn send(system: &mut System, topic: Topic, text: &str) {
-    if let Some(shell) = system.find(SHELL).first() {
-        // These messages are much shorter than the limit, which is the only problem there is.
-        let _ = system.post(shell, topic, text);
-    }
 }

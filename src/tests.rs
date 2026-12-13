@@ -81,7 +81,6 @@ pub fn program<A: Application>(program: A) -> Harness<'static, Hosted<A>> {
                 let mut shell = Shell {
                     window,
                     active: true,
-                    tasks: &[],
                     services: Rc::default(),
                     commands: Vec::new(),
                 };

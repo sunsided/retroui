@@ -36,9 +36,9 @@ const DELAY: f64 = 0.7;
 const PACE: usize = 500;
 
 /// Asks a worker for the best move, with a [`Task`].
-const SEARCH: Topic = Topic::Custom(0);
+const SEARCH: Topic = Topic(0);
 /// The best move, with the number of the cell. There is none without a number.
-const FOUND: Topic = Topic::Custom(1);
+const FOUND: Topic = Topic(1);
 
 /// How far the computer looks ahead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,12 +1,12 @@
-//! Runner: starts other programs by sending messages to the desktop.
+//! Runner: lets the desktop start other programs.
 //!
-//! An example for [`System::find`], [`System::post`] and [`Application::on_message`]. Build it
+//! An example for [`System::call`] and [`Application::on_response`]. Build it
 //! with `task module:build` and drop `runner.wasm` on the desktop.
 
 use retroui_app::{
-    Application, Border, Image, Key, Layout, Message, Modifiers, Peer, Picked, SHELL, System,
-    Topic, Ui,
+    Application, Border, CallId, Image, Key, Layout, Modifiers, Peer, Picked, Response, System, Ui,
     elements::{button, column, label, list_box, row, space},
+    shell::{self, Program},
     vec2,
 };
 
@@ -24,10 +24,12 @@ enum Action {
 /// The program.
 #[derive(Default)]
 pub struct Runner {
-    /// The desktop, once it was found.
-    shell: Option<Peer>,
-    /// Names of all programs, as the desktop tells them.
-    programs: Vec<String>,
+    /// All programs of the desktop.
+    programs: Vec<Program>,
+    /// The call that returns more of them.
+    listing: Option<CallId>,
+    /// The call that has started a program, with its name.
+    starting: Option<(CallId, String)>,
     /// Index of the highlighted program.
     selected: usize,
     /// What happened last.
@@ -35,28 +37,25 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// Finds the desktop and asks for its programs.
-    fn connect(&mut self, system: &mut System) {
-        if let Some(shell) = system.find(SHELL).into_iter().next() {
-            self.send(&shell, Topic::Programs, "", system);
-            self.shell = Some(shell);
-        }
-    }
+    /// Asks for the programs that are still missing.
+    fn ask_programs(&mut self, system: &mut System) {
+        let first = self.programs.last().map_or(0, |last| last.id + 1);
 
-    /// Sends a message to the desktop.
-    fn send(&mut self, shell: &Peer, topic: Topic, text: &str, system: &mut System) {
-        if let Err(problem) = system.post(shell, topic, text) {
-            self.status = problem;
-        }
+        self.listing = system.call(&Peer::DESKTOP, shell::PROGRAMS, &first).ok();
     }
 
     /// Asks the desktop to start the highlighted program.
     fn run(&mut self, system: &mut System) {
-        if let Some(shell) = self.shell.clone()
-            && let Some(program) = self.programs.get(self.selected).cloned()
-        {
-            self.status = "Waiting...".into();
-            self.send(&shell, Topic::Run, &program, system);
+        let Some(program) = self.programs.get(self.selected) else {
+            return;
+        };
+
+        match system.call(&Peer::DESKTOP, shell::RUN, &program.id) {
+            Ok(id) => {
+                self.starting = Some((id, program.name.clone()));
+                self.status = "Waiting...".into();
+            }
+            Err(problem) => self.status = problem.to_string(),
         }
     }
 }
@@ -74,11 +73,11 @@ impl Application for Runner {
         Layout::fixed(Border::Fixed, vec2(280.0, 170.0))
     }
 
-    fn ui(&mut self, ui: &mut Ui) {
-        if self.shell.is_none() {
-            self.connect(ui);
-        }
+    fn on_start(&mut self, system: &mut System) {
+        self.ask_programs(system);
+    }
 
+    fn ui(&mut self, ui: &mut Ui) {
         if let Some(index) = ui.step_selection(Some(self.selected), self.programs.len()) {
             self.selected = index;
         }
@@ -86,7 +85,7 @@ impl Application for Runner {
         let key = ui
             .pressed(Modifiers::NONE, Key::Enter)
             .then_some(Action::Run);
-        let names = self.programs.iter().map(String::as_str);
+        let names = self.programs.iter().map(|program| program.name.as_str());
         let content = column([
             row([
                 list_box("programs", names, Some(self.selected), Action::Pick).grow(),
@@ -113,18 +112,19 @@ impl Application for Runner {
         }
     }
 
-    fn on_message(&mut self, message: Message, _system: &mut System) {
-        // Anyone can send messages, but only the desktop knows its programs.
-        if Some(&message.from) != self.shell.as_ref() {
-            return;
-        }
+    fn on_response(&mut self, response: Response, system: &mut System) {
+        if Some(response.id) == self.listing {
+            let programs = response.result(shell::PROGRAMS).unwrap_or_default();
 
-        let text = message.text().unwrap_or_default();
-        match message.topic {
-            Topic::Programs => self.programs = text.lines().map(String::from).collect(),
-            Topic::Started => self.status = format!("{text} was started."),
-            Topic::Refused => self.status = format!("{text} must not be started."),
-            _ => {}
+            if !programs.is_empty() {
+                self.programs.extend(programs);
+                self.ask_programs(system);
+            }
+        } else if let Some((_, name)) = self.starting.take_if(|(id, _)| *id == response.id) {
+            self.status = match response.result(shell::RUN) {
+                Ok(_) => format!("{name} was started."),
+                Err(problem) => problem.to_string(),
+            };
         }
     }
 }

@@ -137,7 +137,7 @@ impl Worker {
             for effect in outcome.effects.into_iter().take(1 + MAX_EFFECTS) {
                 match effect {
                     Effect::Post { to, topic, data }
-                        if to.window == self.owner && check::message(topic, &data) =>
+                        if to.window == self.owner && check::message(&data) =>
                     {
                         let from = self.peer.clone();
                         post(Letter::Message(Message { from, topic, data }));

@@ -1,47 +1,82 @@
-//! What the desktop offers to programs through messages, see [`SHELL`].
+//! What the desktop does for programs, see [`shell`].
 
 use eframe::egui::Ui;
-use retroui_app::{Message, Peer, SHELL, Topic, dialogs::MessageBox};
+use retroui_app::{
+    CallId, Invocation, Peer,
+    dialogs::MessageBox,
+    shell::{self, Task},
+};
 
 use crate::{
     hosted::Hosted,
-    program::{Closing, Command, Image, Layout, Program, Reply, Service, Shell},
+    program::{Closing, Command, Image, Layout, Program, Reply, Shell},
     programs::Entry,
 };
 
 /// The number of the desktop as a receiver. No window ever gets it.
-pub const DESKTOP: u64 = u64::MAX;
+pub const DESKTOP: u64 = Peer::DESKTOP.window;
 /// Title of the question, of which there is only one at a time.
 pub const TITLE: &str = "Run Program";
 
-/// The desktop as seen by programs.
-pub const fn peer() -> Peer {
-    Peer {
-        window: DESKTOP,
-        module: None,
+/// A call to the desktop.
+pub enum Wish {
+    /// See [`shell::PROGRAMS`].
+    Programs(u32),
+    /// See [`shell::RUN`].
+    Run(u32),
+    /// Something that only trusted programs may do.
+    Manage(Manage),
+}
+
+/// What concerns the windows of other programs, or the session.
+pub enum Manage {
+    /// See [`shell::WINDOWS`].
+    Windows(Vec<Task>),
+    /// See [`shell::SWITCH_TO`].
+    SwitchTo(Peer),
+    /// See [`shell::END`].
+    End(Peer),
+    /// See [`shell::CASCADE`].
+    Cascade,
+    /// See [`shell::TILE`].
+    Tile,
+    /// See [`shell::EXIT`].
+    Exit,
+}
+
+impl Wish {
+    /// What a call is about, if the desktop knows the method.
+    pub fn new(call: &Invocation) -> Option<Self> {
+        let programs = call.arguments(shell::PROGRAMS).map(Self::Programs);
+
+        programs
+            .or_else(|| call.arguments(shell::RUN).map(Self::Run))
+            .or_else(|| Manage::new(call).map(Self::Manage))
     }
 }
 
-/// The service for the list of all.
-pub fn service() -> Service {
-    Service {
-        name: SHELL.into(),
-        peer: peer(),
+impl Manage {
+    /// What a call is about, if it is one of these.
+    fn new(call: &Invocation) -> Option<Self> {
+        let windows = call.arguments(shell::WINDOWS).map(Self::Windows);
+
+        windows
+            .or_else(|| call.arguments(shell::SWITCH_TO).map(Self::SwitchTo))
+            .or_else(|| call.arguments(shell::END).map(Self::End))
+            .or_else(|| call.arguments(shell::CASCADE).map(|()| Self::Cascade))
+            .or_else(|| call.arguments(shell::TILE).map(|()| Self::Tile))
+            .or_else(|| call.arguments(shell::EXIT).map(|()| Self::Exit))
     }
 }
 
-/// An answer of the desktop to a program.
-pub fn answer(to: &Peer, topic: Topic, text: &str) -> Command {
-    Command::Post(to.window, message(topic, text))
-}
-
-/// A message from the desktop.
-pub fn message(topic: Topic, text: &str) -> Message {
-    Message {
-        from: peer(),
-        topic,
-        data: text.into(),
-    }
+/// A window that wants to know when the list of windows changes.
+pub struct Watcher {
+    /// The window.
+    pub window: u64,
+    /// Its call of [`shell::WINDOWS`].
+    pub id: CallId,
+    /// The list it knows.
+    pub known: Vec<Task>,
 }
 
 /// The wish of a program to run another one.
@@ -49,6 +84,8 @@ pub fn message(topic: Topic, text: &str) -> Message {
 pub struct Run {
     /// Who wants it.
     pub from: Peer,
+    /// Its call of [`shell::RUN`].
+    pub id: CallId,
     /// What to run.
     pub entry: Entry,
 }

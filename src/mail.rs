@@ -193,7 +193,7 @@ mod tests {
     fn message(from: u64, data: Vec<u8>) -> Message {
         Message {
             from: peer(from),
-            topic: Topic::Custom(0),
+            topic: Topic(0),
             data,
         }
     }

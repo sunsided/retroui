@@ -541,7 +541,7 @@ mod tests {
                 system.call(&to, ADD, &1).expect("there is room");
             }
             assert_eq!(system.call(&to, ADD, &1), Err(CallError::Busy));
-            assert!(system.post(&to, Topic::Custom(0), "").is_err());
+            assert!(system.post(&to, Topic(0), "").is_err());
         }
 
         fn on_call(&mut self, call: Invocation, system: &mut System) -> Handled {
@@ -605,7 +605,7 @@ mod tests {
         };
         let start: Start = |system| {
             if let Some(parent) = system.parent() {
-                let sent = system.post(&parent, Topic::Custom(0), "ready");
+                let sent = system.post(&parent, Topic(0), "ready");
                 sent.expect("it is short");
             }
 

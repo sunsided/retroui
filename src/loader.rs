@@ -511,7 +511,7 @@ impl Loaded {
                 let dialog = Hosted::with(|system: &mut System| FileDialog::new(query, system));
                 shell.ask(dialog);
             }
-            Effect::Post { to, topic, data } if check::message(topic, &data) => {
+            Effect::Post { to, topic, data } if check::message(&data) => {
                 shell.post(self.module(), &to, topic, data);
             }
             Effect::Call {
@@ -625,16 +625,12 @@ impl Program for Loaded {
     }
 }
 
-/// Starts a program from the contents of a file, or tells why that is not possible.
-pub fn launch(file: &str, origin: Origin, bytes: Result<&[u8], String>) -> Command {
-    match bytes.and_then(|bytes| Loaded::start(file, origin, bytes)) {
-        Ok(program) => Command::Launch(Box::new(program)),
-        Err(problem) => {
-            let file = file.to_uppercase();
-            let lines = [format!("Cannot run {file}."), problem];
-            Command::Launch(Box::new(error(&file, &lines)))
-        }
-    }
+/// The message that a file cannot run.
+pub fn refusal(file: &str, problem: String) -> Hosted<MessageBox> {
+    let file = file.to_uppercase();
+    let lines = [format!("Cannot run {file}."), problem];
+
+    error(&file, &lines)
 }
 
 /// The message after a crash, which every user of Windows 3.1 knows.

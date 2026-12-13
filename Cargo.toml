@@ -51,6 +51,7 @@ notepad = { path = "programs/notepad" }
 paintbrush = { path = "programs/paintbrush" }
 reversi = { path = "programs/reversi" }
 solitaire = { path = "programs/solitaire" }
+task-list = { path = "programs/task-list" }
 tiles = { path = "programs/tiles" }
 walls = { path = "programs/walls" }
 serde = "1"

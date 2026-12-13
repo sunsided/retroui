@@ -65,17 +65,6 @@ pub trait Program {
     }
 }
 
-/// An open window or a worker, as listed by the Task List.
-#[derive(Clone, Debug)]
-pub struct Task {
-    /// Its window. Workers have the one that has made them.
-    pub window: WindowId,
-    /// The title of the window, or the name of the worker.
-    pub title: String,
-    /// The worker, if this is one.
-    pub worker: Option<Peer>,
-}
-
 /// A service that a window offers to others.
 #[derive(Clone, Debug)]
 pub struct Service {
@@ -96,15 +85,13 @@ pub enum Command {
         /// The dialog.
         dialog: Box<dyn Program>,
     },
-    /// Load this module, which comes with retroui, and start it.
-    Load(&'static str),
     /// Hand a message to the window with this number, in the next frame.
     Post(u64, Message),
     /// Call a method of the window with this number, in the next frame.
     Call(u64, Invocation),
     /// Hand the answer of this window to the one that has called it.
     Respond(WindowId, Response),
-    /// Run a program for another one, or not, after the user was asked.
+    /// Run a program for another one, or not, as the user has decided.
     Decide(Run, bool),
     /// Close the dialog and hand its answer to its owner.
     Reply(WindowId, Reply),
@@ -135,21 +122,18 @@ pub enum Command {
 }
 
 /// The view a program has of the desktop while it is drawn.
-pub struct Shell<'a> {
+pub struct Shell {
     /// The top-level window that is being drawn.
     pub window: WindowId,
     /// Whether that window is the active one and may read the keyboard.
     pub active: bool,
-    /// All open top-level windows but dialogs with an owner, in the order they were opened. Each is
-    /// followed by its workers.
-    pub tasks: &'a [Task],
     /// The services of all windows at the beginning of the frame.
     pub services: Rc<[Service]>,
     /// Requests to the desktop, in order.
     pub commands: Vec<Command>,
 }
 
-impl Shell<'_> {
+impl Shell {
     /// Asks the desktop to carry out `command` after this frame.
     pub fn send(&mut self, command: Command) {
         self.commands.push(command);
