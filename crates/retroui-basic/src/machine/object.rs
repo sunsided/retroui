@@ -1,9 +1,9 @@
 //! Forms and controls while the program runs.
 
-use super::{Machine, NotStarted};
+use super::{Happening, Machine};
 use crate::{
     Fault, Kind, Value,
-    image::Op,
+    image::{Op, Passing},
     object::{Class, Event, Method, Object, Property},
 };
 
@@ -90,39 +90,73 @@ impl Machine {
     pub fn fire(&mut self, object: u32, event: Event) {
         let is_known = self.image.handlers.contains_key(&(object, event));
         // These only tell that something is the case, so once is enough.
-        let is_waiting =
-            matches!(event, Event::Resize | Event::Timer) && self.events.contains(&(object, event));
+        let is_waiting = matches!(event, Event::Resize | Event::Timer)
+            && self.events.iter().any(|next| next.is((object, event)));
 
         if is_known && !is_waiting && self.events.len() < MAX_EVENTS {
-            self.events.push_back((object, event));
+            self.events.push_back(Happening {
+                object,
+                event,
+                arguments: Vec::new(),
+            });
         }
     }
 
     /// Whether the procedure for such an event is running, or is going to.
     #[must_use]
     pub fn is_handling(&self, event: Event) -> bool {
-        let is_waiting = self.events.iter().any(|(_, other)| *other == event);
+        let is_waiting = self.events.iter().any(|next| next.event == event);
+        let mut running = self.frames.iter().filter_map(|frame| frame.event);
 
-        is_waiting || self.frames.iter().any(|frame| frame.event == Some(event))
+        is_waiting || running.any(|(_, other)| other == event)
     }
 
     /// Starts the procedure for the next event. Returns whether there was one.
     #[inline(never)]
     pub(super) fn begin_event(&mut self) -> bool {
-        let Some((object, event)) = self.events.pop_front() else {
+        let Some(next) = self.events.pop_front() else {
             return false;
         };
+        let Happening {
+            object,
+            event,
+            arguments,
+        } = next;
 
-        let image = self.image.clone();
-        if let Some(index) = image.handlers.get(&(object, event)) {
-            let index = *index as usize;
-            let started =
-                self.enter_event(index, &image.procedures[index], Vec::new(), Some(event));
-            // With so many running procedures there is nothing better than to forget it.
-            let (Ok(()) | Err(NotStarted::Busy | NotStarted::Arguments)) = started;
+        // With too many running procedures there is nothing better than to forget it.
+        let has_begun = self.handle_event(object, event, arguments).unwrap_or(true);
+        if !has_begun && event == Event::Unload {
+            self.unload(object);
         }
 
         true
+    }
+
+    /// Starts the procedure for an event, if there is one. Returns whether that is so.
+    pub(super) fn handle_event(
+        &mut self,
+        object: u32,
+        event: Event,
+        mut arguments: Vec<Value>,
+    ) -> Result<bool, Fault> {
+        let image = self.image.clone();
+        let Some(index) = image.handlers.get(&(object, event)) else {
+            return Ok(false);
+        };
+        let procedure = &image.procedures[*index as usize];
+
+        // The parameters can be left out.
+        arguments.truncate(procedure.parameters.len());
+        for (argument, passing) in arguments.iter_mut().zip(&procedure.parameters) {
+            if let Passing::Value(kind) | Passing::Reference(kind) = passing {
+                *argument = argument.clone().convert(*kind)?;
+            }
+        }
+        let event = Some((object, event));
+        self.enter_event(*index as usize, procedure, arguments, event)
+            .map_err(|_| Fault::STACK)?;
+
+        Ok(true)
     }
 
     /// Carries out an operation that uses an object.
@@ -157,7 +191,7 @@ impl Machine {
                 self.content = content;
             }
             Op::Method(object, method) => self.call_method(object as usize, method)?,
-            _ => {}
+            _ => self.use_form(op)?,
         }
 
         Ok(())
@@ -201,6 +235,8 @@ impl Machine {
                 let freed: usize = lines.iter().map(|line| LINE_CONTENT + line.len()).sum();
                 self.content -= freed;
             }
+            // These have their own operations.
+            Method::Hide | Method::Show => {}
         }
 
         // The lines behind have to move.

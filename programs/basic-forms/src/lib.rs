@@ -1,7 +1,7 @@
 //! Runs compiled Visual Basic programs.
 //!
-//! [`Player`] is a program that shows the first form of an [`Image`] and runs the code behind it.
-//! Everything about the form is inside of the [`Machine`](retroui_basic::Machine); [`form`] draws that and passes on what the
+//! [`Player`] is a program that shows the forms of an [`Image`] and runs the code behind them.
+//! Everything about the forms is inside of the [`Machine`](retroui_basic::Machine); [`form`] draws that and passes on what the
 //! user does. [`Session`] keeps both together, for Visual Basic as well.
 //!
 //! ```mermaid
@@ -12,7 +12,7 @@
 //!         Player->>Machine: run with a budget
 //!         Machine-->>Player: Pause
 //!     end
-//!     Player->>desktop: dialogs, closing, the next frame
+//!     Player->>desktop: dialogs, windows, the next frame
 //! ```
 
 #![forbid(unsafe_code)]
@@ -22,13 +22,15 @@ pub mod form;
 pub mod session;
 pub mod timers;
 
+use std::{cell::RefCell, rc::Rc};
+
 use retroui_app::{
     Align2, Application, Border, Closing, Color, Image as Icon, Layout, Reply, System, Ui,
     dialogs::MessageBox, vec2,
 };
 use retroui_basic::{Fault, Image, Pause, Place};
 
-use session::Session;
+use session::{FORM, Session};
 
 /// The icon of all programs: a form with a button.
 pub const ICON: Icon = Icon::new(include_str!("../assets/icon.txt"));
@@ -67,12 +69,43 @@ pub fn failure(title: &str, fault: Fault, place: Place) -> MessageBox {
     MessageBox::inform(title, &lines)
 }
 
-/// A compiled program in its window.
-pub struct Player {
-    /// The program, unless it is missing or damaged.
-    session: Option<Session>,
+/// What all windows of a compiled program share.
+struct Shared {
+    /// The program.
+    session: Session,
     /// Whether the message about an error is open, after which the program is over.
     has_failed: bool,
+}
+
+impl Shared {
+    /// Draws a form in its window.
+    fn show(&mut self, form: u32, ui: &mut Ui) {
+        let session = &mut self.session;
+        if !session.has_window(form) {
+            // The form was hidden before this window was there.
+            ui.close();
+            return;
+        }
+
+        if let Some(size) = session.fit(form, ui.client().size()) {
+            ui.resize(size);
+        }
+        session.show(form, self.has_failed, ui);
+
+        if ui.is_active()
+            && let Some(dialog) = session.blocker(form)
+        {
+            ui.raise(dialog);
+        }
+    }
+}
+
+/// A window of a compiled program, which shows one of its forms.
+pub struct Player {
+    /// Index of the form.
+    form: u32,
+    /// The program, unless it is missing or damaged.
+    shared: Option<Rc<RefCell<Shared>>>,
 }
 
 impl Player {
@@ -86,18 +119,28 @@ impl Player {
     /// Runs a program, or tells that there is none.
     #[must_use]
     pub fn new(image: Option<Image>) -> Self {
-        Self {
-            session: image.and_then(Session::new),
+        let session = image.and_then(Session::new);
+        let shared = session.map(|session| Shared {
+            session,
             has_failed: false,
+        });
+
+        Self {
+            form: FORM,
+            shared: shared.map(|shared| Rc::new(RefCell::new(shared))),
         }
     }
 
     /// Runs the program for a while, and does what it waits for.
-    fn advance(&mut self, system: &mut System) {
-        let Some(session) = &mut self.session else {
+    fn advance(&self, system: &mut System) {
+        let Some(shared) = &self.shared else {
             return;
         };
-        if self.has_failed {
+        let Shared {
+            session,
+            has_failed,
+        } = &mut *shared.borrow_mut();
+        if *has_failed {
             return;
         }
 
@@ -107,21 +150,41 @@ impl Player {
 
         match pause {
             Pause::Failed(fault, place) => {
-                self.has_failed = true;
-                system.open(failure(&session.title(), fault, place));
+                *has_failed = true;
+                system.open(failure(&session.title(FORM), fault, place));
             }
             // There is no debugger, so `Stop` is the end as well.
-            Pause::Ended | Pause::Break(_) => system.close(),
-            _ => {}
+            Pause::Ended | Pause::Break(_) => end(session, system),
+            _ => {
+                let changes = session.update_windows();
+                for form in changes.closed {
+                    system.dismiss(form);
+                }
+                for form in changes.opened {
+                    let window = Self {
+                        form,
+                        shared: Some(shared.clone()),
+                    };
+                    system.launch(form, window);
+                }
+            }
         }
+    }
+}
+
+/// Closes all windows of a program.
+fn end(session: &Session, system: &mut System) {
+    for form in session.windows() {
+        system.dismiss(form);
     }
 }
 
 impl Application for Player {
     fn title(&self) -> String {
-        let title = self.session.as_ref().map(Session::title);
-
-        title.unwrap_or_else(|| "Visual Basic Runtime".into())
+        match &self.shared {
+            Some(shared) => shared.borrow().session.title(self.form),
+            None => "Visual Basic Runtime".into(),
+        }
     }
 
     fn icon(&self) -> Icon {
@@ -129,8 +192,8 @@ impl Application for Player {
     }
 
     fn layout(&self) -> Layout {
-        match &self.session {
-            Some(session) => session.layout(),
+        match &self.shared {
+            Some(shared) => shared.borrow().session.layout(self.form),
             None => Layout::fixed(Border::Fixed, vec2(320.0, 80.0)),
         }
     }
@@ -140,39 +203,44 @@ impl Application for Player {
     }
 
     fn ui(&mut self, ui: &mut Ui) {
-        let Some(session) = &mut self.session else {
+        let Some(shared) = &self.shared else {
             let center = ui.client().center();
             let text = "This file contains no program.";
             ui.text(center, Align2::CENTER_CENTER, text, Color::BLACK);
             return;
         };
 
-        if let Some(size) = session.fit(ui.client().size()) {
-            ui.resize(size);
-        }
-        session.show(ui);
-        session.advance_timers(ui);
-
+        shared.borrow_mut().show(self.form, ui);
         self.advance(ui);
     }
 
     fn on_reply(&mut self, reply: Reply, system: &mut System) {
-        if self.has_failed {
-            system.close();
-            return;
-        }
-
-        if let Some(session) = &mut self.session {
+        if let Some(shared) = &self.shared {
+            let Shared {
+                session,
+                has_failed,
+            } = &mut *shared.borrow_mut();
+            if *has_failed {
+                end(session, system);
+                return;
+            }
             session.answer(reply);
         }
         self.advance(system);
     }
 
     fn on_close(&mut self, system: &mut System) -> Closing {
-        if self.session.as_mut().is_none_or(Session::close) {
+        let Some(shared) = &self.shared else {
             return Closing::Close;
+        };
+
+        let is_stuck = shared.borrow_mut().session.close(self.form);
+        if is_stuck {
+            end(&shared.borrow().session, system);
+        } else {
+            // A minimized window is not drawn.
+            self.advance(system);
         }
-        self.advance(system);
 
         Closing::Keep
     }

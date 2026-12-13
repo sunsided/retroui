@@ -33,7 +33,7 @@ impl Machine {
         let (next, fault, yielding) = (self.next, self.fault, self.yielding);
         let (stopped, trace) = (self.stopped.take(), std::mem::take(&mut self.trace));
         let (values, references) = (self.values.len(), self.references.len());
-        let cells = self.memory.cells.len();
+        let (cells, dialogs) = (self.memory.cells.len(), self.forms.dialogs());
         let added = line.cells.iter().map(|kind| kind.initial());
         self.memory.cells.extend(added);
 
@@ -56,6 +56,7 @@ impl Machine {
         self.values.truncate(values);
         self.references.truncate(references);
         self.memory.cells.truncate(cells);
+        self.forms.set_dialogs(dialogs);
         (self.next, self.fault, self.yielding) = (next, fault, yielding);
         (self.stopped, self.trace) = (stopped, trace);
         let image = Rc::make_mut(&mut self.image);

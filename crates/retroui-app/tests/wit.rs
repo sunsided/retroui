@@ -650,20 +650,25 @@ fn calls() -> Vec<Call> {
     ]
 }
 
+/// A window with everything.
+fn window() -> Window {
+    Window {
+        program: 1,
+        title: "Chess".into(),
+        icon: Image::new("0F\n.."),
+        layout: Layout {
+            border: Border::Sizable,
+            client: vec2(3.0, 4.0),
+            min_client: vec2(1.0, 2.0),
+        },
+        service: Some("chess".into()),
+    }
+}
+
 /// What a module wants.
 fn effects() -> Vec<Effect> {
     vec![
-        Effect::Open(Window {
-            program: 1,
-            title: "Chess".into(),
-            icon: Image::new("0F\n.."),
-            layout: Layout {
-                border: Border::Sizable,
-                client: vec2(3.0, 4.0),
-                min_client: vec2(1.0, 2.0),
-            },
-            service: Some("chess".into()),
-        }),
+        Effect::Open(window()),
         Effect::AskFile(FileQuery {
             extension: "txt".into(),
             save_as: Some("a".into()),
@@ -688,6 +693,9 @@ fn effects() -> Vec<Effect> {
         Effect::Minimize,
         Effect::Close,
         Effect::Kill(peer()),
+        Effect::Launch(window()),
+        Effect::Dismiss(300),
+        Effect::Raise(300),
     ]
 }
 

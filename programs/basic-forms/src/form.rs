@@ -23,17 +23,6 @@ enum Input {
     Fire(Event),
 }
 
-/// The index of the form with this number.
-#[must_use]
-pub fn find(machine: &Machine, number: usize) -> Option<u32> {
-    let forms = machine.objects().iter().enumerate();
-    let mut forms = forms.filter(|(_, object)| object.class == Class::Form);
-
-    forms
-        .nth(number)
-        .and_then(|(index, _)| u32::try_from(index).ok())
-}
-
 /// The indices of all controls on a form.
 #[must_use]
 pub fn controls(machine: &Machine, form: u32) -> Range<u32> {
@@ -45,34 +34,29 @@ pub fn controls(machine: &Machine, form: u32) -> Range<u32> {
     form + 1..form + 1 + u32::try_from(count).unwrap_or(0)
 }
 
-/// Draws a form in the window and tells the machine what the user does.
-pub fn show(machine: &mut Machine, form: u32, texts: &mut Texts, ui: &mut Ui) {
+/// Draws a form in the window and tells the machine what the user does, unless the form `is_blocked`.
+pub fn show(machine: &mut Machine, form: u32, texts: &mut Texts, is_blocked: bool, ui: &mut Ui) {
     let background = color(&machine.objects()[form as usize], Property::BackColor);
     ui.fill(ui.client(), background);
     let clicks = ui
         .area(Area::new(("form", form), ui.client(), Role::Group, "Form"))
         .clicks;
-    pass_on(machine, form, clicked(clicks));
+    if !is_blocked {
+        pass_on(machine, form, clicked(clicks));
+    }
 
     for index in controls(machine, form) {
         let object = &machine.objects()[index as usize];
-        if object.class != Class::Timer && object.is(Property::Visible) {
-            let inputs = control(ui, index, object, texts);
-            pass_on(machine, index, inputs);
+        if object.class == Class::Timer || !object.is(Property::Visible) {
+            continue;
         }
-    }
-}
 
-/// Draws a form without any reaction to the user.
-pub fn show_still(machine: &Machine, form: u32, ui: &mut Ui) {
-    let objects = machine.objects();
-    let background = color(&objects[form as usize], Property::BackColor);
-    ui.fill(ui.client(), background);
-
-    for index in controls(machine, form) {
-        let object = &objects[index as usize];
-        if object.is(Property::Visible) {
-            still::show(ui, place(object), object, Color::BLACK);
+        let inputs = control(ui, index, object, texts);
+        if !is_blocked {
+            pass_on(machine, index, inputs);
+        } else if !inputs.is_empty() {
+            // The editor has to forget what the user typed.
+            texts.remove(&index);
         }
     }
 }

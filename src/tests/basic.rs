@@ -181,6 +181,8 @@ fn endless_loops_do_no_harm() {
         assert!(!exists(&harness, ERROR), "{body}");
         assert!(exists(&harness, "Demo"), "{body}");
 
+        // The first time waits for `Form_Unload`, which never gets its turn.
+        press(&mut harness, Modifiers::CTRL, Key::F4);
         press(&mut harness, Modifiers::CTRL, Key::F4);
         assert!(!exists(&harness, "Demo"), "{body}");
         assert!(!exists(&harness, ERROR), "{body}");
@@ -235,4 +237,66 @@ fn damaged_programs() {
         press(&mut harness, Modifiers::CTRL, Key::F4);
         assert!(!exists(&harness, "Visual Basic Runtime"));
     }
+}
+
+/// Two forms: a click on the first one shows the second one with this argument.
+fn two_forms(argument: &str, more: &str) -> String {
+    let second = "Begin Form Form2\nCaption = \"Second\"\nWidth = 160\nHeight = 80\n\
+                  Begin CommandButton Command1\nCaption = \"Done\"\nLeft = 10\nTop = 10\nEnd\nEnd\n\
+                  Sub Command1_Click ()\nUnload Form2\nEnd Sub";
+
+    with_button(&format!(
+        "Form2.Show {argument}\nLabel1 = \"After\"\n{more}"
+    )) + "\n"
+        + second
+}
+
+/// Forms have their own windows, and the program ends with the last one.
+#[test]
+fn several_forms() {
+    let mut harness = run(&two_forms("", "Form1.Hide"));
+    click_on(&mut harness, "Go");
+    harness.run_steps(5);
+    assert!(exists(&harness, "Second"));
+    assert!(!exists(&harness, "Demo"));
+
+    click_on(&mut harness, "Done");
+    harness.run_steps(5);
+    assert!(!exists(&harness, "Second"));
+    assert!(!exists(&harness, ERROR));
+}
+
+/// The end of a program closes all windows, also those that are icons.
+#[test]
+fn end_closes_all_windows() {
+    let mut harness = run(&two_forms("", "").replace("Unload Form2", "End"));
+    let ends = |harness: &mut Harness<'static, App>| {
+        click_on(harness, "Go");
+        harness.run_steps(5);
+    };
+    ends(&mut harness);
+    assert!(exists(&harness, "Demo"));
+    assert!(exists(&harness, "Second"));
+
+    click_on(&mut harness, "Done");
+    harness.run_steps(5);
+    assert!(!exists(&harness, "Demo"));
+    assert!(!exists(&harness, "Second"));
+}
+
+/// A dialog blocks the other form, and the procedure that has shown it.
+#[test]
+fn modal_forms() {
+    let mut harness = run(&two_forms("1", ""));
+    click_on(&mut harness, "Go");
+    harness.run_steps(5);
+    assert!(exists(&harness, "Second"));
+    assert!(exists(&harness, "Nothing"));
+
+    // The blocked form does not stay in front of it.
+    click_on(&mut harness, "Demo");
+    click_on(&mut harness, "Done");
+    harness.run_steps(5);
+    assert!(!exists(&harness, "Second"));
+    assert!(exists(&harness, "After"));
 }

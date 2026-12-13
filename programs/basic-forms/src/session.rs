@@ -1,9 +1,11 @@
 //! A running program, wherever its windows are.
 
+use std::collections::BTreeMap;
+
 use retroui_app::{Border, Layout, Reply, System, Ui, Vec2, vec2};
 use retroui_basic::{
     Fault, Image, Machine, Moment, Outside, Pause, Snippet, Value,
-    object::{Event, Object, Property},
+    object::{Class, Object, Property},
 };
 
 use crate::{
@@ -18,7 +20,7 @@ use crate::{
 pub const BUDGET: u32 = 30_000;
 /// The smallest size that the user can give to a form.
 const MIN_SIZE: Vec2 = vec2(80.0, 40.0);
-/// Index of the form that is shown. It is always the first one.
+/// Index of the form with which a program begins. It is always the first object.
 pub const FORM: u32 = 0;
 
 /// Lets a program see the desktop.
@@ -54,68 +56,126 @@ pub struct Session {
     pub machine: Machine,
     /// What the program has printed for whoever debugs it. Grows until somebody takes it.
     pub output: String,
-    /// The timers of the form.
+    /// The timers of all forms.
     timers: Timers,
     /// What the user has seen of long texts.
     texts: Texts,
-    /// The size of the window as it was last.
-    size: Vec2,
+    /// The forms that have a window, with its size as it was last.
+    windows: BTreeMap<u32, Vec2>,
     /// What the user is asked at the moment.
     dialog: Option<Dialog>,
-    /// Whether the window closes as soon as `Form_Unload` is done.
-    is_closing: bool,
+    /// Whether the program has done all it wants for now. Before that, a form that it hides may be
+    /// about to make room for another one.
+    is_settled: bool,
+}
+
+/// What has to happen to the windows of a program.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// The forms that need a window.
+    pub opened: Vec<u32>,
+    /// Those whose window has to go.
+    pub closed: Vec<u32>,
 }
 
 impl Session {
-    /// Prepares a program. Returns `None` if it has no form, as damaged ones may.
+    /// Prepares a program, whose first form needs a window. Returns `None` if it has no form, as
+    /// damaged ones may.
     #[must_use]
     pub fn new(image: Image) -> Option<Self> {
         let mut machine = Machine::new(image);
-        if form::find(&machine, 0) != Some(FORM) {
+        if machine.objects().first()?.class != Class::Form {
             return None;
         }
-        machine.fire(FORM, Event::Load);
+        machine.open(FORM);
 
         Some(Self {
-            size: size(&machine),
+            windows: BTreeMap::from([(FORM, size(&machine, FORM))]),
             machine,
             output: String::new(),
             timers: Timers::default(),
             texts: Texts::default(),
             dialog: None,
-            is_closing: false,
+            is_settled: false,
         })
     }
 
-    /// The form.
-    fn form(&self) -> &Object {
-        &self.machine.objects()[FORM as usize]
+    /// The title of the window of a form.
+    #[must_use]
+    pub fn title(&self, form: u32) -> String {
+        let form = &self.machine.objects()[form as usize];
+
+        form.text(Property::Caption).to_string()
     }
 
-    /// The title of the window.
+    /// Size and border of the window of a form.
     #[must_use]
-    pub fn title(&self) -> String {
-        self.form().text(Property::Caption).to_string()
-    }
+    pub fn layout(&self, form: u32) -> Layout {
+        let client = size(&self.machine, form);
 
-    /// Size and border of the window.
-    #[must_use]
-    pub fn layout(&self) -> Layout {
         Layout {
-            border: border(self.form()),
-            client: self.size,
-            min_client: MIN_SIZE.min(self.size),
+            border: border(&self.machine.objects()[form as usize]),
+            client,
+            min_client: MIN_SIZE.min(client),
         }
     }
 
-    /// Draws the form and tells the machine what the user does.
-    pub fn show(&mut self, ui: &mut Ui) {
-        form::show(&mut self.machine, FORM, &mut self.texts, ui);
+    /// All forms that have a window.
+    pub fn windows(&self) -> impl Iterator<Item = u32> {
+        self.windows.keys().copied()
     }
 
-    /// Draws the form as it is, without any reaction to the user.
-    pub fn show_still(&self, ui: &mut Ui) {
-        form::show_still(&self.machine, FORM, ui);
+    /// Whether a form has a window.
+    #[must_use]
+    pub fn has_window(&self, form: u32) -> bool {
+        self.windows.contains_key(&form)
+    }
+
+    /// Finds out which windows have to open or close since the last time. All of them have to close
+    /// after [`Pause::Ended`].
+    pub fn update_windows(&mut self) -> Changes {
+        let visible = self.machine.visible();
+        let mut changes = Changes::default();
+
+        for form in &visible {
+            if !self.windows.contains_key(form) {
+                self.windows.insert(*form, size(&self.machine, *form));
+                changes.opened.push(*form);
+            }
+        }
+        if self.is_settled {
+            let gone = self.windows.keys().filter(|form| !visible.contains(form));
+            changes.closed = gone.copied().collect();
+        }
+        for form in &changes.closed {
+            self.windows.remove(form);
+            self.timers.forget(form::controls(&self.machine, *form));
+        }
+
+        changes
+    }
+
+    /// The dialog that the user has to close before this form.
+    #[must_use]
+    pub fn blocker(&self, form: u32) -> Option<u32> {
+        self.machine.dialog().filter(|dialog| *dialog != form)
+    }
+
+    /// Draws a form and tells the machine what the user does, unless something else has to be
+    /// answered first. Then come the events of the timers.
+    ///
+    /// If the program `is_paused`, nothing happens at all.
+    pub fn show(&mut self, form: u32, is_paused: bool, ui: &mut Ui) {
+        let is_asking = self.dialog.is_some();
+        let is_blocked = is_paused || is_asking || self.blocker(form).is_some();
+        form::show(&mut self.machine, form, &mut self.texts, is_blocked, ui);
+
+        if !is_paused
+            && !is_asking
+            && let Some(delay) = self.timers.advance(&mut self.machine, form, ui.now())
+        {
+            ui.repaint_after(delay);
+        }
     }
 
     /// Carries out a line in a program that is paused, see [`Machine::execute`].
@@ -131,20 +191,21 @@ impl Session {
         self.machine.execute(line, &mut desktop)
     }
 
-    /// Keeps window and form at the same size. The last one that changes it decides. Returns the new
-    /// size for the window, if that has to change.
-    pub fn fit(&mut self, window: Vec2) -> Option<Vec2> {
-        let form = size(&self.machine);
+    /// Keeps a form and its window at the same size. The last one that changes it decides. Returns the
+    /// new size for the window, if that has to change.
+    pub fn fit(&mut self, form: u32, window: Vec2) -> Option<Vec2> {
+        let last = self.windows.get_mut(&form)?;
+        let wanted = size(&self.machine, form);
 
-        if window != self.size {
+        if window != *last {
+            *last = window;
             for (property, length) in [(Property::Width, window.x), (Property::Height, window.y)] {
                 // Windows are never too large for a form.
-                let _ = self.machine.set(FORM, property, Value::Single(length));
+                let _ = self.machine.set(form, property, Value::Single(length));
             }
-            self.size = window;
-        } else if form != window && form != self.size {
-            self.size = form;
-            return Some(form);
+        } else if wanted != window {
+            *last = wanted;
+            return Some(wanted);
         }
 
         None
@@ -156,19 +217,8 @@ impl Session {
         self.dialog.is_some()
     }
 
-    /// Makes the events of the timers. Only for frames that are drawn anyway.
-    pub fn advance_timers(&mut self, ui: &mut Ui) {
-        if self.dialog.is_some() {
-            return;
-        }
-
-        if let Some(delay) = self.timers.advance(&mut self.machine, FORM, ui.now()) {
-            ui.repaint_after(delay);
-        }
-    }
-
     /// Runs the program for a while and asks what it wants to know. Returns why it has paused. After
-    /// [`Pause::Ended`] its windows have to go.
+    /// [`Pause::Ended`] its windows have to go, which also happens when no form is visible any more.
     pub fn advance(&mut self, system: &mut System) -> Pause {
         if self.dialog.is_some() {
             return Pause::Idle;
@@ -185,13 +235,14 @@ impl Session {
             system.repaint_after(0.0);
         }
 
-        let is_unloaded = self.is_closing && !self.machine.is_handling(Event::Unload);
+        self.is_settled = matches!(pause, Pause::Idle | Pause::DoEvents);
         match pause {
             Pause::Ask(question) => {
-                self.dialog = Some(Dialog::ask(question, &self.title(), system));
+                let title = self.title(FORM);
+                self.dialog = Some(Dialog::ask(question, &title, system));
                 Pause::Idle
             }
-            Pause::Idle | Pause::Budget | Pause::DoEvents if is_unloaded => Pause::Ended,
+            _ if self.is_settled && self.machine.visible().is_empty() => Pause::Ended,
             pause => pause,
         }
     }
@@ -203,17 +254,14 @@ impl Session {
         }
     }
 
-    /// Lets the form close. Returns whether that can happen at once, because the program does not get
-    /// around to `Form_Unload`.
-    pub fn close(&mut self) -> bool {
-        if self.is_closing || !self.machine.can_start() {
-            return true;
+    /// Lets the user close a form. Returns whether the whole program has to end, because it did not
+    /// even get around to `Form_Unload` since the last time.
+    pub fn close(&mut self, form: u32) -> bool {
+        if self.dialog.is_some() || self.blocker(form).is_some() {
+            return false;
         }
 
-        self.machine.fire(FORM, Event::Unload);
-        self.is_closing = true;
-
-        false
+        !self.machine.close(form)
     }
 }
 
@@ -227,9 +275,9 @@ pub fn border(form: &Object) -> Border {
     }
 }
 
-/// The size of the form without its frame.
-fn size(machine: &Machine) -> Vec2 {
-    let form = &machine.objects()[FORM as usize];
+/// The size of a form without its frame.
+fn size(machine: &Machine, form: u32) -> Vec2 {
+    let form = &machine.objects()[form as usize];
 
     vec2(form.number(Property::Width), form.number(Property::Height))
 }

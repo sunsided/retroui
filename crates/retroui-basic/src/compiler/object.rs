@@ -1,12 +1,16 @@
 //! Forms and controls in the code.
 
-use super::{Compiler, Item, scope::UnitScope, small};
+use super::{
+    Compiler, Item,
+    scope::{Parameter, Shape, UnitScope},
+    small,
+};
 use crate::{
-    Kind,
+    Kind, Value,
     image::Op,
     object::{Class, Event, Method, Property},
     problem::{Position, Wrong, wrong},
-    syntax::{Expression, Part, Path},
+    syntax::{Expression, Part, Path, Term},
 };
 
 /// An object that a path begins with.
@@ -74,8 +78,19 @@ impl Compiler {
         }
 
         let signature = &self.signatures[procedure as usize];
-        if !signature.parameters.is_empty() || signature.result.is_some() {
-            return wrong(position, "An event needs a Sub without parameters");
+        let is_number = |parameter: &Parameter| {
+            matches!(parameter.shape, Shape::Plain(kind) if kind.is_number()) && !parameter.is_array
+        };
+        let count = signature.parameters.len();
+        if (count > 0 && count != event.parameters())
+            || !signature.parameters.iter().all(is_number)
+            || signature.result.is_some()
+        {
+            let expected = match event.parameters() {
+                0 => "An event needs a Sub without parameters".into(),
+                count => format!("This event needs a Sub with numbers as parameters: {count}"),
+            };
+            return wrong(position, expected);
         }
         self.image.handlers.insert((object, event), procedure);
 
@@ -98,6 +113,9 @@ impl Compiler {
         }
 
         let unit = &self.units[self.unit];
+        if first.key == "me" && unit.form.is_some() {
+            return object_of(unit, path.parts.get(1));
+        }
         if let Some(object) = unit.controls.get(&first.key) {
             return Some(Found {
                 object: *object,
@@ -205,6 +223,36 @@ impl Compiler {
         Ok(())
     }
 
+    /// Adds `Load` or `Unload`, whose only argument is a form.
+    pub fn load_form(
+        &mut self,
+        position: Position,
+        arguments: &[Expression],
+        op: fn(u32) -> Op,
+    ) -> Result<(), Wrong> {
+        let found = match arguments {
+            [argument] => match &argument.term {
+                Term::Path(path) => self.object(path).filter(|f| f.names == path.parts.len()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(form) = found.filter(|found| self.class(found.object) == Class::Form) else {
+            return wrong(position, "Expected: form");
+        };
+        self.emit(op(form.object));
+
+        Ok(())
+    }
+
+    /// The form of this unit, if it has a method with this name, which then can stand alone.
+    pub fn own_method(&self, key: &str) -> Option<Found> {
+        Method::named(key).filter(|method| Class::Form.methods().contains(method))?;
+        let object = self.units[self.unit].form?;
+
+        Some(Found { object, names: 0 })
+    }
+
     /// Adds a call of a method.
     pub fn call_method(&mut self, path: &Path, found: Found) -> Result<(), Wrong> {
         let [part] = &path.parts[found.names..] else {
@@ -231,6 +279,18 @@ impl Compiler {
             }
             (Method::RemoveItem, [index]) => self.expression_as(index, Kind::Long)?,
             (Method::Clear, []) => {}
+            (Method::Hide, []) => {
+                self.emit(Op::Hide(found.object));
+                return Ok(());
+            }
+            (Method::Show, [] | [_]) => {
+                match arguments.first() {
+                    Some(is_dialog) => self.expression_as(is_dialog, Kind::Integer)?,
+                    None => self.constant(Value::Integer(0)),
+                }
+                self.emit(Op::Show(found.object));
+                return Ok(());
+            }
             _ => return wrong(path.position, "Wrong number of arguments"),
         }
         self.emit(Op::Method(found.object, method));

@@ -37,6 +37,8 @@ use crate::{
     problem::{Position, Wrong, wrong},
 };
 
+/// Most forms of a program. Each of them can have a window, and a module has at most 32.
+const MAX_FORMS: usize = 24;
 /// Most objects on a form.
 pub const MAX_ITEMS: usize = 256;
 
@@ -108,6 +110,15 @@ impl Project {
                 unit: 0,
                 position: Position { line: 1, column: 1 },
                 text: "A program needs a form".into(),
+            });
+        }
+        let forms = self.units.iter().enumerate();
+        let mut forms = forms.filter(|(_, unit)| !unit.items.is_empty());
+        if let Some((unit, _)) = forms.nth(MAX_FORMS) {
+            return Err(Problem {
+                unit,
+                position: Position { line: 1, column: 1 },
+                text: "Too many forms".into(),
             });
         }
 

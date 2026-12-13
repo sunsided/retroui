@@ -97,8 +97,12 @@ pub enum Method {
     AddItem,
     /// Remove all lines of a list.
     Clear,
+    /// Make a form invisible.
+    Hide,
     /// Remove a line of a list.
     RemoveItem,
+    /// Make a form visible.
+    Show,
 }
 
 /// A form or a control, as it is at the moment.
@@ -270,6 +274,7 @@ impl Class {
     #[must_use]
     pub const fn methods(self) -> &'static [Method] {
         match self {
+            Self::Form => &[Method::Hide, Method::Show],
             Self::ListBox => &[Method::AddItem, Method::Clear, Method::RemoveItem],
             _ => &[],
         }
@@ -376,6 +381,15 @@ impl Property {
 }
 
 impl Event {
+    /// How many whole numbers its procedure can have as parameters.
+    #[must_use]
+    pub const fn parameters(self) -> usize {
+        match self {
+            Self::Unload => 1,
+            _ => 0,
+        }
+    }
+
     /// All of them with their names.
     const NAMES: [(Self, &'static str); 7] = [
         (Self::Change, "Change"),
@@ -415,7 +429,9 @@ impl Method {
         Some(match name {
             "additem" => Self::AddItem,
             "clear" => Self::Clear,
+            "hide" => Self::Hide,
             "removeitem" => Self::RemoveItem,
+            "show" => Self::Show,
             _ => return None,
         })
     }

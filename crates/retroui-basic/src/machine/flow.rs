@@ -33,8 +33,8 @@ pub struct Frame {
     caller: usize,
     /// Whether it was started from outside. Errors do not reach what it has interrupted.
     is_event: bool,
-    /// The event it runs for, if so.
-    pub event: Option<Event>,
+    /// The object and the event it runs for, if so.
+    pub event: Option<(u32, Event)>,
     /// Index of the operation with which the current statement begins.
     statement: usize,
     /// The line of that statement.
@@ -235,7 +235,7 @@ impl Machine {
         index: usize,
         procedure: &Procedure,
         arguments: Vec<Value>,
-        event: Option<Event>,
+        event: Option<(u32, Event)>,
     ) -> Result<(), NotStarted> {
         let floor = self.memory.cells.len();
         let frame = Frame {
@@ -320,6 +320,10 @@ impl Machine {
         let frame = *self.frame();
         let result = self.image.procedures[frame.procedure].result;
         let result = result.map(|index| self.memory.cells[frame.cells + index as usize].clone());
+        if let Some((form, Event::Unload)) = frame.event {
+            let image = self.image.clone();
+            self.finish_unload(form, &image.procedures[frame.procedure], frame.floor);
+        }
         self.leave();
 
         if !frame.is_event {

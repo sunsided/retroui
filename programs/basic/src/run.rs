@@ -16,7 +16,10 @@ mod listing;
 
 use std::collections::BTreeSet;
 
-use basic_forms::{failure, session::Session};
+use basic_forms::{
+    failure,
+    session::{FORM, Session},
+};
 use retroui_app::{
     Border, Layout, Rect, Reply, System, Ui, Vec2, WindowId,
     dialogs::MessageBox,
@@ -35,8 +38,8 @@ const IMMEDIATE: f32 = 120.0;
 /// What is in a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pane {
-    /// The form of the program.
-    Form,
+    /// A form of the program, by its index.
+    Form(u32),
     /// The code, see [`Listing`].
     Code,
     /// See [`Immediate`].
@@ -130,18 +133,38 @@ impl Run {
         let top = (area.y - IMMEDIATE - 30.0).max(0.0);
         self.windows.move_to(immediate, pos2(0.0, top));
 
-        let form = Child {
-            title: self.session.title(),
+        self.open_form(FORM);
+    }
+
+    /// Opens the window of a form.
+    fn open_form(&mut self, form: u32) {
+        let child = Child {
+            title: self.session.title(form),
             icon: ICON,
-            content: Pane::Form,
+            content: Pane::Form(form),
         };
-        self.windows.open(form, self.session.layout(), None);
+
+        self.windows.open(child, self.session.layout(form), None);
+    }
+
+    /// Opens and closes the windows of forms, as the program wants.
+    fn update_forms(&mut self) {
+        let changes = self.session.update_windows();
+
+        for form in changes.closed {
+            if let Some(window) = self.find(Pane::Form(form)) {
+                self.windows.remove(window);
+            }
+        }
+        for form in changes.opened {
+            self.open_form(form);
+        }
     }
 
     /// Opens a window of the debugger.
     fn open(&mut self, pane: Pane, client: Vec2) -> WindowId {
         let title = match pane {
-            Pane::Form | Pane::Code => "Code",
+            Pane::Form(_) | Pane::Code => "Code",
             Pane::Immediate => "Immediate",
             Pane::Watches => "Watches",
         };
@@ -184,14 +207,15 @@ impl Run {
         let next = self.stopped.map(|stopped| stopped.place);
         let (session, listing) = (&mut self.session, &mut self.listing);
         let (immediate, watched) = (&mut self.immediate, &self.watched);
-        let mut resized = None;
+        let mut resized = Vec::new();
+        let mut blocker = None;
         let mut typed = None;
         let closing = ui.windows(area, &mut self.windows, |ui, pane| match pane {
-            Pane::Form if next.is_some() => session.show_still(ui),
-            Pane::Form => {
-                resized = session.fit(ui.client().size());
-                session.show(ui);
-                session.advance_timers(ui);
+            Pane::Form(form) => {
+                let size = session.fit(*form, ui.client().size());
+                resized.extend(size.map(|size| (*form, size)));
+                session.show(*form, next.is_some(), ui);
+                blocker = blocker.or(session.blocker(*form).filter(|_| ui.is_active()));
             }
             Pane::Code => listing.show(next, breakpoints, ui),
             Pane::Immediate => typed = immediate.show(next.is_some(), ui),
@@ -202,25 +226,34 @@ impl Run {
         });
         self.typed = typed;
 
-        if let (Some(size), Some(form)) = (resized, self.find(Pane::Form)) {
-            self.windows.resize(form, size);
+        if let Some(window) = blocker.and_then(|form| self.find(Pane::Form(form))) {
+            self.windows.switch_to(window);
+        }
+        for (form, size) in resized {
+            if let Some(window) = self.find(Pane::Form(form)) {
+                self.windows.resize(window, size);
+            }
         }
         for id in closing {
-            if self.find(Pane::Form) == Some(id) {
-                // A paused program does not get around to anything.
-                self.is_closed |= self.stopped.is_some() || self.session.close();
-            } else {
-                self.windows.minimize(id);
+            match self.windows.get(id).map(|window| window.content.content) {
+                Some(Pane::Form(form)) => {
+                    // A paused program does not get around to anything.
+                    self.is_closed |= self.stopped.is_some() || self.session.close(form);
+                }
+                _ => self.windows.minimize(id),
             }
         }
     }
 
     /// Keeps the titles up to date.
     fn name_windows(&mut self) {
-        for (pane, title) in [
-            (Pane::Form, self.session.title()),
-            (Pane::Code, self.listing.title()),
-        ] {
+        let forms = self.session.windows();
+        let mut titles: Vec<_> = forms
+            .map(|form| (Pane::Form(form), self.session.title(form)))
+            .collect();
+        titles.push((Pane::Code, self.listing.title()));
+
+        for (pane, title) in titles {
             if let Some(id) = self.find(pane)
                 && let Some(window) = self.windows.get_mut(id)
             {
@@ -246,10 +279,11 @@ impl Run {
 
         let pause = self.session.advance(system);
         self.take_output();
+        self.update_forms();
 
         match pause {
             Pause::Failed(fault, place) => {
-                let message = failure(&self.session.title(), fault, place);
+                let message = failure(&self.session.title(FORM), fault, place);
                 self.stop(place, true, watches, system);
 
                 Some(News::Failed(message))
@@ -362,13 +396,14 @@ impl Run {
         }
 
         self.stopped = None;
-        match step {
-            Some(step) => self.session.machine.pause_after(step),
-            None => {
-                if let Some(form) = self.find(Pane::Form) {
-                    self.windows.switch_to(form);
-                }
-            }
+        if let Some(step) = step {
+            self.session.machine.pause_after(step);
+            return;
+        }
+
+        let form = self.session.windows().last();
+        if let Some(window) = form.and_then(|form| self.find(Pane::Form(form))) {
+            self.windows.switch_to(window);
         }
     }
 

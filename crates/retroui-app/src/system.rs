@@ -76,6 +76,12 @@ pub enum Effect {
     Close,
     /// End a worker.
     Kill(Peer),
+    /// Open another window that does not block this one, under a number that the program has chosen.
+    Launch(u32, Box<dyn Application>),
+    /// Close the window with that number without asking.
+    Dismiss(u32),
+    /// Bring the window with that number to the front.
+    Raise(u32),
 }
 
 /// The view a program has of the desktop.
@@ -120,6 +126,25 @@ impl<'a> System<'a> {
     /// Opens a dialog that blocks this window. [`Application::on_reply`] gets its answer.
     pub fn open(&mut self, dialog: impl Application + 'static) {
         self.effects.push(Effect::Open(Box::new(dialog)));
+    }
+
+    /// Opens another window of this program, which does not block this one. `number` is free to choose,
+    /// and is for [`System::dismiss`]. The main window of a program has the number 0.
+    ///
+    /// Only modules can do this. One of them has at most 32 windows, and others do not open.
+    pub fn launch(&mut self, number: u32, window: impl Application + 'static) {
+        self.effects.push(Effect::Launch(number, Box::new(window)));
+    }
+
+    /// Closes the window with this number without calling [`Application::on_close`]. Does nothing if
+    /// there is none.
+    pub fn dismiss(&mut self, number: u32) {
+        self.effects.push(Effect::Dismiss(number));
+    }
+
+    /// Brings the window with this number to the front, see [`System::launch`].
+    pub fn raise(&mut self, number: u32) {
+        self.effects.push(Effect::Raise(number));
     }
 
     /// Lets the user choose an existing file. The answer is [`Reply::File`].

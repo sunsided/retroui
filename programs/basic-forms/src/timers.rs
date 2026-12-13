@@ -1,6 +1,6 @@
 //! The control `Timer`.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 
 use retroui_basic::{
     Machine,
@@ -17,6 +17,11 @@ pub struct Timers {
 }
 
 impl Timers {
+    /// Forgets the timers among these objects, whose form is gone.
+    pub fn forget(&mut self, controls: Range<u32>) {
+        self.running.retain(|index, _| !controls.contains(index));
+    }
+
     /// Makes the events of all timers whose time is over. `now` is in seconds. Returns how long the
     /// next one takes.
     ///

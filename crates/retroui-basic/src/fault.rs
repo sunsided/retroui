@@ -36,6 +36,11 @@ impl Fault {
     /// A list has no such line.
     pub const INVALID_INDEX: Self = Self(381);
 
+    /// A form cannot become a dialog while it is visible.
+    pub const ALREADY_VISIBLE: Self = Self(400);
+    /// While there is a dialog, only another dialog can be shown.
+    pub const BEHIND_DIALOG: Self = Self(401);
+
     /// A description for the user, like the one of `Error$`.
     #[must_use]
     pub const fn message(self) -> &'static str {
@@ -52,6 +57,8 @@ impl Fault {
             Self::STACK => "Out of stack space",
             Self::INVALID_PROPERTY => "Invalid property value",
             Self::INVALID_INDEX => "Invalid property array index",
+            Self::ALREADY_VISIBLE => "Form already displayed; can't show modally",
+            Self::BEHIND_DIALOG => "Can't show non-modal form when modal form is displayed",
             _ => "User-defined error",
         }
     }

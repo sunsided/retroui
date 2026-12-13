@@ -42,7 +42,7 @@ const TIMER: u32 = 6;
 fn prints(body: &str, expected: &[&str]) {
     let mut screen = Screen::default();
     let mut machine = machine(&format!("Sub Form_Load ()\n{body}\nEnd Sub"));
-    machine.fire(0, Event::Load);
+    machine.open(0);
 
     assert_eq!(finish(&mut machine, &mut screen), Pause::Idle, "{body}");
     let lines: Vec<_> = screen.0.lines().map(str::trim).collect();
@@ -115,7 +115,7 @@ fn invalid_values() {
         ("Do: List1.AddItem \"\": Loop", Fault::OUT_OF_MEMORY),
     ] {
         let mut machine = machine(&format!("Sub Form_Load ()\n{statement}\nEnd Sub"));
-        machine.fire(0, Event::Load);
+        machine.open(0);
         let pause = finish(&mut machine, &mut Screen::default());
         // Lines are those of the file.
         let place = Place { unit: 0, line: 20 };
@@ -167,7 +167,7 @@ fn events_during_others() {
     let mut machine = machine(code);
     let mut screen = Screen::default();
 
-    machine.fire(0, Event::Load);
+    machine.open(0);
     assert_eq!(finish(&mut machine, &mut screen), Pause::DoEvents);
     machine.fire(COMMAND, Event::Click);
     machine.fire(COMMAND, Event::Click);
@@ -188,7 +188,7 @@ fn several_units() {
     let mut machine = Machine::new(image);
     let mut screen = Screen::default();
 
-    machine.fire(0, Event::Load);
+    machine.open(0);
     assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
     assert_eq!(screen.0, "12two\n1\n");
     assert_eq!(machine.objects()[2].class, Class::Form);
@@ -321,4 +321,111 @@ fn typed_names_and_values() {
     assert_eq!(typed(Property::Left, "1 2"), None);
     assert_eq!(typed(Property::Left, "-"), None);
     assert_eq!(typed(Property::Left, "\""), None);
+}
+
+/// Two forms: `Form1` has a button, and `Form2` a label and a procedure for `Unload`.
+fn two_forms(first: &str, second: &str) -> Machine {
+    let text = format!(
+        "Begin Form Form1\nBegin CommandButton Command1\nEnd\nEnd\n{first}\n\
+         Begin Form Form2\nBegin Label Label1\nCaption = \"new\"\nEnd\nEnd\n\
+         Sub Form_Load ()\n? \"load2\"\nEnd Sub\n{second}"
+    );
+    let project = Project::parse(&text).unwrap();
+    let image = project.compile();
+    let mut machine = Machine::new(image.unwrap_or_else(|problem| panic!("{problem}\n{text}")));
+    machine.open(0);
+
+    machine
+}
+
+/// Index of `Form2` there.
+const FORM2: u32 = 2;
+
+/// A form is loaded when it is used, and is new again after it was unloaded.
+#[test]
+fn loading_and_unloading() {
+    let first = "Sub Form_Load ()\n? DoEvents(); Form2.Label1\nForm2.Label1 = \"old\"\n? DoEvents()\n\
+                 Load Form2\nForm2.Show\nForm2.Show\n? Form2.Label1\nUnload Form2\nUnload Form2\n? Form2.Label1\n\
+                 Form2.Hide\nForm2.Show 0\nHide\nEnd Sub";
+    let second = "Sub Form_Unload (Cancel As Integer)\n? \"unload2\"\nUnload Me\nEnd Sub";
+    let mut machine = two_forms(first, second);
+    let mut screen = Screen::default();
+
+    assert_eq!(machine.visible(), [0]);
+    while finish(&mut machine, &mut screen) == Pause::DoEvents {}
+    assert_eq!(screen.0, " 1 load2\nnew\n 2 \nold\nunload2\nload2\nnew\n");
+    assert_eq!(machine.visible(), [FORM2]);
+
+    assert!(machine.close(FORM2));
+    assert!(!machine.close(FORM2));
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(machine.visible(), [0; 0]);
+}
+
+/// `Form_Unload` can keep the form, whoever wants to close it.
+#[test]
+fn cancelled_unload() {
+    let first = "Sub Form_Load ()\nForm2.Show\nUnload Form2\n? Form2.Label1\nEnd Sub";
+    for (parameter, stays) in [("Cancel As Integer", true), ("ByVal Cancel", false)] {
+        let second =
+            format!("Sub Form_Unload ({parameter})\nLabel1 = \"kept\": Cancel = True\nEnd Sub");
+        let mut machine = two_forms(first, &second);
+        let mut screen = Screen::default();
+        assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+        let expected = if stays {
+            "load2\nkept\n"
+        } else {
+            "load2\nload2\nnew\n"
+        };
+        assert_eq!(screen.0, expected);
+
+        machine.close(FORM2);
+        finish(&mut machine, &mut screen);
+        assert_eq!(machine.visible().len(), 1 + usize::from(stays));
+    }
+}
+
+/// The program waits for a dialog, while events still happen.
+#[test]
+fn dialogs() {
+    let first = "Sub Form_Load ()\nForm2.Show 1\n? \"then \"; Form2.Label1\nEnd Sub\n\
+                 Sub Command1_Click ()\nOn Error Resume Next\nForm1.Hide: Form1.Show: ? Err\nForm2.Show 1: ? Err\nEnd Sub";
+    let second = "Sub Label1_Click ()\nLabel1 = \"done\"\nHide\nEnd Sub";
+    let mut machine = two_forms(first, second);
+    let mut screen = Screen::default();
+
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert!(machine.is_idle());
+    assert_eq!(machine.visible(), [0, FORM2]);
+    assert_eq!(machine.dialog(), Some(FORM2));
+
+    machine.fire(1, Event::Click);
+    assert!(!machine.is_idle());
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, "load2\n 401 \n 400 \n");
+
+    screen.0.clear();
+    machine.fire(FORM2 + 1, Event::Click);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, "then done\n");
+    assert_eq!(machine.dialog(), None);
+}
+
+/// Only forms can be loaded.
+#[test]
+fn wrong_forms() {
+    assert_eq!(problem("Load Text1"), "20:1: Expected: form");
+    let many = |count| {
+        let forms = (0..count).map(|index| format!("Begin Form Form{index}\nEnd\n"));
+        let project = Project::parse(&forms.collect::<String>()).unwrap();
+        project
+            .compile()
+            .map(|_| ())
+            .map_err(|problem| problem.text)
+    };
+    assert_eq!(many(24), Ok(()));
+    assert_eq!(many(25), Err("Too many forms".into()));
+    assert_eq!(problem("Unload"), "20:1: Expected: form");
+    assert_eq!(problem("Text1.Show"), "20:1: Method not found: Show");
+    assert_eq!(problem("Show 1, 2"), "20:1: Wrong number of arguments");
 }

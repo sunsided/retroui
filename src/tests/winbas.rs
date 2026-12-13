@@ -225,3 +225,20 @@ fn debugging() {
     assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
     assert!(exists(&harness, "Counted41"));
 }
+
+/// Every visible form has a window in Visual Basic as well.
+#[test]
+fn several_forms() {
+    let text = "Begin Form Form1\nCaption = \"First\"\nBegin CommandButton Command1\nCaption = \"Go\"\nEnd\nEnd\n\
+                Sub Command1_Click ()\nForm2.Show 1\nCaption = \"Back\"\nEnd Sub\n\
+                Begin Form Form2\nCaption = \"Second\"\nBegin CommandButton Command1\nCaption = \"Done\"\nEnd\nEnd\n\
+                Sub Command1_Click ()\nHide\nEnd Sub";
+    let mut harness = open(text);
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    click_on(&mut harness, "Go");
+    assert!(exists(&harness, "First"));
+    click_on(&mut harness, "Done");
+    assert!(!exists(&harness, "Second"));
+    assert!(exists(&harness, "Back"));
+    assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
+}

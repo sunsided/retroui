@@ -195,6 +195,15 @@ pub enum Op {
     SetLine(u32),
     /// Take the arguments of a method and carry it out.
     Method(u32, Method),
+    /// Take whether it is a dialog, and show a form. A dialog has to be gone again before the program
+    /// goes on.
+    Show(u32),
+    /// Make a form invisible.
+    Hide(u32),
+    /// Load a form.
+    LoadForm(u32),
+    /// Unload a form.
+    UnloadForm(u32),
     /// Take a value and print it.
     Print,
     /// Go to the next column of the printed line.

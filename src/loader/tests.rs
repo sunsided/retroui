@@ -513,3 +513,24 @@ fn crash_with_an_open_menu() {
     harness.run_steps(40);
     assert_closed(harness);
 }
+
+/// A module cannot cover the desktop with windows, and can close them by the numbers of their programs.
+#[test]
+fn windows_are_limited() {
+    let window = Window {
+        program: 7,
+        title: "More".into(),
+        icon: Image::new("0"),
+        layout: Layout::fixed(retroui_app::Border::Fixed, vec2(50.0, 50.0)),
+        service: None,
+    };
+    let count = |effects| {
+        let mut harness = run(&worker("", effects));
+        harness.run_steps(MAX_WINDOWS + 10);
+        // After its first call, each window has this title.
+        harness.query_all_by_label("Evil").count()
+    };
+
+    assert_eq!(count(vec![Effect::Launch(window)]), MAX_WINDOWS);
+    assert_eq!(count(vec![Effect::Dismiss(1)]), 0);
+}

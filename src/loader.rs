@@ -24,7 +24,7 @@
 mod check;
 pub mod worker;
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use eframe::egui;
 use retroui_app::{
@@ -70,6 +70,8 @@ const MAX_FILES: usize = 1 << 20;
 const FILE_SIZE: usize = 4 << 10;
 /// Most data that can be added to a module, in bytes. More is ignored.
 const MAX_RESOURCE: usize = 1 << 20;
+/// Most windows of a module, with its dialogs.
+const MAX_WINDOWS: usize = 32;
 /// How much memory a module may use, in bytes.
 const MEMORY: usize = 64 << 20;
 
@@ -120,6 +122,8 @@ struct State {
     name: String,
     /// The files that the user has chosen.
     chosen: Vec<String>,
+    /// The windows by the numbers of their programs, as soon as they were used.
+    windows: BTreeMap<u32, WindowId>,
     /// The encoded answer that the module has not fetched yet.
     answer: Vec<u8>,
 }
@@ -250,6 +254,7 @@ impl Instance {
             forks: None,
             name: name.into(),
             chosen: Vec::new(),
+            windows: BTreeMap::new(),
             answer: Vec::new(),
         };
         let mut store = Store::new(&engine, state);
@@ -468,7 +473,9 @@ impl Loaded {
                 return None;
             }
 
-            instance.store.data_mut().host.enter(shell);
+            let state = instance.store.data_mut();
+            state.windows.insert(self.program, shell.window);
+            state.host.enter(shell);
             let result = instance.call(call);
             instance.crashed = result.is_err();
             result
@@ -521,6 +528,13 @@ impl Loaded {
         instance.store.data_mut().host.calls.send(id)
     }
 
+    /// The window of another program of this module.
+    fn window_of(&self, program: u32) -> Option<WindowId> {
+        let instance = self.instance.borrow();
+
+        instance.store.data().windows.get(&program).copied()
+    }
+
     /// Carries out what a program wants to happen to its window.
     fn carry_out(&self, effect: Effect, shell: &mut Shell) {
         match effect {
@@ -552,6 +566,25 @@ impl Loaded {
             Effect::Minimize => shell.send(Command::Minimize(shell.window)),
             Effect::Close => shell.send(Command::Dismiss(shell.window)),
             Effect::Kill(worker) => shell.send(Command::Kill(shell.window, worker)),
+            Effect::Launch(window) => {
+                // Each window has a share of the module.
+                let has_room = Rc::strong_count(&self.instance) < MAX_WINDOWS;
+                let window = Self::open(self.instance.clone(), window);
+                // Otherwise the module gets to know with `Call::Drop`.
+                if has_room {
+                    shell.send(Command::Launch(Box::new(window)));
+                }
+            }
+            Effect::Dismiss(program) => {
+                if let Some(window) = self.window_of(program) {
+                    shell.send(Command::Dismiss(window));
+                }
+            }
+            Effect::Raise(program) => {
+                if let Some(window) = self.window_of(program) {
+                    shell.send(Command::SwitchTo(window));
+                }
+            }
         }
     }
 }
@@ -562,6 +595,7 @@ impl Drop for Loaded {
         if let Some(window) = self.window {
             instance.store.data_mut().host.calls.forget(window);
         }
+        instance.store.data_mut().windows.remove(&self.program);
 
         if !instance.crashed {
             instance.crashed = instance.call(&Call::Drop(self.program)).is_err();

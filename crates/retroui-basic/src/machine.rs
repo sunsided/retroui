@@ -18,6 +18,7 @@
 
 mod execute;
 mod flow;
+mod forms;
 mod function;
 mod memory;
 mod object;
@@ -33,10 +34,11 @@ use std::{
 use crate::{
     Binary, Fault, Kind, Unary, Value,
     image::{Function, Image, Op, Passing},
-    object::{Class, Event, Object},
+    object::{Event, Object},
 };
 
 use flow::Frame;
+use forms::Forms;
 use memory::{Memory, Reference};
 use print::Line;
 use random::Random;
@@ -77,7 +79,7 @@ pub struct Moment {
 /// Why a machine does not go on by itself.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pause {
-    /// There is nothing to do until [`Machine::start`].
+    /// There is nothing to do until [`Machine::start`], another event, or the end of a dialog.
     Idle,
     /// The budget is used up. Call [`Machine::run`] again soon.
     Budget,
@@ -127,6 +129,24 @@ pub enum Reply {
     Text(String),
 }
 
+/// Something that has happened, and waits for its procedure.
+#[derive(Clone, Debug)]
+struct Happening {
+    /// The form or control.
+    object: u32,
+    /// What it was.
+    event: Event,
+    /// More about it, see [`Event::parameters`].
+    arguments: Vec<Value>,
+}
+
+impl Happening {
+    /// Whether it is this event of this object.
+    fn is(&self, event: (u32, Event)) -> bool {
+        (self.object, self.event) == event
+    }
+}
+
 /// Why a procedure cannot start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotStarted {
@@ -163,7 +183,9 @@ pub struct Machine {
     /// How much their texts take together.
     content: usize,
     /// What has happened to them, and waits for its procedure.
-    events: VecDeque<(u32, Event)>,
+    events: VecDeque<Happening>,
+    /// Which forms are loaded and visible.
+    forms: Forms,
     /// The last error, for `Err`.
     fault: Fault,
     /// The random numbers.
@@ -189,6 +211,7 @@ impl Machine {
             stopped: None,
             yielding: None,
             content: object::contents(&image.objects),
+            forms: Forms::new(&image.objects),
             objects: std::mem::take(&mut image.objects),
             events: VecDeque::new(),
             fault: Fault(0),
@@ -217,10 +240,11 @@ impl Machine {
         self.stopped.is_none() && (depth == 0 || self.yielding == Some(depth))
     }
 
-    /// Whether there is nothing to do: no procedure is running, and no event waits for one.
+    /// Whether there is nothing to do: no procedure is running, unless it waits for a dialog, and no
+    /// event waits for one.
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        self.frames.is_empty() && self.events.is_empty()
+        self.events.is_empty() && (self.frames.is_empty() || self.is_waiting())
     }
 
     /// Starts a procedure that [`Machine::find`] has found. It runs with the next
@@ -353,6 +377,7 @@ impl Machine {
             | Op::DoEvents
             | Op::Stop
             | Op::End
+            | Op::Show(_)
             | Op::Print
             | Op::PrintColumn
             | Op::PrintSpace { .. }
@@ -373,9 +398,19 @@ impl Machine {
                 self.pop();
                 Ok(())
             }
-            Op::Get(..) | Op::Set(..) | Op::GetLine(_) | Op::SetLine(_) | Op::Method(..) => {
+            Op::Get(object, _)
+            | Op::Set(object, _)
+            | Op::GetLine(object)
+            | Op::SetLine(object)
+            | Op::Method(object, _)
+            | Op::Hide(object)
+            | Op::LoadForm(object) => {
+                if self.is_loading(object)? {
+                    return Ok(());
+                }
                 self.use_object(op)
             }
+            Op::UnloadForm(_) => self.use_form(op),
             Op::Refer(_)
             | Op::ReferArray(_)
             | Op::Element { .. }
@@ -397,6 +432,7 @@ impl Machine {
             Op::Function(function, count) => self.call_function(function, count, outside)?,
             Op::Message | Op::Input => return self.ask(op).map(Some),
             Op::DoEvents => return Ok(Some(self.yield_to_events())),
+            Op::Show(form) => return self.show(form),
             Op::Stop => return Ok(Some(Pause::Break(self.current_place()))),
             Op::End => self.stopped = Some(Pause::Ended),
             _ => self.print(op, outside)?,
@@ -458,11 +494,10 @@ impl Machine {
         Ok(())
     }
 
-    /// Lets events happen, and pushes the number of forms.
+    /// Lets events happen, and pushes the number of loaded forms.
     #[inline(never)]
     fn yield_to_events(&mut self) -> Pause {
-        let forms = self.objects.iter();
-        let forms = forms.filter(|object| object.class == Class::Form).count();
+        let forms = self.forms.count();
         let forms = Value::Integer(i16::try_from(forms).unwrap_or(i16::MAX));
         self.values.push(forms);
         self.yielding = Some(self.frames.len());

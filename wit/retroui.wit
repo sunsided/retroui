@@ -300,6 +300,12 @@ interface program {
     close,
     /// End a worker.
     kill(peer),
+    /// Open a window that does not block this one. There can be 32 at a time.
+    launch(new-window),
+    /// Close the window of another program of this module without asking.
+    dismiss(program-id),
+    /// Bring the window of another program of this module to the front.
+    raise(program-id),
   }
 
   /// A new window.

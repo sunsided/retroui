@@ -35,8 +35,15 @@ impl Compiler {
             self.call(path.position, index, arguments)?
         } else if builtin::is_function(&part.name) {
             Some(self.builtin(path.position, &part.name, arguments)?)
+        } else if let Some(form) = self.own_method(&part.name.key) {
+            return self.call_method(path, form);
         } else {
-            return undefined();
+            let op = match &*part.name.key {
+                "load" => Op::LoadForm,
+                "unload" => Op::UnloadForm,
+                _ => return undefined(),
+            };
+            return self.load_form(path.position, arguments, op);
         };
         if result.is_some() {
             self.emit(Op::Drop);
