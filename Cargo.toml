@@ -45,6 +45,7 @@ calculator = { path = "programs/calculator" }
 clock = { path = "programs/clock" }
 dungeon = { path = "programs/dungeon" }
 freecell = { path = "programs/freecell" }
+mahjong = { path = "programs/mahjong" }
 mastermind = { path = "programs/mastermind" }
 minesweeper = { path = "programs/minesweeper" }
 mouse = { path = "programs/mouse" }

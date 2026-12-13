@@ -9,6 +9,7 @@ use dungeon::Dungeon;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use freecell::{FreeCell, Places};
+use mahjong::Mahjong;
 use mastermind::Mastermind;
 use mouse::Mouse;
 use pipes::Pipes;
@@ -457,4 +458,23 @@ fn pipes_are_laid() {
     tests::press(&mut harness, Modifiers::NONE, Key::F2);
     assert_eq!((harness.state().laid(), harness.state().level()), (0, 1));
     assert!(!harness.state().is_spilled());
+}
+
+/// Two clicks take a pair, and undoing brings it back.
+#[test]
+fn mahjong_tiles_are_taken() {
+    let mut harness = tests::program(Mahjong::new(1));
+    let [one, other] = harness.state().pair().expect("there is a pair");
+
+    for _ in 0..2 {
+        tests::click(&mut harness, one.center(), 1);
+    }
+    assert!(!harness.state().is_selected(), "the same tile is no pair");
+    tests::click(&mut harness, one.center(), 1);
+    assert!(harness.state().is_selected());
+    tests::click(&mut harness, other.center(), 1);
+    assert_eq!(harness.state().left(), 142);
+
+    tests::press(&mut harness, Modifiers::COMMAND, Key::Z);
+    assert_eq!(harness.state().left(), 144);
 }

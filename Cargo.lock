@@ -1715,6 +1715,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "mahjong"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "mastermind"
 version = "0.1.0"
 dependencies = [
@@ -2640,6 +2647,7 @@ dependencies = [
  "egui_kittest",
  "freecell",
  "jiff",
+ "mahjong",
  "mastermind",
  "minesweeper",
  "mouse",
@@ -4107,6 +4115,14 @@ dependencies = [
  "x11-dl",
  "x11rb",
  "xkbcommon-dl",
+]
+
+[[package]]
+name = "winmahj"
+version = "0.1.0"
+dependencies = [
+ "mahjong",
+ "retroui-app",
 ]
 
 [[package]]

@@ -67,6 +67,7 @@ const GAMES: &[Entry] = &[
     bundled!("FreeCell", "freecell", "winfree"),
     bundled!("Snake", "snake", "winsnake"),
     bundled!("Pipes", "pipes", "winpipe"),
+    bundled!("Mahjong", "mahjong", "winmahj"),
 ];
 
 /// All programs, each with the name of its group.
