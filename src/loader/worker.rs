@@ -142,6 +142,7 @@ impl Worker {
                         let from = self.peer.clone();
                         post(Letter::Message(Message { from, topic, data }));
                     }
+                    // `Mail::respond` ignores answers to calls that this worker did not get.
                     Effect::Respond { id, data } => {
                         let data = check::result(data);
                         post(Letter::Response(Response { id, data }));

@@ -119,7 +119,8 @@ struct Task<T> {
     future: Pin<Box<dyn Future<Output = T>>>,
     /// Gets its calls.
     link: Link,
-    /// The calls it waits for.
+    /// The calls it waits for. Each of them leaves with its only answer, which also comes if the call
+    /// fails.
     waiting: BTreeMap<CallId, Slot>,
 }
 
@@ -207,6 +208,7 @@ impl<T: 'static> Tasks<T> {
             tasks.find_map(|(index, task)| Some((index, task.waiting.remove(&response.id)?)))?;
         slot.replace(Some(Ok(response.clone())));
 
+        // A task that still waits for something stays.
         let value = self.running[index].resume(system)?;
         self.running.remove(index);
 
@@ -307,5 +309,20 @@ mod tests {
 
         let done = tasks.spawn(&mut system, async |link| twice(link, 1).await);
         assert_eq!(done, Some(Err(CallError::Busy)));
+    }
+
+    /// The same goes for a later call: the task stays until then, and ends with the error.
+    #[test]
+    fn later_calls_can_be_busy() {
+        let mut host = Numbers(1);
+        let mut tasks = Tasks::default();
+        let mut system = System::new(&mut host);
+
+        let done = tasks.spawn(&mut system, async |link| twice(link, 1).await);
+        assert_eq!(done, None);
+        let response = answer(CallId(0), NEXT.answer(&2));
+        let done = tasks.on_response(&response, &mut system);
+        assert_eq!(done, Some(Err(CallError::Busy)));
+        assert!(tasks.running.is_empty());
     }
 }
