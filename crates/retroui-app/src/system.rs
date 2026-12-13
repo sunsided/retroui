@@ -4,7 +4,7 @@ use emath::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Application, Reply,
+    Application, MAX_MESSAGE, Peer, Reply,
     dialogs::MessageBox,
     request::{Answer, LocalTime, Request},
 };
@@ -32,6 +32,15 @@ pub enum Effect {
     Open(Box<dyn Application>),
     /// Open the dialog that asks for a file.
     AskFile(FileQuery),
+    /// Send a message to another window.
+    Post {
+        /// The receiver.
+        to: Peer,
+        /// What it is about.
+        topic: String,
+        /// The contents.
+        data: Vec<u8>,
+    },
     /// Close this dialog and answer the window that opened it.
     Reply(Reply),
     /// Give this window another size of the client area.
@@ -99,6 +108,35 @@ impl<'a> System<'a> {
         let lines = [program.into(), version];
 
         self.open(MessageBox::inform(format!("About {program}"), &lines));
+    }
+
+    /// All windows that offer a service, starting with those of the desktop itself. Upper and
+    /// lower case do not matter. While a program starts, it does not find anything yet.
+    pub fn find(&mut self, service: &str) -> Vec<Peer> {
+        match self.call(Request::Find(service)) {
+            Answer::Peers(peers) => peers,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Sends a message, which arrives in the next frame. Messages between two windows keep their
+    /// order. They are lost if the receiver is gone, or cannot keep up with them.
+    ///
+    /// # Errors
+    /// Describes the problem if the message is longer than [`MAX_MESSAGE`].
+    pub fn post(&mut self, to: &Peer, topic: &str, data: impl Into<Vec<u8>>) -> Result<(), String> {
+        let data = data.into();
+        if topic.len() + data.len() > MAX_MESSAGE {
+            return Err("The message is too long.".into());
+        }
+
+        self.effects.push(Effect::Post {
+            to: to.clone(),
+            topic: topic.into(),
+            data,
+        });
+
+        Ok(())
     }
 
     /// Closes this dialog and answers the window that opened it.

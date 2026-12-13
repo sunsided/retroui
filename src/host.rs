@@ -4,7 +4,7 @@
 //! positions, which programs count from the corner of their window, and draws with the same
 //! controls as the desktop itself.
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, FontId, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle,
@@ -17,7 +17,7 @@ use retroui_app::{
     request::{self, Answer, Request},
 };
 
-use crate::{controls, editor, menu, sprite, storage, theme};
+use crate::{controls, editor, menu, program::Service, sprite, storage, theme};
 
 /// Longest side of an image. Graphics cards cannot show much larger ones.
 const MAX_IMAGE: usize = 2048;
@@ -33,6 +33,8 @@ pub struct EguiHost {
     window: Option<Window>,
     /// The images of the program.
     images: HashMap<u64, TextureHandle>,
+    /// The services that the program can find.
+    pub services: Rc<[Service]>,
 }
 
 /// A window while it is drawn.
@@ -132,6 +134,13 @@ impl Host for EguiHost {
                 let version = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
                 Answer::Text(Some(version.into()))
             }
+            Request::Find(name) => Answer::Peers(
+                self.services
+                    .iter()
+                    .filter(|service| service.name.eq_ignore_ascii_case(name))
+                    .map(|service| service.peer.clone())
+                    .collect(),
+            ),
             Request::ListFiles(extension) => Answer::Files(storage::list(extension)),
             Request::ReadFile(name) => Answer::File(storage::read(name)),
             Request::WriteFile { name, text } => Answer::Written(storage::write(name, text)),

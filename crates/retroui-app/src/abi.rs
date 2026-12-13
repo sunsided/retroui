@@ -32,11 +32,12 @@ use emath::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Application, Closing, FileQuery, Frame, Host, Image, Layout, Reply, System, Ui, system,
+    Application, Closing, FileQuery, Frame, Host, Image, Layout, Message, Peer, Reply, System, Ui,
+    system,
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Starts a program.
 pub type Start = fn(&mut System) -> Box<dyn Application>;
@@ -50,6 +51,10 @@ pub enum Call {
     Show(u32, Frame),
     /// Receive an answer, see [`Application::on_reply`].
     Reply(u32, Reply),
+    /// Receive a message, see [`Application::on_message`].
+    Message(u32, Message),
+    /// Learn that a window is gone, see [`Application::on_disconnect`].
+    Disconnect(u32, Peer),
     /// Decide about closing, see [`Application::on_close`].
     Close(u32),
     /// Forget a program whose window is gone.
@@ -74,6 +79,15 @@ pub enum Effect {
     Open(Window),
     /// Open the dialog that asks for a file.
     AskFile(FileQuery),
+    /// Send a message to another window.
+    Post {
+        /// The receiver.
+        to: Peer,
+        /// What it is about.
+        topic: String,
+        /// The contents.
+        data: Vec<u8>,
+    },
     /// Close this dialog and answer the window that opened it.
     Reply(Reply),
     /// Give this window another size of the client area.
@@ -93,6 +107,8 @@ pub struct Window {
     pub icon: Image,
     /// See [`Application::layout`].
     pub layout: Layout,
+    /// See [`Application::service`].
+    pub service: Option<String>,
 }
 
 /// The running programs inside of a module.
@@ -107,7 +123,12 @@ pub struct Programs {
 impl Programs {
     /// Carries out a call of the desktop. Calls for unknown programs do nothing.
     pub fn handle(&mut self, call: Call, start: Start, host: &mut dyn Host) -> Outcome {
-        let (Call::Show(id, _) | Call::Reply(id, _) | Call::Close(id)) = call else {
+        let (Call::Show(id, _)
+        | Call::Reply(id, _)
+        | Call::Message(id, _)
+        | Call::Disconnect(id, _)
+        | Call::Close(id)) = call
+        else {
             let mut outcome = Outcome::default();
 
             if let Call::Drop(id) = call {
@@ -125,22 +146,19 @@ impl Programs {
         };
 
         let mut closing = None;
-        let effects = match call {
-            Call::Show(_, frame) => {
-                let mut ui = Ui::new(host, frame);
-                program.ui(&mut ui);
-                ui.into_system().finish()
+        let effects = if let Call::Show(_, frame) = call {
+            let mut ui = Ui::new(host, frame);
+            program.ui(&mut ui);
+            ui.into_system().finish()
+        } else {
+            let mut system = System::new(host);
+            match call {
+                Call::Reply(_, reply) => program.on_reply(reply, &mut system),
+                Call::Message(_, message) => program.on_message(message, &mut system),
+                Call::Disconnect(_, peer) => program.on_disconnect(peer, &mut system),
+                _ => closing = Some(program.on_close(&mut system)),
             }
-            Call::Reply(_, reply) => {
-                let mut system = System::new(host);
-                program.on_reply(reply, &mut system);
-                system.finish()
-            }
-            _ => {
-                let mut system = System::new(host);
-                closing = Some(program.on_close(&mut system));
-                system.finish()
-            }
+            system.finish()
         };
 
         Outcome {
@@ -159,6 +177,7 @@ impl Programs {
             title: program.title(),
             icon: program.icon(),
             layout: program.layout(),
+            service: program.service(),
         };
         self.running.insert(self.started, program);
 
@@ -170,6 +189,7 @@ impl Programs {
         match effect {
             system::Effect::Open(dialog) => Effect::Open(self.open(dialog)),
             system::Effect::AskFile(query) => Effect::AskFile(query),
+            system::Effect::Post { to, topic, data } => Effect::Post { to, topic, data },
             system::Effect::Reply(reply) => Effect::Reply(reply),
             system::Effect::Resize(size) => Effect::Resize(size),
             system::Effect::Close => Effect::Close,
@@ -243,6 +263,7 @@ mod tests {
             Request::Time,
             Request::Seed,
             Request::Version,
+            Request::Find("shell"),
             Request::ListFiles("txt"),
             Request::ReadFile("a.txt"),
             Request::Clip(Some(rect)),

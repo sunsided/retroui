@@ -2,7 +2,8 @@
 
 use eframe::egui;
 use retroui_app::{
-    Application, Closing, Effect, Image, Layout, Reply, System, Ui, abi::Start, dialogs::FileDialog,
+    Application, Closing, Effect, Image, Layout, Message, Peer, Reply, System, Ui, abi::Start,
+    dialogs::FileDialog,
 };
 
 use crate::{
@@ -48,6 +49,18 @@ impl Hosted<dyn Application> {
     }
 }
 
+impl<A: Application + ?Sized> Hosted<A> {
+    /// Lets the application do something without drawing, and passes on what it wants.
+    fn run<R>(&mut self, shell: &mut Shell, call: impl FnOnce(&mut A, &mut System) -> R) -> R {
+        self.host.services = shell.services.clone();
+        let mut system = System::new(&mut self.host);
+        let result = call(&mut self.application, &mut system);
+        deliver(system.finish(), shell);
+
+        result
+    }
+}
+
 /// Passes on what an application wants to happen to its window.
 fn deliver(effects: Vec<Effect>, shell: &mut Shell) {
     for effect in effects {
@@ -56,6 +69,7 @@ fn deliver(effects: Vec<Effect>, shell: &mut Shell) {
             Effect::AskFile(query) => {
                 shell.ask(Hosted::with(|system| FileDialog::new(query, system)));
             }
+            Effect::Post { to, topic, data } => shell.post(None, &to, topic, data),
             Effect::Reply(reply) => shell.reply(reply),
             Effect::Resize(client) => shell.send(Command::Resize(shell.window, client)),
             Effect::Close => shell.send(Command::Dismiss(shell.window)),
@@ -76,7 +90,12 @@ impl<A: Application + ?Sized> Program for Hosted<A> {
         self.application.layout()
     }
 
+    fn service(&self) -> Option<String> {
+        self.application.service()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, shell: &mut Shell) {
+        self.host.services = shell.services.clone();
         let frame = self.host.begin(ui, shell.active);
         let mut ui = Ui::new(&mut self.host, frame);
         self.application.ui(&mut ui);
@@ -86,18 +105,25 @@ impl<A: Application + ?Sized> Program for Hosted<A> {
         deliver(effects, shell);
     }
 
-    fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {
-        let mut system = System::new(&mut self.host);
-        self.application.on_reply(reply, &mut system);
+    fn on_message(&mut self, message: Message, shell: &mut Shell) {
+        self.run(shell, |application, system| {
+            application.on_message(message, system);
+        });
+    }
 
-        deliver(system.finish(), shell);
+    fn on_disconnect(&mut self, peer: Peer, shell: &mut Shell) {
+        self.run(shell, |application, system| {
+            application.on_disconnect(peer, system);
+        });
+    }
+
+    fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {
+        self.run(shell, |application, system| {
+            application.on_reply(reply, system);
+        });
     }
 
     fn on_close(&mut self, shell: &mut Shell) -> Closing {
-        let mut system = System::new(&mut self.host);
-        let closing = self.application.on_close(&mut system);
-        deliver(system.finish(), shell);
-
-        closing
+        self.run(shell, A::on_close)
     }
 }

@@ -39,6 +39,7 @@ fn window(then: &str) -> Vec<u8> {
         title: "Evil".into(),
         icon: Image::new("0"),
         layout: Layout::fixed(retroui_app::Border::Fixed, vec2(f32::NAN, 1e30)),
+        service: Some("Shell".into()),
     };
     let outcome = |effects| {
         let outcome = Outcome {
@@ -275,6 +276,11 @@ fn numbers_are_checked() {
         };
         assert_eq!(check::is_valid(&text), expected, "{scale}");
     }
+
+    assert!(check::service("ledger"));
+    assert!(!check::service("Shell"));
+    assert!(check::message("topic", &[0; 1000]));
+    assert!(!check::message("topic", &vec![0; retroui_app::MAX_MESSAGE]));
 
     assert_eq!(check::size(vec2(f32::NAN, -3.0)), vec2(1.0, 1.0));
     assert_eq!(check::size(vec2(1e9, 50.0)), vec2(4096.0, 50.0));

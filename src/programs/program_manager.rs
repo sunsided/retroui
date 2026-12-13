@@ -8,7 +8,7 @@ use retroui_wm::{Window, WindowId};
 
 use retroui_app::{Bars, Image, dialogs::MessageBox};
 
-use super::{ACCESSORIES, Entry, GAMES, applications};
+use super::{ACCESSORIES, Entry, GAMES};
 use crate::{
     controls,
     frame::{self, Host, Windows},
@@ -49,11 +49,11 @@ pub struct ProgramManager {
 
 impl ProgramManager {
     /// Opens all groups.
-    pub fn new() -> Self {
+    pub fn new(applications: Vec<Entry>) -> Self {
         let mut groups = frame::windows();
 
         for (name, entries) in [
-            ("Applications", applications().into()),
+            ("Applications", applications.into()),
             ("Games", GAMES.into()),
             ("Accessories", ACCESSORIES.into()),
         ] {

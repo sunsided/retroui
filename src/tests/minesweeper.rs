@@ -133,16 +133,6 @@ fn every_level_can_be_won() {
     }
 }
 
-/// The module as `task module:build` makes it.
-fn module() -> Vec<u8> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/target/wasm32-unknown-unknown/release/winmine.wasm"
-    );
-
-    std::fs::read(path).expect("run `task module:build` first")
-}
-
 /// Wins a game on the desktop and enters a name, whoever runs the program.
 fn beat_the_best_time(harness: &mut Harness<'static, crate::app::App>) {
     // Tests always get the same seed, so the mines are known.
@@ -192,7 +182,7 @@ fn built_in_from_start_to_close() {
 #[test]
 fn module_from_start_to_close() {
     let mut harness = tests::desktop(vec2(1024.0, 768.0));
-    tests::drop_file(&mut harness, "winmine.wasm", &module());
+    tests::drop_file(&mut harness, "winmine.wasm", &tests::module("winmine"));
 
     beat_the_best_time(&mut harness);
 }
@@ -200,7 +190,7 @@ fn module_from_start_to_close() {
 /// Modules in the folder of applications appear in a group of their own.
 #[test]
 fn installed_module() {
-    storage::install("winmine.wasm", &module());
+    storage::install("winmine.wasm", &tests::module("winmine"));
     let mut harness = tests::desktop(vec2(1024.0, 768.0));
     assert!(tests::exists(&harness, "Applications"));
 

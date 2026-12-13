@@ -76,11 +76,28 @@ when you drop it on the desktop, natively and in the browser. Natively, files in
 next to your saved files (on Linux `~/.local/share/retroui/apps`) also appear in the group
 "Applications" at the next start.
 
-A loaded program cannot reach anything but its window, the clipboard, files with its own name such
+A loaded program cannot reach anything but its window, messages, the clipboard, files with its own name such
 as `winmine.ini` for `winmine.wasm`, and files you choose in a dialog. If it crashes, hangs or uses
 too much memory, only its windows close. If it refuses to close, choose "End Task" in the Task List
 twice. Its own files are all whose names start with its name and a dot, so do not call a module
 `untitled.wasm`.
+
+### Messages
+
+Windows can talk to each other, in the spirit of `PostMessage` and DDE. A program offers a service
+by naming it in `Application::service`. Others find it and send it a topic with some data:
+
+```rust
+if let Some(peer) = system.find("ledger").first() {
+    system.post(peer, "total", "2026")?; // arrives at `on_message` in the next frame
+}
+```
+
+The receiver gets the sender along with the message and answers in the same way. Nothing waits for
+an answer. `on_disconnect` tells when the other window is gone.
+
+The desktop offers the service `shell`, which lists and runs programs. If a loaded program wants to
+run something, you are asked first. `modules/runner` is an example for that.
 
 ## Window manager
 

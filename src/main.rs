@@ -9,6 +9,7 @@
 //!     manager -->|starts| hosted
 //!     hosted --> programs --> retroui_app
 //!     hosted --> host -->|carries out requests| retroui_app
+//!     desktop --> mail["mail, service: messages"]
 //!     desktop --> loader -->|runs modules| host
 //!     host --> controls --> theme
 //!     host --> menu --> theme
@@ -24,9 +25,11 @@ mod host;
 mod hosted;
 mod icons;
 mod loader;
+mod mail;
 mod menu;
 mod program;
 mod programs;
+mod service;
 mod sprite;
 mod storage;
 #[cfg(test)]

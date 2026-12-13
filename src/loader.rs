@@ -25,7 +25,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use eframe::egui;
 use retroui_app::{
-    Closing, Host as _, Image, Layout, Reply, System,
+    Closing, Host as _, Image, Layout, Message, Peer, Reply, System,
     abi::{Call, Effect, Outcome, VERSION, Window},
     dialogs::{FileDialog, MessageBox},
     files::file_name,
@@ -45,12 +45,14 @@ use crate::{
 /// How much a module may compute per call, roughly in instructions. The largest field of Minesweeper
 /// takes a tenth of it per frame.
 const FUEL: u64 = 100_000_000;
+/// The same for a message, as many of them can arrive in one frame.
+const MESSAGE_FUEL: u64 = FUEL / 16;
 /// What a request costs in addition, as the desktop works for the module then.
 const REQUEST_FUEL: u64 = 1000;
 /// The same for each byte of a request.
 const BYTE_FUEL: u64 = 64;
-/// How many dialogs and the like a module may want per call. The rest is ignored.
-const MAX_EFFECTS: usize = 8;
+/// How many messages, dialogs and the like a module may want per call. The rest is ignored.
+const MAX_EFFECTS: usize = 16;
 /// How much memory a module may use, in bytes.
 const MEMORY: usize = 64 << 20;
 
@@ -170,10 +172,14 @@ impl Instance {
     /// Lets the module do something. Fails if it crashes or sends nonsense.
     fn call(&mut self, call: &Call) -> Result<Outcome, wasmi::Error> {
         let invalid = |_| wasmi::Error::new("it sent an invalid message");
+        let fuel = match call {
+            Call::Message(..) | Call::Disconnect(..) => MESSAGE_FUEL,
+            _ => FUEL,
+        };
         let call = postcard::to_stdvec(call).map_err(invalid)?;
         let length = u32::try_from(call.len()).expect("calls are small");
 
-        self.store.set_fuel(FUEL)?;
+        self.store.set_fuel(fuel)?;
         let address = self.buffer.call(&mut self.store, length)?;
         let address = usize::try_from(address).expect("at least 32 bits");
         self.memory.write(&mut self.store, address, &call)?;
@@ -259,6 +265,8 @@ pub struct Loaded {
     icon: Image,
     /// Size and border of the window.
     layout: Layout,
+    /// The service it offers.
+    service: Option<String>,
 }
 
 impl Loaded {
@@ -290,6 +298,7 @@ impl Loaded {
             title: check::title(window.title),
             icon: check::icon(window.icon),
             layout: check::layout(window.layout),
+            service: window.service.filter(|name| check::service(name)),
         }
     }
 
@@ -303,6 +312,7 @@ impl Loaded {
                 return None;
             }
 
+            instance.store.data_mut().host.services = shell.services.clone();
             let result = instance.call(call);
             instance.crashed = result.is_err();
             result
@@ -335,6 +345,10 @@ impl Loaded {
                 let dialog = Hosted::with(|system: &mut System| FileDialog::new(query, system));
                 shell.ask(dialog);
             }
+            Effect::Post { to, topic, data } if check::message(&topic, &data) => {
+                shell.post(self.module(), &to, topic, data);
+            }
+            Effect::Post { .. } => {}
             // Only the dialog of the desktop may tell that the user has chosen a file.
             Effect::Reply(Reply::File(_)) => shell.reply(Reply::Dismissed),
             Effect::Reply(reply) => shell.reply(reply),
@@ -380,8 +394,20 @@ impl Program for Loaded {
         self.instance.borrow_mut().store.data_mut().host.end();
     }
 
-    fn can_be_forced(&self) -> bool {
-        true
+    fn module(&self) -> Option<String> {
+        Some(self.instance.borrow().store.data().name.clone())
+    }
+
+    fn service(&self) -> Option<String> {
+        self.service.clone()
+    }
+
+    fn on_message(&mut self, message: Message, shell: &mut Shell) {
+        self.call(&Call::Message(self.program, message), shell);
+    }
+
+    fn on_disconnect(&mut self, peer: Peer, shell: &mut Shell) {
+        self.call(&Call::Disconnect(self.program, peer), shell);
     }
 
     fn on_reply(&mut self, reply: Reply, shell: &mut Shell) {

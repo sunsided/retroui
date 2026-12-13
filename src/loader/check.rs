@@ -1,7 +1,7 @@
 //! Keeps impossible values of loaded programs away from egui.
 
 use eframe::egui::{Pos2, Rect, Vec2, vec2};
-use retroui_app::{Image, Layout, request::Request};
+use retroui_app::{Image, Layout, MAX_MESSAGE, SHELL, request::Request};
 
 use crate::icons;
 
@@ -78,6 +78,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
         | Request::Time
         | Request::Seed
         | Request::Version
+        | Request::Find(_)
         | Request::ListFiles(_)
         | Request::ReadFile(_)
         | Request::WriteFile { .. } => true,
@@ -132,6 +133,16 @@ pub fn title(title: String) -> String {
         Some((end, _)) => title[..end].into(),
         None => title,
     }
+}
+
+/// Whether a message is short enough.
+pub fn message(topic: &str, data: &[u8]) -> bool {
+    topic.len() + data.len() <= MAX_MESSAGE
+}
+
+/// Whether a module may offer a service of this name. That of the desktop is taken.
+pub fn service(name: &str) -> bool {
+    name.len() <= MAX_TITLE && !name.eq_ignore_ascii_case(SHELL)
 }
 
 /// The icon if it has the right size, or else that of a window.

@@ -21,6 +21,12 @@ impl WindowId {
 
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
+
+    /// The identifier as a number, for use outside of Rust.
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.0
+    }
 }
 
 /// How a window is currently shown.

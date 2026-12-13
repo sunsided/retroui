@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Image, Layout, System, Ui};
+use crate::{Image, Layout, Message, Peer, System, Ui};
 
 /// A program in a window, or a dialog.
 pub trait Application {
@@ -15,6 +15,12 @@ pub trait Application {
     /// Size and border of the window. Read once, when the window opens.
     fn layout(&self) -> Layout;
 
+    /// Name under which other programs find this one, see [`System::find`]. Read once, when the
+    /// window opens.
+    fn service(&self) -> Option<String> {
+        None
+    }
+
     /// Draws the window and handles input.
     ///
     /// Called for every frame while the window is visible. Without input there are no frames, so
@@ -23,6 +29,13 @@ pub trait Application {
 
     /// Receives the answer of a dialog that was opened with [`System::open`].
     fn on_reply(&mut self, _reply: Reply, _system: &mut System) {}
+
+    /// Receives a message of another window, also while this one is minimized.
+    fn on_message(&mut self, _message: Message, _system: &mut System) {}
+
+    /// Learns that a window is gone to which this one has sent messages, or from which it got
+    /// some. There is no notice if it was gone before the first message.
+    fn on_disconnect(&mut self, _peer: Peer, _system: &mut System) {}
 
     /// Decides what happens when the user closes the window.
     fn on_close(&mut self, _system: &mut System) -> Closing {

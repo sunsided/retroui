@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use emath::{Align2, Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::{Area, Color, Event, Interaction, Key, Modifiers};
+use crate::{Area, Color, Event, Interaction, Key, Modifiers, Peer};
 
 /// Something a program wants from its host. Carried out at once, in order.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -165,6 +165,8 @@ pub enum Request<'a> {
     Seed,
     /// Get name and version of the desktop. Answer: [`Answer::Text`].
     Version,
+    /// Find the windows that offer a service. Answer: [`Answer::Peers`].
+    Find(&'a str),
     /// List the files with an extension. Answer: [`Answer::Files`].
     ListFiles(&'a str),
     /// Read a file. Answer: [`Answer::File`].
@@ -210,6 +212,8 @@ pub enum Answer {
     Time(LocalTime),
     /// A random number.
     Seed(u64),
+    /// Windows.
+    Peers(Vec<Peer>),
     /// Names of files, or the problem.
     Files(Result<Vec<String>, String>),
     /// The contents of a file if it exists, or the problem.

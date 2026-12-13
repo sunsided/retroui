@@ -1,11 +1,13 @@
 //! Drives the whole desktop without a window, through the same input and accessibility tree as
 //! a user.
 
+mod messages;
 mod minesweeper;
 
 use std::{
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -73,6 +75,7 @@ pub fn program<A: Application>(program: A) -> Harness<'static, Hosted<A>> {
                     window,
                     active: true,
                     tasks: &[],
+                    services: Rc::default(),
                     commands: Vec::new(),
                 };
                 let screen = ui.ctx().content_rect();
@@ -112,6 +115,16 @@ pub fn drop_file(harness: &mut Harness<'static, App>, name: &str, bytes: &[u8]) 
         bytes: bytes.into(),
     }));
     harness.run_steps(5);
+}
+
+/// A module as `task module:build` makes it.
+pub fn module(name: &str) -> Vec<u8> {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/target/wasm32-unknown-unknown/release"
+    );
+
+    std::fs::read(format!("{folder}/{name}.wasm")).expect("run `task module:build` first")
 }
 
 /// Presses or releases the primary button.

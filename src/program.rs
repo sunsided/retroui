@@ -1,8 +1,13 @@
 //! The contract between programs, the window manager and the desktop.
 
+use std::rc::Rc;
+
 use eframe::egui::{Ui, Vec2};
+use retroui_app::{Message, Peer};
 
 use retroui_wm::WindowId;
+
+use crate::service::Run;
 
 pub use retroui_app::{Border, Closing, Image, Layout, Reply};
 
@@ -26,11 +31,22 @@ pub trait Program {
     /// Receives the answer of a dialog this program opened with [`Shell::ask`].
     fn on_reply(&mut self, _reply: Reply, _shell: &mut Shell) {}
 
-    /// Whether the window may be removed against the will of the program, because nobody knows
-    /// what it does.
-    fn can_be_forced(&self) -> bool {
-        false
+    /// Name of the file without extension, if the program was loaded from one. Nobody knows what
+    /// it does then, so it is not trusted.
+    fn module(&self) -> Option<String> {
+        None
     }
+
+    /// Name under which other programs find this one.
+    fn service(&self) -> Option<String> {
+        None
+    }
+
+    /// Receives a message of another window.
+    fn on_message(&mut self, _message: Message, _shell: &mut Shell) {}
+
+    /// Learns that a window is gone with which this one has exchanged messages.
+    fn on_disconnect(&mut self, _peer: Peer, _shell: &mut Shell) {}
 
     /// Decides what happens when the user closes the window.
     fn on_close(&mut self, _shell: &mut Shell) -> Closing {
@@ -47,6 +63,15 @@ pub struct Task {
     pub title: String,
 }
 
+/// A service that a window offers to others.
+#[derive(Clone, Debug)]
+pub struct Service {
+    /// Its name.
+    pub name: String,
+    /// The window.
+    pub peer: Peer,
+}
+
 /// What a program can ask of the desktop. Carried out after all windows are drawn.
 pub enum Command {
     /// Open a window for the program.
@@ -58,6 +83,10 @@ pub enum Command {
         /// The dialog.
         dialog: Box<dyn Program>,
     },
+    /// Hand a message to the window with this number, in the next frame.
+    Post(u64, Message),
+    /// Run a program for another one, or not, after the user was asked.
+    Decide(Run, bool),
     /// Close the dialog and hand its answer to its owner.
     Reply(WindowId, Reply),
     /// Give a window with a fixed size another size of the client area.
@@ -90,6 +119,8 @@ pub struct Shell<'a> {
     pub active: bool,
     /// All open top-level windows but dialogs with an owner, in the order they were opened.
     pub tasks: &'a [Task],
+    /// The services of all windows at the beginning of the frame.
+    pub services: Rc<[Service]>,
     /// Requests to the desktop, in order.
     pub commands: Vec<Command>,
 }
@@ -106,6 +137,15 @@ impl Shell<'_> {
             owner: self.window,
             dialog: Box::new(dialog),
         });
+    }
+
+    /// Sends a message from this window to another one. `module` is the name of the module if this
+    /// is one.
+    pub fn post(&mut self, module: Option<String>, to: &Peer, topic: String, data: Vec<u8>) {
+        let window = self.window.number();
+        let from = Peer { window, module };
+
+        self.send(Command::Post(to.window, Message { from, topic, data }));
     }
 
     /// Closes this dialog and answers the window that opened it.

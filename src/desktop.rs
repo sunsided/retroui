@@ -1,16 +1,20 @@
 //! The desktop: the background, the top-level windows and the commands programs send.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 use eframe::egui::{Key, Modifiers, Sense, Ui};
 
+use retroui_app::{Message, Peer};
 use retroui_wm::{Window, WindowId};
 
 use crate::{
     frame::{self, Host, Windows},
-    loader, menu,
-    program::{Border, Command, Program, Reply, Shell, Task},
-    programs::{ProgramManager, TaskList},
+    loader,
+    mail::Mail,
+    menu,
+    program::{Border, Command, Program, Reply, Service, Shell, Task},
+    programs::{self, ACCESSORIES, Entry, GAMES, ProgramManager, TaskList},
+    service::{self, Question, Run},
     theme,
 };
 
@@ -24,6 +28,12 @@ pub struct Desktop {
     ending: Option<Ending>,
     /// The program that was last ended in the Task List, and may have refused.
     ended: Option<WindowId>,
+    /// The messages between windows.
+    mail: Mail,
+    /// All programs that can be started by name.
+    programs: Vec<Entry>,
+    /// Modules that must not ask again whether they may run something.
+    refused: BTreeSet<String>,
     /// Files that were dropped and wait to be started.
     inbox: Inbox,
 }
@@ -39,13 +49,19 @@ impl Desktop {
     /// Starts a session with Program Manager.
     pub fn new() -> Self {
         let mut windows: Windows<dyn Program> = frame::windows();
-        let program_manager = frame::open(&mut windows, Box::new(ProgramManager::new()), None);
+        let applications = programs::applications();
+        let programs = [&applications, GAMES, ACCESSORIES].concat();
+        let manager = ProgramManager::new(applications);
+        let program_manager = frame::open(&mut windows, Box::new(manager), None);
 
         Self {
             windows,
             program_manager,
             ending: None,
             ended: None,
+            mail: Mail::default(),
+            programs,
+            refused: BTreeSet::new(),
             inbox: Inbox::default(),
         }
     }
@@ -65,6 +81,7 @@ impl Desktop {
             window: self.program_manager,
             active: true,
             tasks: &tasks,
+            services: self.services(),
             commands: Vec::new(),
         };
 
@@ -78,6 +95,7 @@ impl Desktop {
             shell.send(loader::launch(&name, bytes));
         }
 
+        self.deliver(&mut shell);
         self.handle_keys(ui, &mut shell);
         frame::show(&mut self.windows, ui, screen, Host::Desktop, &mut shell);
 
@@ -86,8 +104,135 @@ impl Desktop {
         }
 
         self.execute_all(&mut shell);
+        let has_ended = self.continue_ending(&mut shell);
 
-        self.continue_ending(&mut shell)
+        if !self.mail.is_empty() {
+            ui.ctx().request_repaint();
+        }
+
+        has_ended
+    }
+
+    /// The services of the desktop and of all windows.
+    fn services(&self) -> Rc<[Service]> {
+        let windows = self.windows.by_age().into_iter().filter_map(|window| {
+            let name = window.content.service()?;
+            let peer = peer(window);
+
+            Some(Service { name, peer })
+        });
+
+        std::iter::once(service::service()).chain(windows).collect()
+    }
+
+    /// The window with this number.
+    fn window(&self, number: u64) -> Option<&Window<Box<dyn Program>>> {
+        let windows = self.windows.by_age().into_iter();
+
+        windows.rev().find(|window| window.id().number() == number)
+    }
+
+    /// Takes a message for a window if that exists. Programs can make up numbers.
+    fn post(&mut self, to: u64, message: Message) {
+        let receiver = if to == service::DESKTOP {
+            Some(service::peer())
+        } else {
+            self.window(to).map(peer)
+        };
+
+        if let Some(receiver) = receiver {
+            self.mail.post(&receiver, message);
+        }
+    }
+
+    /// Hands out the messages of the last frame, and tells who lost contact.
+    fn deliver(&mut self, shell: &mut Shell) {
+        for (number, message) in self.mail.take() {
+            if number == service::DESKTOP {
+                self.serve(&message, shell);
+            } else if let Some(window) = self.receiver(number, shell) {
+                window.content.on_message(message, shell);
+            }
+        }
+
+        let windows = self.windows.by_age();
+        let open: BTreeSet<_> = windows.iter().map(|window| window.id().number()).collect();
+
+        for (number, peer) in self.mail.disconnect(|number| open.contains(&number)) {
+            if let Some(window) = self.receiver(number, shell) {
+                window.content.on_disconnect(peer, shell);
+            }
+        }
+
+        shell.window = self.program_manager;
+    }
+
+    /// The window with this number, ready to send commands.
+    fn receiver(
+        &mut self,
+        number: u64,
+        shell: &mut Shell,
+    ) -> Option<&mut Window<Box<dyn Program>>> {
+        let id = self.window(number)?.id();
+        shell.window = id;
+
+        self.windows.get_mut(id)
+    }
+
+    /// Answers a message to the desktop itself, see [`SHELL`](retroui_app::SHELL).
+    fn serve(&mut self, message: &Message, shell: &mut Shell) {
+        let text = message.text().unwrap_or_default();
+
+        match message.topic.as_str() {
+            "programs" => {
+                let names: Vec<_> = self.programs.iter().map(|entry| &*entry.name).collect();
+                shell.send(service::answer(
+                    &message.from,
+                    "programs",
+                    &names.join("\n"),
+                ));
+            }
+            "run" => {
+                let mut programs = self.programs.iter();
+                let entry = programs.find(|entry| entry.name.eq_ignore_ascii_case(text));
+                let from = message.from.clone();
+
+                shell.send(match entry.cloned() {
+                    Some(entry) => self.run_for(Run { from, entry }),
+                    None => service::answer(&from, "refused", text),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Runs a program for another one, after asking the user if that is a module.
+    fn run_for(&self, run: Run) -> Command {
+        let Some(module) = &run.from.module else {
+            return Command::Decide(run, true);
+        };
+
+        let is_asking = self.windows.by_age().iter().any(|window| {
+            window.content.module().is_none() && window.content.title() == service::TITLE
+        });
+
+        if is_asking || self.refused.contains(module) {
+            return service::answer(&run.from, "refused", &run.entry.name);
+        }
+
+        Command::Launch(Box::new(Question::new(run)))
+    }
+
+    /// Runs a program for another one if that is `allowed`, and tells it.
+    fn decide(&mut self, Run { from, entry }: Run, allowed: bool, shell: &mut Shell) {
+        if allowed {
+            shell.send(entry.start.command());
+        } else {
+            self.refused.extend(from.module.clone());
+        }
+
+        let topic = if allowed { "started" } else { "refused" };
+        shell.send(service::answer(&from, topic, &entry.name));
     }
 
     /// Carries out all commands, including those that programs send in response.
@@ -173,6 +318,8 @@ impl Desktop {
                     frame::open(&mut self.windows, dialog, Some(owner));
                 }
             }
+            Command::Post(to, message) => self.post(to, message),
+            Command::Decide(run, allowed) => self.decide(run, allowed, shell),
             Command::Reply(dialog, reply) => self.reply(dialog, reply, shell),
             Command::Resize(window, client) => self.windows.resize(window, client),
             Command::SwitchTo(window) => self.windows.switch_to(window),
@@ -195,7 +342,7 @@ impl Desktop {
         let was_asked = self.ended.replace(id) == Some(id);
         let window = self.windows.get_mut(id);
 
-        if !was_asked || !window.is_some_and(|window| window.content.can_be_forced()) {
+        if !was_asked || window.is_none_or(|window| window.content.module().is_none()) {
             self.execute(Command::Close(id), shell);
             return;
         }
@@ -227,7 +374,10 @@ impl Desktop {
     fn launch(&mut self, program: Box<dyn Program>) {
         let title = program.title();
         let open = self.windows.by_age().into_iter().find(|window| {
-            program.layout().border == Border::Dialog && window.content.title() == title
+            // A module could take the title of a message to keep it away.
+            program.layout().border == Border::Dialog
+                && window.content.title() == title
+                && window.content.module() == program.module()
         });
 
         if let Some(id) = open.map(Window::id) {
@@ -235,6 +385,14 @@ impl Desktop {
         } else {
             frame::open(&mut self.windows, program, None);
         }
+    }
+}
+
+/// A window as a sender or receiver of messages.
+fn peer(window: &Window<Box<dyn Program>>) -> Peer {
+    Peer {
+        window: window.id().number(),
+        module: window.content.module(),
     }
 }
 
@@ -259,5 +417,212 @@ fn read_dropped(ui: &Ui, inbox: &Inbox) {
                 ctx.request_repaint();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::vec2;
+    use retroui_app::{Application, Image, Layout, SHELL, System, Ui};
+
+    use super::*;
+    use crate::hosted::Hosted;
+
+    /// What a window got, for the test to look at.
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// Writes down all messages, and answers each of them with the same topic.
+    struct Echo(Log);
+
+    impl Application for Echo {
+        fn title(&self) -> String {
+            "Echo".into()
+        }
+
+        fn icon(&self) -> Image {
+            crate::icons::GROUP
+        }
+
+        fn layout(&self) -> Layout {
+            Layout::fixed(Border::Fixed, vec2(50.0, 50.0))
+        }
+
+        fn service(&self) -> Option<String> {
+            Some("Echo".into())
+        }
+
+        fn ui(&mut self, _ui: &mut Ui) {}
+
+        fn on_message(&mut self, message: Message, system: &mut System) {
+            let text = message.text().unwrap_or_default();
+            let found = system.find("ECHO").len();
+            self.0
+                .borrow_mut()
+                .push(format!("{} {text} {found}", message.topic));
+
+            if message.from.window != service::DESKTOP {
+                system.post(&message.from, &message.topic, text).unwrap();
+            }
+        }
+
+        fn on_disconnect(&mut self, peer: Peer, _system: &mut System) {
+            self.0.borrow_mut().push(format!("gone {}", peer.window));
+        }
+    }
+
+    /// A desktop that is only looked at by the test.
+    struct Fixture {
+        /// The desktop.
+        desktop: Desktop,
+        /// What the windows got.
+        logs: [Log; 2],
+        /// The windows.
+        windows: [WindowId; 2],
+    }
+
+    impl Fixture {
+        /// Opens two windows.
+        fn new() -> Self {
+            let mut desktop = Desktop::new();
+            let logs = [Log::default(), Log::default()];
+            let windows = logs.clone().map(|log| {
+                let program = Hosted::new(Box::new(Echo(log)));
+                frame::open(&mut desktop.windows, Box::new(program), None)
+            });
+
+            Self {
+                desktop,
+                logs,
+                windows,
+            }
+        }
+
+        /// What happens in a frame besides drawing, after the commands.
+        fn step(&mut self, commands: Vec<Command>) {
+            let mut shell = Shell {
+                window: self.desktop.program_manager,
+                active: true,
+                tasks: &[],
+                services: self.desktop.services(),
+                commands,
+            };
+            self.desktop.execute_all(&mut shell);
+            self.desktop.deliver(&mut shell);
+            self.desktop.execute_all(&mut shell);
+        }
+
+        /// Sends a message from the first window, which may pretend to be a module.
+        fn post(&mut self, to: u64, topic: &str, text: &str, module: Option<&str>) {
+            let from = Peer {
+                window: self.windows[0].number(),
+                module: module.map(String::from),
+            };
+            let message = Message {
+                from,
+                topic: topic.into(),
+                data: text.into(),
+            };
+            self.step(vec![Command::Post(to, message)]);
+        }
+
+        /// How many windows have this title.
+        fn count(&self, title: &str) -> usize {
+            let windows = self.desktop.windows.by_age();
+
+            windows
+                .iter()
+                .filter(|w| w.content.title() == title)
+                .count()
+        }
+    }
+
+    /// Two windows that answer each other forever take turns, one message per frame. When one
+    /// closes, the other gets to know.
+    #[test]
+    fn endless_answers() {
+        let mut fixture = Fixture::new();
+        let [first, second] = fixture.windows;
+        fixture.post(second.number(), "ping", "1", None);
+        assert_eq!(*fixture.logs[1].borrow(), ["ping 1 2"]);
+        assert!(fixture.logs[0].borrow().is_empty());
+
+        fixture.step(Vec::new());
+        fixture.step(Vec::new());
+        assert_eq!(fixture.logs[0].borrow().len(), 1);
+        assert_eq!(fixture.logs[1].borrow().len(), 2);
+
+        fixture.step(vec![Command::Dismiss(second)]);
+        let gone = format!("gone {}", second.number());
+        assert_eq!(fixture.logs[0].borrow().last(), Some(&gone));
+        fixture.step(vec![Command::Dismiss(first)]);
+    }
+
+    /// Messages to windows that do not exist leave nothing behind. Otherwise a program could answer
+    /// each notice about a closed window with many more of them.
+    #[test]
+    fn unknown_receivers() {
+        let mut fixture = Fixture::new();
+        for number in 0..16 {
+            fixture.post(1 << 40 | number, "ping", "", None);
+        }
+        fixture.step(Vec::new());
+
+        assert!(fixture.desktop.mail.is_empty());
+        assert!(fixture.logs[0].borrow().is_empty());
+    }
+
+    /// Programs of retroui may run others, unknown names are refused.
+    #[test]
+    fn shell_runs_programs() {
+        let mut fixture = Fixture::new();
+        let shell = fixture.desktop.services()[0].clone();
+        assert_eq!(shell.name, SHELL);
+
+        fixture.post(shell.peer.window, "programs", "", None);
+        fixture.post(shell.peer.window, "run", "clock", None);
+        fixture.post(shell.peer.window, "run", "cmd", None);
+        fixture.step(Vec::new());
+
+        let log = fixture.logs[0].borrow().clone();
+        assert!(
+            log[0].starts_with("programs Minesweeper\nSolitaire\n"),
+            "{log:?}"
+        );
+        assert_eq!(log[1..], ["started Clock 2", "refused cmd 2"]);
+        assert!(fixture.desktop.windows.by_age().len() > 3);
+    }
+
+    /// The user decides about modules, and is not asked again after refusing.
+    #[test]
+    fn shell_asks_about_modules() {
+        let mut fixture = Fixture::new();
+        fixture.post(service::DESKTOP, "run", "Calculator", Some("evil"));
+        fixture.post(service::DESKTOP, "run", "Notepad", Some("evil"));
+        assert_eq!(fixture.count(service::TITLE), 1);
+        assert_eq!(fixture.count("Calculator"), 0);
+
+        let question = fixture
+            .desktop
+            .windows
+            .by_age()
+            .last()
+            .map(|w| w.id())
+            .unwrap();
+        fixture.step(vec![Command::Close(question)]);
+        assert_eq!(fixture.count(service::TITLE), 0);
+        fixture.post(service::DESKTOP, "run", "Calculator", Some("evil"));
+        fixture.step(Vec::new());
+        assert_eq!(fixture.count(service::TITLE), 0);
+        assert_eq!(fixture.count("Calculator"), 0);
+
+        let log = fixture.logs[0].borrow().clone();
+        assert_eq!(
+            log,
+            [
+                "refused Notepad 2",
+                "refused Calculator 2",
+                "refused Calculator 2"
+            ]
+        );
     }
 }
