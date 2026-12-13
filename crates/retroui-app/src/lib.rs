@@ -76,7 +76,7 @@ pub use emath::{Align2, Pos2, Rect, Vec2, pos2, vec2};
 pub use image::{Image, Pixels, TRANSPARENT};
 pub use input::{Area, Cursor, Drag, Event, Interaction, Key, Modifiers, Pointer, Role, Sense};
 pub use menu::{Entry, Menu};
-pub use message::{MAX_MESSAGE, Message, Peer, SHELL};
+pub use message::{MAX_MESSAGE, Message, Peer, SHELL, Topic};
 pub use random::Random;
 pub use request::{Bars, Edit, LocalTime, Picked, TextArea, View};
 pub use retroui_wm::{Border, Layout, WindowId};

@@ -91,6 +91,8 @@ fn is_between(contact: &[Peer; 2], a: u64, b: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use retroui_app::Topic;
+
     use super::*;
 
     /// A window with this number.
@@ -105,7 +107,7 @@ mod tests {
     fn message(from: u64, data: Vec<u8>) -> Message {
         Message {
             from: peer(from),
-            topic: String::new(),
+            topic: Topic::Custom(0),
             data,
         }
     }

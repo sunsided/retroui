@@ -1,7 +1,7 @@
 //! Keeps impossible values of loaded programs away from egui.
 
 use eframe::egui::{Pos2, Rect, Vec2, vec2};
-use retroui_app::{Image, Layout, MAX_MESSAGE, SHELL, request::Request};
+use retroui_app::{Image, Layout, MAX_MESSAGE, SHELL, Topic, request::Request};
 
 use program_manager::GROUP;
 
@@ -150,9 +150,9 @@ pub fn title(mut title: String) -> String {
     }
 }
 
-/// Whether a message is short enough.
-pub fn message(topic: &str, data: &[u8]) -> bool {
-    topic.len() + data.len() <= MAX_MESSAGE
+/// Whether a message is short enough, and other modules can read it.
+pub fn message(topic: Topic, data: &[u8]) -> bool {
+    data.len() <= MAX_MESSAGE && topic.is_portable()
 }
 
 /// Whether a module may offer a service of this name. That of the desktop is taken.

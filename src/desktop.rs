@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::BTreeSet, rc::Rc, time::Duration};
 use eframe::egui::{CursorIcon, Key, Modifiers, Sense, Ui};
 
 use program_manager::ProgramManager;
-use retroui_app::{Message, Peer};
+use retroui_app::{Message, Peer, Topic};
 use retroui_wm::{Window, WindowId};
 
 use crate::{
@@ -231,8 +231,8 @@ impl Desktop {
     fn serve(&mut self, message: &Message, shell: &mut Shell) {
         let text = message.text().unwrap_or_default();
 
-        match message.topic.as_str() {
-            "programs" => {
+        match message.topic {
+            Topic::Programs => {
                 let names: Vec<_> = self
                     .programs
                     .iter()
@@ -240,20 +240,20 @@ impl Desktop {
                     .collect();
                 shell.send(service::answer(
                     &message.from,
-                    "programs",
+                    Topic::Programs,
                     &names.join("\n"),
                 ));
             }
-            "groups" => self.post_programs(message.from.window),
-            "run" => {
+            Topic::Groups => self.post_programs(message.from.window),
+            Topic::Run => {
                 let from = message.from.clone();
 
                 shell.send(match self.program(text) {
                     Some(entry) => self.run_for(Run { from, entry }),
-                    None => service::answer(&from, "refused", text),
+                    None => service::answer(&from, Topic::Refused, text),
                 });
             }
-            "exit" if self.is_trusted(&message.from) => shell.send(Command::Exit),
+            Topic::Exit if self.is_trusted(&message.from) => shell.send(Command::Exit),
             _ => {}
         }
     }
@@ -266,7 +266,7 @@ impl Desktop {
             let icon = String::from(entry.icon.clone());
             let text = format!("{number}\n{group}\n{}\n{icon}", entry.name);
 
-            self.post(to, service::message("program", &text));
+            self.post(to, service::message(Topic::Program, &text));
         }
     }
 
@@ -304,7 +304,7 @@ impl Desktop {
         });
 
         if is_asking || self.refused.contains(module) {
-            return service::answer(&run.from, "refused", &run.entry.name);
+            return service::answer(&run.from, Topic::Refused, &run.entry.name);
         }
 
         Command::Launch(Box::new(Question::new(run)))
@@ -318,7 +318,11 @@ impl Desktop {
             self.refused.extend(from.module.clone());
         }
 
-        let topic = if allowed { "started" } else { "refused" };
+        let topic = if allowed {
+            Topic::Started
+        } else {
+            Topic::Refused
+        };
         shell.send(service::answer(&from, topic, &entry.name));
     }
 
@@ -590,10 +594,10 @@ mod tests {
             let found = system.find("ECHO").len();
             self.0
                 .borrow_mut()
-                .push(format!("{} {text} {found}", message.topic));
+                .push(format!("{:?} {text} {found}", message.topic));
 
             if message.from.window != service::DESKTOP {
-                system.post(&message.from, &message.topic, text).unwrap();
+                system.post(&message.from, message.topic, text).unwrap();
             }
         }
 
@@ -644,14 +648,14 @@ mod tests {
         }
 
         /// Sends a message from the first window, which may pretend to be a module.
-        fn post(&mut self, to: u64, topic: &str, text: &str, module: Option<&str>) {
+        fn post(&mut self, to: u64, topic: Topic, text: &str, module: Option<&str>) {
             let from = Peer {
                 window: self.windows[0].number(),
                 module: module.map(String::from),
             };
             let message = Message {
                 from,
-                topic: topic.into(),
+                topic,
                 data: text.into(),
             };
             self.step(vec![Command::Post(to, message)]);
@@ -674,8 +678,8 @@ mod tests {
     fn endless_answers() {
         let mut fixture = Fixture::new();
         let [first, second] = fixture.windows;
-        fixture.post(second.number(), "ping", "1", None);
-        assert_eq!(*fixture.logs[1].borrow(), ["ping 1 2"]);
+        fixture.post(second.number(), Topic::Custom(1), "1", None);
+        assert_eq!(*fixture.logs[1].borrow(), ["Custom(1) 1 2"]);
         assert!(fixture.logs[0].borrow().is_empty());
 
         fixture.step(Vec::new());
@@ -695,7 +699,7 @@ mod tests {
     fn unknown_receivers() {
         let mut fixture = Fixture::new();
         for number in 0..16 {
-            fixture.post(1 << 40 | number, "ping", "", None);
+            fixture.post(1 << 40 | number, Topic::Custom(1), "", None);
         }
         fixture.step(Vec::new());
 
@@ -710,17 +714,17 @@ mod tests {
         let shell = fixture.desktop.services()[0].clone();
         assert_eq!(shell.name, SHELL);
 
-        fixture.post(shell.peer.window, "programs", "", None);
-        fixture.post(shell.peer.window, "run", "clock", None);
-        fixture.post(shell.peer.window, "run", "cmd", None);
+        fixture.post(shell.peer.window, Topic::Programs, "", None);
+        fixture.post(shell.peer.window, Topic::Run, "clock", None);
+        fixture.post(shell.peer.window, Topic::Run, "cmd", None);
         fixture.step(Vec::new());
 
         let log = fixture.logs[0].borrow().clone();
         assert!(
-            log[0].starts_with("programs Minesweeper\nSolitaire\n"),
+            log[0].starts_with("Programs Minesweeper\nSolitaire\n"),
             "{log:?}"
         );
-        assert_eq!(log[1..], ["started Clock 2", "refused cmd 2"]);
+        assert_eq!(log[1..], ["Started Clock 2", "Refused cmd 2"]);
         assert!(fixture.desktop.windows.by_age().len() > 3);
     }
 
@@ -728,15 +732,15 @@ mod tests {
     #[test]
     fn only_the_shell_is_trusted() {
         let mut fixture = Fixture::new();
-        fixture.post(service::DESKTOP, "exit", "", Some("progman"));
+        fixture.post(service::DESKTOP, Topic::Exit, "", Some("progman"));
         assert!(fixture.desktop.ending.is_none());
-        fixture.post(service::DESKTOP, "run", "Clock", Some("progman"));
+        fixture.post(service::DESKTOP, Topic::Run, "Clock", Some("progman"));
         assert_eq!(fixture.count(service::TITLE), 1);
 
         fixture.windows[0] = fixture.desktop.program_manager;
-        fixture.post(service::DESKTOP, "run", "Calculator", Some("progman"));
+        fixture.post(service::DESKTOP, Topic::Run, "Calculator", Some("progman"));
         assert_eq!(fixture.count("Calculator"), 1);
-        fixture.post(service::DESKTOP, "exit", "", Some("progman"));
+        fixture.post(service::DESKTOP, Topic::Exit, "", Some("progman"));
         assert!(fixture.desktop.ending.is_some());
     }
 
@@ -758,7 +762,7 @@ mod tests {
         }
 
         fixture.windows[0] = fixture.desktop.program_manager;
-        fixture.post(service::DESKTOP, "run", "Calculator", None);
+        fixture.post(service::DESKTOP, Topic::Run, "Calculator", None);
         assert_eq!(fixture.count("Calculator"), 1);
     }
 
@@ -789,8 +793,8 @@ mod tests {
     #[test]
     fn shell_asks_about_modules() {
         let mut fixture = Fixture::new();
-        fixture.post(service::DESKTOP, "run", "Calculator", Some("evil"));
-        fixture.post(service::DESKTOP, "run", "Notepad", Some("evil"));
+        fixture.post(service::DESKTOP, Topic::Run, "Calculator", Some("evil"));
+        fixture.post(service::DESKTOP, Topic::Run, "Notepad", Some("evil"));
         assert_eq!(fixture.count(service::TITLE), 1);
         assert_eq!(fixture.count("Calculator"), 0);
 
@@ -803,7 +807,7 @@ mod tests {
             .unwrap();
         fixture.step(vec![Command::Close(question)]);
         assert_eq!(fixture.count(service::TITLE), 0);
-        fixture.post(service::DESKTOP, "run", "Calculator", Some("evil"));
+        fixture.post(service::DESKTOP, Topic::Run, "Calculator", Some("evil"));
         fixture.step(Vec::new());
         assert_eq!(fixture.count(service::TITLE), 0);
         assert_eq!(fixture.count("Calculator"), 0);
@@ -812,9 +816,9 @@ mod tests {
         assert_eq!(
             log,
             [
-                "refused Notepad 2",
-                "refused Calculator 2",
-                "refused Calculator 2"
+                "Refused Notepad 2",
+                "Refused Calculator 2",
+                "Refused Calculator 2"
             ]
         );
     }

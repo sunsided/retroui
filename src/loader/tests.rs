@@ -5,6 +5,8 @@ use std::fmt::Write as _;
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
 
+use retroui_app::Topic;
+
 use super::*;
 use crate::{app::App, storage, tests};
 
@@ -287,8 +289,10 @@ fn numbers_are_checked() {
 
     assert!(check::service("ledger"));
     assert!(!check::service("Shell"));
-    assert!(check::message("topic", &[0; 1000]));
-    assert!(!check::message("topic", &vec![0; retroui_app::MAX_MESSAGE]));
+    assert!(check::message(Topic::Run, &[0; 1000]));
+    let too_long = vec![0; retroui_app::MAX_MESSAGE + 1];
+    assert!(!check::message(Topic::Run, &too_long));
+    assert!(!check::message(Topic::Custom(usize::MAX), &[]));
 
     assert_eq!(check::size(vec2(f32::NAN, -3.0)), vec2(1.0, 1.0));
     assert_eq!(check::size(vec2(1e9, 50.0)), vec2(4096.0, 50.0));

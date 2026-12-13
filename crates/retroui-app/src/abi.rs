@@ -32,12 +32,12 @@ use emath::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Application, Closing, FileQuery, Frame, Host, Image, Layout, Message, Peer, Reply, System, Ui,
-    system,
+    Application, Closing, FileQuery, Frame, Host, Image, Layout, Message, Peer, Reply, System,
+    Topic, Ui, system,
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Starts a program.
 pub type Start = fn(&mut System) -> Box<dyn Application>;
@@ -84,7 +84,7 @@ pub enum Effect {
         /// The receiver.
         to: Peer,
         /// What it is about.
-        topic: String,
+        topic: Topic,
         /// The contents.
         data: Vec<u8>,
     },

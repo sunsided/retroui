@@ -381,7 +381,7 @@ impl Loaded {
                 let dialog = Hosted::with(|system: &mut System| FileDialog::new(query, system));
                 shell.ask(dialog);
             }
-            Effect::Post { to, topic, data } if check::message(&topic, &data) => {
+            Effect::Post { to, topic, data } if check::message(topic, &data) => {
                 shell.post(self.module(), &to, topic, data);
             }
             Effect::Post { .. } => {}

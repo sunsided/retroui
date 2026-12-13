@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fmt::Write as _};
 
 use retroui_app::{
     Application, Border, Closing, Entry, Image, Key, Layout, Menu, Message, Modifiers, Pos2, Reply,
-    SHELL, System, Ui, WindowId,
+    SHELL, System, Topic, Ui, WindowId,
     dialogs::MessageBox,
     pos2, vec2,
     windows::{self, Child, Window, Windows},
@@ -187,7 +187,7 @@ impl ProgramManager {
 
     /// Lets the desktop start the program with this number.
     fn start(&self, number: usize, system: &mut System) {
-        send(system, "run", &number.to_string());
+        send(system, Topic::Run, &number.to_string());
 
         if self.minimize_on_use {
             system.minimize();
@@ -276,7 +276,7 @@ impl Application for ProgramManager {
 
     fn on_message(&mut self, message: Message, system: &mut System) {
         // Anyone can send messages, but only the desktop knows its programs.
-        if message.topic == "program"
+        if message.topic == Topic::Program
             && system.find(SHELL).first() == Some(&message.from)
             && let Some((program, group)) = message.text().and_then(Program::parse)
         {
@@ -289,7 +289,7 @@ impl Application for ProgramManager {
     /// The only question with a choice is whether to end the session.
     fn on_reply(&mut self, reply: Reply, system: &mut System) {
         if reply == Reply::Yes {
-            send(system, "exit", "");
+            send(system, Topic::Exit, "");
         }
     }
 
@@ -323,7 +323,7 @@ fn parse(line: &str) -> Option<(String, Pos2)> {
 }
 
 /// Sends a message to the desktop.
-fn send(system: &mut System, topic: &str, text: &str) {
+fn send(system: &mut System, topic: Topic, text: &str) {
     if let Some(shell) = system.find(SHELL).first() {
         // These messages are much shorter than the limit, which is the only problem there is.
         let _ = system.post(shell, topic, text);

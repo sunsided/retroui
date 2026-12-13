@@ -1,7 +1,7 @@
 //! What the desktop offers to programs through messages, see [`SHELL`].
 
 use eframe::egui::Ui;
-use retroui_app::{Message, Peer, SHELL, dialogs::MessageBox};
+use retroui_app::{Message, Peer, SHELL, Topic, dialogs::MessageBox};
 
 use crate::{
     hosted::Hosted,
@@ -31,15 +31,15 @@ pub fn service() -> Service {
 }
 
 /// An answer of the desktop to a program.
-pub fn answer(to: &Peer, topic: &str, text: &str) -> Command {
+pub fn answer(to: &Peer, topic: Topic, text: &str) -> Command {
     Command::Post(to.window, message(topic, text))
 }
 
 /// A message from the desktop.
-pub fn message(topic: &str, text: &str) -> Message {
+pub fn message(topic: Topic, text: &str) -> Message {
     Message {
         from: peer(),
-        topic: topic.into(),
+        topic,
         data: text.into(),
     }
 }

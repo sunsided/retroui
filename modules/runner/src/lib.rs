@@ -4,7 +4,8 @@
 //! with `task module:build` and drop `runner.wasm` on the desktop.
 
 use retroui_app::{
-    Application, Border, Image, Key, Layout, Message, Modifiers, Peer, Picked, SHELL, System, Ui,
+    Application, Border, Image, Key, Layout, Message, Modifiers, Peer, Picked, SHELL, System,
+    Topic, Ui,
     elements::{button, column, label, list_box, row, space},
     vec2,
 };
@@ -37,13 +38,13 @@ impl Runner {
     /// Finds the desktop and asks for its programs.
     fn connect(&mut self, system: &mut System) {
         if let Some(shell) = system.find(SHELL).into_iter().next() {
-            self.send(&shell, "programs", "", system);
+            self.send(&shell, Topic::Programs, "", system);
             self.shell = Some(shell);
         }
     }
 
     /// Sends a message to the desktop.
-    fn send(&mut self, shell: &Peer, topic: &str, text: &str, system: &mut System) {
+    fn send(&mut self, shell: &Peer, topic: Topic, text: &str, system: &mut System) {
         if let Err(problem) = system.post(shell, topic, text) {
             self.status = problem;
         }
@@ -55,7 +56,7 @@ impl Runner {
             && let Some(program) = self.programs.get(self.selected).cloned()
         {
             self.status = "Waiting...".into();
-            self.send(&shell, "run", &program, system);
+            self.send(&shell, Topic::Run, &program, system);
         }
     }
 }
@@ -119,10 +120,10 @@ impl Application for Runner {
         }
 
         let text = message.text().unwrap_or_default();
-        match message.topic.as_str() {
-            "programs" => self.programs = text.lines().map(String::from).collect(),
-            "started" => self.status = format!("{text} was started."),
-            "refused" => self.status = format!("{text} must not be started."),
+        match message.topic {
+            Topic::Programs => self.programs = text.lines().map(String::from).collect(),
+            Topic::Started => self.status = format!("{text} was started."),
+            Topic::Refused => self.status = format!("{text} must not be started."),
             _ => {}
         }
     }

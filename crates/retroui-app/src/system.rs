@@ -4,7 +4,7 @@ use emath::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Application, MAX_MESSAGE, Peer, Reply,
+    Application, MAX_MESSAGE, Peer, Reply, Topic,
     dialogs::MessageBox,
     request::{Answer, LocalTime, Request},
 };
@@ -37,7 +37,7 @@ pub enum Effect {
         /// The receiver.
         to: Peer,
         /// What it is about.
-        topic: String,
+        topic: Topic,
         /// The contents.
         data: Vec<u8>,
     },
@@ -129,16 +129,25 @@ impl<'a> System<'a> {
     /// order. They are lost if the receiver is gone, or cannot keep up with them.
     ///
     /// # Errors
-    /// Describes the problem if the message is longer than [`MAX_MESSAGE`].
-    pub fn post(&mut self, to: &Peer, topic: &str, data: impl Into<Vec<u8>>) -> Result<(), String> {
+    /// Describes the problem if the data is longer than [`MAX_MESSAGE`], or the number of the topic does
+    /// not fit into 32 bits.
+    pub fn post(
+        &mut self,
+        to: &Peer,
+        topic: Topic,
+        data: impl Into<Vec<u8>>,
+    ) -> Result<(), String> {
         let data = data.into();
-        if topic.len() + data.len() > MAX_MESSAGE {
+        if data.len() > MAX_MESSAGE {
             return Err("The message is too long.".into());
+        }
+        if !topic.is_portable() {
+            return Err("The number of the topic is too large.".into());
         }
 
         self.effects.push(Effect::Post {
             to: to.clone(),
-            topic: topic.into(),
+            topic,
             data,
         });
 

@@ -21,8 +21,8 @@ pub struct Program {
 }
 
 impl Program {
-    /// Reads the message `program` of the desktop, see [`SHELL`](retroui_app::SHELL). Also returns
-    /// the name of the group.
+    /// Reads the data of a message about a [`Topic::Program`](retroui_app::Topic::Program). Also
+    /// returns the name of the group.
     pub fn parse(text: &str) -> Option<(Self, &str)> {
         let mut lines = text.splitn(4, '\n');
         let number = lines.next()?.parse().ok()?;

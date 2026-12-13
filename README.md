@@ -110,10 +110,15 @@ Windows can talk to each other, in the spirit of `PostMessage` and DDE. A progra
 by naming it in `Application::service`. Others find it and send it a topic with some data:
 
 ```rust
+const TOTAL: Topic = Topic::Custom(0);
+
 if let Some(peer) = system.find("ledger").first() {
-    system.post(peer, "total", "2026")?; // arrives at `on_message` in the next frame
+    system.post(peer, TOTAL, "2026")?; // arrives at `on_message` in the next frame
 }
 ```
+
+A topic is a number: programs choose their own with `Topic::Custom`, and the others belong to
+retroui. The data is bytes, and may be text.
 
 The receiver gets the sender along with the message and answers in the same way. Nothing waits for
 an answer. `on_disconnect` tells when the other window is gone.

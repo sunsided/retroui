@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use eframe::egui::{Ui, Vec2};
-use retroui_app::{Message, Peer};
+use retroui_app::{Message, Peer, Topic};
 
 use retroui_wm::WindowId;
 
@@ -143,7 +143,7 @@ impl Shell<'_> {
 
     /// Sends a message from this window to another one. `module` is the name of the module if this
     /// is one.
-    pub fn post(&mut self, module: Option<String>, to: &Peer, topic: String, data: Vec<u8>) {
+    pub fn post(&mut self, module: Option<String>, to: &Peer, topic: Topic, data: Vec<u8>) {
         let window = self.window.number();
         let from = Peer { window, module };
 
