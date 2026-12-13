@@ -239,15 +239,20 @@ impl FreeCell {
         }
     }
 
-    /// Starts a worker for the current table. Returns `None` if there are no workers.
+    /// Starts a worker for the current table. Returns `None` if that is not possible.
     fn start_check(&self, system: &mut System) -> Option<Check> {
         let worker = system.fork()?;
         let position = Position::from(&self.table).to_bytes();
 
+        let Ok(call) = system.call(&worker, SOLVE, &position) else {
+            system.kill(worker);
+            return None;
+        };
+
         Some(Check {
             table: self.table.clone(),
-            call: system.call(&worker, SOLVE, &position).ok()?,
             worker,
+            call,
         })
     }
 
