@@ -15,8 +15,8 @@ All programs are WebAssembly modules, so you also need that target for the nativ
 
 The commands behind these [tasks](https://taskfile.dev) are in `Taskfile.dist.yaml`.
 
-It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind and
-Solitaire.
+It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind, Solitaire
+and Dungeon.
 
 In Program Manager you can drag icons to any place in their group, where they stay also after a
 restart. "Arrange Icons" in the menu "Window" lines up the active group again.

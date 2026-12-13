@@ -52,7 +52,7 @@ fn icons_can_be_arranged() {
     };
     let before = places(&harness);
 
-    let distance = vec2(90.0, 100.0);
+    let distance = vec2(118.0, 100.0);
     let from = before[0].center();
     tests::drag(&mut harness, from, from + distance);
     let mut expected = before.clone();

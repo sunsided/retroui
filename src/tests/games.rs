@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use dungeon::Dungeon;
 use eframe::egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use mastermind::Mastermind;
@@ -155,4 +156,46 @@ fn mastermind_is_won() {
 
     tests::press(&mut harness, Modifiers::NONE, Key::Num1);
     assert_eq!(harness.state().next, [None; 4], "the game is over");
+}
+
+/// The player walks as long as a key or the button is held, but not while a menu is open.
+#[test]
+fn dungeon_is_walked_through() {
+    let mut harness = tests::program(Dungeon::new(1));
+    let place = |harness: &Harness<Hosted<Dungeon>>| harness.state().place().0;
+    let hold = |harness: &mut Harness<Hosted<Dungeon>>, pressed| {
+        harness.input_mut().events.push(Event::Key {
+            key: Key::ArrowUp,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run_steps(10);
+    };
+    let start = place(&harness);
+    let direction = harness.state().place().1;
+
+    hold(&mut harness, true);
+    let way = place(&harness) - start;
+    assert!(way.length() > 0.2);
+    assert!((way.normalized() - direction).length() < 0.01);
+
+    hold(&mut harness, false);
+    let end = place(&harness);
+    harness.run_steps(10);
+    assert_eq!(place(&harness), end);
+
+    // Below the middle of the view is backwards.
+    let view = tests::find(&harness, "View");
+    tests::button(&mut harness, view.center_bottom() - vec2(0.0, 5.0), true);
+    harness.run_steps(5);
+    assert!((place(&harness) - start).length() < way.length());
+    tests::button(&mut harness, view.center_bottom() - vec2(0.0, 5.0), false);
+
+    let menu = tests::find(&harness, "Game").center();
+    tests::click(&mut harness, menu, 1);
+    let end = place(&harness);
+    hold(&mut harness, true);
+    assert_eq!(place(&harness), end);
 }

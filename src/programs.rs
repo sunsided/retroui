@@ -77,6 +77,7 @@ const GAMES: &[Entry] = &[
     bundled!("Solitaire", "solitaire", "sol"),
     bundled!("Reversi", "reversi", "winrev"),
     bundled!("Mastermind", "mastermind", "winmind"),
+    bundled!("Dungeon", "dungeon", "windung"),
 ];
 
 /// All programs, each with the name of its group.

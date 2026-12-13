@@ -1,0 +1,18 @@
+[package]
+name = "dungeon"
+description = "Dungeon, a walk through a maze, for the retroui desktop."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+amaze = { version = "0.5", default-features = false }
+retroui-app = { path = "../../crates/retroui-app" }
+width-search = "0.4"
+
+[lints]
+workspace = true

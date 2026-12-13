@@ -539,6 +539,7 @@ fn all_programs_start() {
             "Solitaire",
             "Reversi",
             "Mastermind",
+            "Dungeon",
         ] {
             let mut harness = desktop(size);
             harness.get_by_label(name).scroll_to_me();

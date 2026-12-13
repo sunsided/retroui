@@ -63,6 +63,7 @@ mod tests {
         for icon in [
             calculator::ICON,
             clock::ICON,
+            dungeon::ICON,
             mastermind::ICON,
             minesweeper::ICON,
             reversi::ICON,
