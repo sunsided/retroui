@@ -1,19 +1,32 @@
 //! Draws forms and passes on what the user does.
 
+mod combo_box;
+mod keys;
 mod label;
+mod scroll_bar;
 pub mod still;
 
-use std::{collections::BTreeMap, ops::Range, rc::Rc};
+use std::{collections::BTreeMap, hash::Hash, ops::Range, rc::Rc};
 
-use retroui_app::{Area, Color, Rect, Role, Sense, TextArea, Ui, pos2, vec2};
+use retroui_app::{Area, Color, Rect, Role, Sense, TextArea, Ui, Vec2, pos2, vec2};
 use retroui_basic::{
     Machine, Value,
     object::{Class, Event, Object, Property},
 };
 
-/// The texts in editors with several lines as they were drawn last, by the index of the object. If
-/// the program changes one, the editor has to start over.
-pub type Texts = BTreeMap<u32, Rc<str>>;
+use scroll_bar::Grip;
+
+/// What belongs to the screen and not to the program.
+#[derive(Default)]
+pub struct View {
+    /// The texts in editors with several lines as they were drawn last, by the index of the object.
+    /// If the program changes one, the editor has to start over.
+    texts: BTreeMap<u32, Rc<str>>,
+    /// The combo box whose list is open.
+    open: Option<u32>,
+    /// The scroll bar that the user holds.
+    grip: Option<Grip>,
+}
 
 /// Something the user has done to an object.
 enum Input {
@@ -34,8 +47,19 @@ pub fn controls(machine: &Machine, form: u32) -> Range<u32> {
     form + 1..form + 1 + u32::try_from(count).unwrap_or(0)
 }
 
+/// What the containers of a control mean for it.
+#[derive(Clone, Copy)]
+struct Surroundings {
+    /// The corner from which its place counts.
+    origin: Vec2,
+    /// Whether all of them are visible.
+    is_visible: bool,
+    /// Whether all of them react to the user.
+    is_enabled: bool,
+}
+
 /// Draws a form in the window and tells the machine what the user does, unless the form `is_blocked`.
-pub fn show(machine: &mut Machine, form: u32, texts: &mut Texts, is_blocked: bool, ui: &mut Ui) {
+pub fn show(machine: &mut Machine, form: u32, view: &mut View, is_blocked: bool, ui: &mut Ui) {
     let background = color(&machine.objects()[form as usize], Property::BackColor);
     ui.fill(ui.client(), background);
     let clicks = ui
@@ -43,22 +67,75 @@ pub fn show(machine: &mut Machine, form: u32, texts: &mut Texts, is_blocked: boo
         .clicks;
     if !is_blocked {
         pass_on(machine, form, clicked(clicks));
+        keys::pass_on(machine, form, ui);
     }
 
+    // Containers are in front of what they contain.
+    let mut known = vec![Surroundings {
+        origin: Vec2::ZERO,
+        is_visible: true,
+        is_enabled: true,
+    }];
+    let mut opened = None;
     for index in controls(machine, form) {
         let object = &machine.objects()[index as usize];
-        if object.class == Class::Timer || !object.is(Property::Visible) {
+        let around = known.get(object.parent as usize).unwrap_or(&known[0]);
+        let rect = place(object).translate(around.origin);
+        let is_visible = around.is_visible && object.is(Property::Visible);
+        let is_enabled = around.is_enabled && object.is(Property::Enabled);
+        known.push(Surroundings {
+            origin: rect.min.to_vec2(),
+            is_visible,
+            is_enabled,
+        });
+        if object.class == Class::Timer || !is_visible {
             continue;
         }
 
-        let inputs = control(ui, index, object, texts);
-        if !is_blocked {
-            pass_on(machine, index, inputs);
-        } else if !inputs.is_empty() {
-            // The editor has to forget what the user typed.
-            texts.remove(&index);
+        let inputs = if is_enabled {
+            control(ui, index, rect, object, view)
+        } else {
+            disabled(ui, index, rect, object);
+            Vec::new()
+        };
+        if is_enabled && view.open == Some(index) {
+            opened = Some((index, rect));
         }
+        react(machine, index, inputs, view, is_blocked);
     }
+
+    // The open list lies above everything else.
+    view.open = opened.map(|(index, _)| index);
+    if let Some((index, rect)) = opened {
+        let inputs =
+            combo_box::show_list(ui, index, rect, &machine.objects()[index as usize], view);
+        react(machine, index, inputs, view, is_blocked);
+    }
+}
+
+/// Passes on what the user has done, unless the form `is_blocked`.
+fn react(
+    machine: &mut Machine,
+    object: u32,
+    inputs: Vec<Input>,
+    view: &mut View,
+    is_blocked: bool,
+) {
+    if !is_blocked {
+        pass_on(machine, object, inputs);
+    } else if !inputs.is_empty() {
+        // The editor has to forget what the user typed.
+        view.texts.remove(&object);
+    }
+}
+
+/// Draws a control that does not react to the user.
+fn disabled(ui: &mut Ui, index: u32, rect: Rect, object: &Object) {
+    still::show(ui, rect, object, Color::SHADOW);
+
+    let caption = object.text(Property::Caption);
+    let area = Area::new(("still", index), rect, Role::Label, &caption);
+    ui.area(area.sense(Sense::Nothing));
 }
 
 /// Tells the machine what the user has done.
@@ -83,23 +160,23 @@ fn clicked(clicks: u8) -> Vec<Input> {
     }
 }
 
-/// Draws a control.
-fn control(ui: &mut Ui, index: u32, object: &Object, texts: &mut Texts) -> Vec<Input> {
-    let rect = place(object);
+/// Draws a control that reacts to the user.
+fn control(ui: &mut Ui, index: u32, rect: Rect, object: &Object, view: &mut View) -> Vec<Input> {
     let caption = object.text(Property::Caption);
 
-    if !object.is(Property::Enabled) {
-        still::show(ui, rect, object, Color::SHADOW);
-        let area = Area::new(("still", index), rect, Role::Label, &caption);
-        ui.area(area.sense(Sense::Nothing));
-        return Vec::new();
-    }
-
     match object.class {
-        Class::Label => {
-            label::show(ui, rect, object);
-            let area = Area::new(("label", index), rect, Role::Label, &caption);
-            clicked(ui.area(area).clicks)
+        Class::Label | Class::Frame => {
+            still::show(ui, rect, object, Color::BLACK);
+            let role = if object.class == Class::Frame {
+                Role::Group
+            } else {
+                Role::Label
+            };
+            let caption = without_mnemonic(&caption);
+            clicked(
+                ui.area(Area::new(("text", index), rect, role, &caption))
+                    .clicks,
+            )
         }
         Class::CommandButton => {
             let caption = without_mnemonic(&caption);
@@ -107,13 +184,18 @@ fn control(ui: &mut Ui, index: u32, object: &Object, texts: &mut Texts) -> Vec<I
             clicked(u8::from(is_pressed))
         }
         Class::CheckBox => check_box(ui, index, rect, &caption, object),
-        Class::TextBox => text_box(ui, index, rect, object, texts),
-        Class::ListBox => list_box(ui, index, rect, object),
+        Class::OptionButton => option_button(ui, index, rect, &caption, object),
+        Class::TextBox => text_box(ui, index, rect, object, &mut view.texts),
+        Class::ListBox => list_box(ui, ("list", index), rect, object),
+        Class::ComboBox => combo_box::show(ui, index, rect, object, view),
+        Class::HScrollBar | Class::VScrollBar => {
+            scroll_bar::show(ui, index, rect, object, &mut view.grip)
+        }
         Class::Form | Class::Timer => Vec::new(),
     }
 }
 
-/// Where a control is. All edges are between pixels.
+/// Where a control is on its form or frame. All edges are between pixels.
 #[must_use]
 pub fn place(object: &Object) -> Rect {
     let number = |property| object.number(property).round();
@@ -163,8 +245,35 @@ fn check_box(ui: &mut Ui, index: u32, rect: Rect, caption: &str, object: &Object
     vec![Input::Set(Property::Value, value)]
 }
 
+/// Draws an option button.
+fn option_button(
+    ui: &mut Ui,
+    index: u32,
+    rect: Rect,
+    caption: &str,
+    object: &Object,
+) -> Vec<Input> {
+    still::show(ui, rect, object, Color::BLACK);
+
+    let is_chosen = object.is(Property::Value);
+    let caption = without_mnemonic(caption);
+    let area = Area::button(("option", index), rect, &caption).selected(is_chosen);
+    match ui.area(area).clicks {
+        0 => Vec::new(),
+        1 if is_chosen => clicked(1),
+        1 => vec![Input::Set(Property::Value, Value::flag(true))],
+        clicks => clicked(clicks),
+    }
+}
+
 /// Draws a text that the user can change.
-fn text_box(ui: &mut Ui, index: u32, rect: Rect, object: &Object, texts: &mut Texts) -> Vec<Input> {
+fn text_box(
+    ui: &mut Ui,
+    index: u32,
+    rect: Rect,
+    object: &Object,
+    texts: &mut BTreeMap<u32, Rc<str>>,
+) -> Vec<Input> {
     let text = object.text(Property::Text);
 
     let changed = if object.is(Property::MultiLine) {
@@ -195,11 +304,11 @@ fn text_box(ui: &mut Ui, index: u32, rect: Rect, object: &Object, texts: &mut Te
 }
 
 /// Draws a list.
-fn list_box(ui: &mut Ui, index: u32, rect: Rect, object: &Object) -> Vec<Input> {
+fn list_box(ui: &mut Ui, id: impl Hash, rect: Rect, object: &Object) -> Vec<Input> {
     let lines = object.lines.iter().map(|line| &**line).collect();
     let selected = object.selected();
 
-    let Some(picked) = ui.list_box(("list", index), rect, lines, selected) else {
+    let Some(picked) = ui.list_box(id, rect, lines, selected) else {
         return Vec::new();
     };
     if picked.confirmed {

@@ -10,7 +10,7 @@ use retroui_basic::{
 
 use crate::{
     dialog::Dialog,
-    form::{self, Texts},
+    form::{self, View},
     timers::Timers,
 };
 
@@ -58,8 +58,8 @@ pub struct Session {
     pub output: String,
     /// The timers of all forms.
     timers: Timers,
-    /// What the user has seen of long texts.
-    texts: Texts,
+    /// What only belongs to the screen.
+    view: View,
     /// The forms that have a window, with its size as it was last.
     windows: BTreeMap<u32, Vec2>,
     /// What the user is asked at the moment.
@@ -94,7 +94,7 @@ impl Session {
             machine,
             output: String::new(),
             timers: Timers::default(),
-            texts: Texts::default(),
+            view: View::default(),
             dialog: None,
             is_settled: false,
         })
@@ -168,7 +168,7 @@ impl Session {
     pub fn show(&mut self, form: u32, is_paused: bool, ui: &mut Ui) {
         let is_asking = self.dialog.is_some();
         let is_blocked = is_paused || is_asking || self.blocker(form).is_some();
-        form::show(&mut self.machine, form, &mut self.texts, is_blocked, ui);
+        form::show(&mut self.machine, form, &mut self.view, is_blocked, ui);
 
         if !is_paused
             && !is_asking

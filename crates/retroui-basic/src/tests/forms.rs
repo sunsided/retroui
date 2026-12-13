@@ -429,3 +429,114 @@ fn wrong_forms() {
     assert_eq!(problem("Text1.Show"), "20:1: Method not found: Show");
     assert_eq!(problem("Show 1, 2"), "20:1: Wrong number of arguments");
 }
+
+/// A form with two frames and options on and around them, whose code is in `Form_Load`.
+fn options(body: &str) -> String {
+    let option = |name: &str| format!("Begin OptionButton {name}\nEnd\n");
+
+    format!(
+        "Begin Form Form1\n{}{}Begin Frame Frame1\n{}{}Begin Frame Frame2\n{}End\nEnd\n\
+         Begin HScrollBar HScroll1\nMax = 10\nEnd\n\
+         Begin ComboBox Combo1\nText = \"none\"\nEnd\n\
+         Begin ComboBox Combo2\nStyle = 2\nEnd\nEnd\nSub Form_Load ()\n{body}\nEnd Sub",
+        option("A1"),
+        option("A2"),
+        option("B1"),
+        option("B2"),
+        option("C1")
+    )
+}
+
+/// Runs statements on the form of [`options`] and compares what they print.
+#[track_caller]
+fn prints_options(body: &str, more: &str, expected: &str) {
+    let text = options(body) + more;
+    let project = Project::parse(&text).unwrap();
+    let image = project.compile();
+    let mut machine = Machine::new(image.unwrap_or_else(|problem| panic!("{problem}\n{text}")));
+    let mut screen = Screen::default();
+    machine.open(0);
+
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle, "{body}");
+    assert_eq!(screen.0, expected, "{body}");
+
+    // The file says the same, whatever the order of the controls is.
+    let again = Project::parse(&project.to_text()).unwrap();
+    assert_eq!(again.to_text(), project.to_text());
+    let parents = |project: &Project| {
+        let items = project.units[0].items.iter();
+        items.map(|item| item.object.parent).collect::<Vec<_>>()
+    };
+    assert_eq!(parents(&project), [0, 0, 0, 0, 3, 3, 3, 6, 0, 0, 0]);
+    assert_eq!(parents(&again), parents(&project));
+}
+
+/// Only one option of each frame is chosen.
+#[test]
+fn option_buttons() {
+    prints_options(
+        "A1 = True: B1 = True: C1 = True\nA2 = 5: A2 = True: B1 = False\n? A1; A2; B1; B2; C1",
+        "\nSub A1_Click ()\n? \"A1\"\nEnd Sub\nSub A2_Click ()\n? \"A2\"\nEnd Sub\nSub B1_Click ()\n? \"B1\"\nEnd Sub",
+        " 0 -1  0  0 -1 \nA1\nB1\nA2\n",
+    );
+}
+
+/// The value of a scroll bar stays between its ends, which can be in any order.
+#[test]
+fn scroll_bars() {
+    prints_options(
+        "On Error Resume Next\nHScroll1 = 11: ? Err; HScroll1\nHScroll1 = 8\nHScroll1.Max = 5: ? HScroll1\n\
+         HScroll1.Min = 20: ? HScroll1.Value\nHScroll1 = 6: ? HScroll1\nHScroll1.SmallChange = 0: ? HScroll1.SmallChange",
+        "\nSub HScroll1_Change ()\n? \"to\"; HScroll1\nEnd Sub",
+        " 380  0 \n 5 \n 5 \n 6 \n 1 \nto 6 \nto 6 \n",
+    );
+}
+
+/// A combo box has the text of its selected line, or any other one unless its style is 2.
+#[test]
+fn combo_boxes() {
+    prints_options(
+        "On Error Resume Next\nCombo1.AddItem \"a\": Combo1.AddItem \"b\"\nCombo2.AddItem \"c\"\n\
+         ? Combo1; Combo1.ListIndex; Combo2; Combo2.ListIndex\n\
+         Combo1.ListIndex = 1: Combo2.ListIndex = 0: ? Combo1; Combo2; Combo1.List(0)\n\
+         Combo1 = \"x\": Combo2 = \"x\": ? Err; Combo1; Combo1.ListIndex; Combo2\n\
+         Combo2.RemoveItem 0: Combo2.Clear: Combo1.Clear: ? Combo2; Combo1",
+        "\nSub Combo1_Click ()\n? \"click\"\nEnd Sub\nSub Combo1_Change ()\n? \"change\"\nEnd Sub",
+        "none-1 -1 \nbca\n 380 x-1 c\nx\nclick\nchange\n",
+    );
+}
+
+/// Texts of combo boxes count towards the limit, and are free again afterwards.
+#[test]
+fn combo_boxes_are_counted() {
+    prints_options(
+        "For i = 1 To 50\nCombo1.AddItem Space$(30000): Combo1.ListIndex = 0: Combo1 = \"\": Combo1.ListIndex = 0\nCombo1.Clear: Combo1 = \"\"\n\
+         Combo2.AddItem Space$(30000): Combo2.ListIndex = 0: Combo2.Clear\nNext\n? \"ok\"",
+        "",
+        "ok\n",
+    );
+}
+
+/// Events can have numbers as parameters, which can also be left out.
+#[test]
+fn parameters_of_events() {
+    let code = "Sub Form_KeyDown (KeyCode As Integer, Shift As Integer)\n? KeyCode; Shift\nEnd Sub\n\
+                Sub Form_KeyPress ()\n? \"press\"\nEnd Sub";
+    let mut machine = machine(code);
+    let mut screen = Screen::default();
+    assert!(machine.handles(0, Event::KeyDown) && !machine.handles(0, Event::Click));
+    machine.open(0);
+    machine.fire_with(0, Event::KeyDown, &[65, 1]);
+    machine.fire_with(0, Event::KeyPress, &[97]);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, " 65  1 \npress\n");
+
+    for parameters in ["a", "a, b$", "a(), b"] {
+        let text = project(&format!("Sub Form_KeyDown ({parameters})\nEnd Sub"));
+        let problem = Project::parse(&text).unwrap().compile().unwrap_err();
+        assert_eq!(
+            problem.text,
+            "This event needs a Sub with numbers as parameters: 2"
+        );
+    }
+}

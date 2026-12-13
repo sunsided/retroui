@@ -50,18 +50,31 @@ impl Unit {
         }
     }
 
+    /// Adds the controls to a file that the one with the number `parent` contains.
+    fn write_controls(&self, file: &mut String, parent: usize, indent: &str) {
+        let controls = self.items.iter().enumerate().skip(parent + 1);
+
+        for (index, Item { name, object }) in controls {
+            if object.parent as usize != parent {
+                continue;
+            }
+            let _ = writeln!(file, "{indent}Begin {} {name}", object.class.name());
+            write_properties(file, &format!("{indent}  "), object);
+            if object.class.is_container() {
+                self.write_controls(file, index, &format!("{indent}  "));
+            }
+            let _ = writeln!(file, "{indent}End");
+        }
+    }
+
     /// Adds the unit to a file.
     fn write(&self, file: &mut String) {
         // Writing to a text cannot fail.
         match self.items.split_first() {
-            Some((form, controls)) => {
+            Some((form, _)) => {
                 let _ = writeln!(file, "Begin Form {}", self.name);
                 write_properties(file, "  ", &form.object);
-                for Item { name, object } in controls {
-                    let _ = writeln!(file, "  Begin {} {name}", object.class.name());
-                    write_properties(file, "    ", object);
-                    file.push_str("  End\n");
-                }
+                self.write_controls(file, 0, "  ");
             }
             None => {
                 let _ = writeln!(file, "Begin Module {}", self.name);

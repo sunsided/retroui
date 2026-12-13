@@ -300,3 +300,43 @@ fn modal_forms() {
     assert!(!exists(&harness, "Second"));
     assert!(exists(&harness, "After"));
 }
+
+/// Options, combo boxes and scroll bars react to the pointer, and the form to the keyboard.
+#[test]
+fn more_controls() {
+    let text = "Begin Form Form1\nCaption = \"Demo\"\nWidth = 320\nHeight = 200\n\
+                Begin Frame Frame1\nCaption = \"Colour\"\nLeft = 10\nTop = 10\n\
+                Begin OptionButton Option1\nCaption = \"Red\"\nLeft = 8\nTop = 20\nValue = True\nEnd\n\
+                Begin OptionButton Option2\nCaption = \"Green\"\nLeft = 8\nTop = 40\nEnd\nEnd\n\
+                Begin ComboBox Combo1\nStyle = 2\nLeft = 180\nTop = 10\nEnd\n\
+                Begin CommandButton Command1\nCaption = \"Below\"\nLeft = 180\nTop = 40\nEnd\n\
+                Begin HScrollBar HScroll1\nLeft = 10\nTop = 120\nMax = 100\nEnd\n\
+                Begin Label Label1\nLeft = 10\nTop = 160\nWidth = 300\nEnd\nEnd\n\
+                Sub Form_Load ()\nCombo1.AddItem \"one\": Combo1.AddItem \"two\"\nEnd Sub\n\
+                Sub Form_KeyDown (KeyCode As Integer, Shift As Integer)\nLabel1 = KeyCode & \",\" & Shift\nEnd Sub\n\
+                Sub Option2_Click ()\nLabel1 = Option1 & \"|\" & Option2\nEnd Sub\n\
+                Sub Combo1_Click ()\nLabel1 = \"Chosen \" & Combo1\nEnd Sub\n\
+                Sub Command1_Click ()\nLabel1 = \"Wrong\"\nEnd Sub\n\
+                Sub HScroll1_Change ()\nLabel1 = \"At \" & HScroll1\nEnd Sub";
+    let mut harness = run(text);
+
+    press(&mut harness, Modifiers::SHIFT, Key::A);
+    assert!(exists(&harness, "65,1"));
+    click_on(&mut harness, "Green");
+    assert!(exists(&harness, "0|-1"));
+
+    // The open list covers the button.
+    let combo = find(&harness, "Below").center() - vec2(0.0, 32.0);
+    click(&mut harness, combo, 1);
+    click_on(&mut harness, "two");
+    assert!(exists(&harness, "Chosen two"));
+    click_on(&mut harness, "Below");
+    assert!(exists(&harness, "Wrong"));
+
+    let bar = find(&harness, "Scroll Bar");
+    click(&mut harness, bar.right_center() - vec2(5.0, 0.0), 1);
+    assert!(exists(&harness, "At 1"));
+    let thumb = bar.left_center() + vec2(22.0, 0.0);
+    drag(&mut harness, thumb, thumb + vec2(200.0, 0.0));
+    assert!(exists(&harness, "At 100"));
+}

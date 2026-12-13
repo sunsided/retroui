@@ -6,7 +6,7 @@ use retroui_app::{
     TRANSPARENT, Ui, Vec2, pos2, vec2,
 };
 use retroui_basic::{
-    Object, Value,
+    Item, Object, Value,
     object::{Class, Property},
 };
 
@@ -99,9 +99,7 @@ impl Designer {
 
     /// The places of all objects, beginning with the form.
     fn items(&self, editor: &Editor) -> Vec<Rect> {
-        let items = editor.project.units[self.unit].items.iter();
-
-        items.map(|item| place(&item.object)).collect()
+        places(&editor.project.units[self.unit].items)
     }
 
     /// Keeps window and form at the same size. The last one that changes it decides.
@@ -130,8 +128,9 @@ impl Designer {
         );
         draw_grid(ui);
 
-        for item in &items[1..] {
-            let rect = place(&item.object);
+        let places = places(items);
+        for (item, rect) in items.iter().zip(&places).skip(1) {
+            let rect = *rect;
             if item.object.class == Class::Timer {
                 ui.bevel(rect, 1, false);
                 ui.text(rect.center(), Align2::CENTER_CENTER, "T", Color::BLACK);
@@ -145,9 +144,9 @@ impl Designer {
         let selected = editor.selection;
         if selected.unit == self.unit
             && selected.item > 0
-            && let Some(item) = items.get(selected.item)
+            && let Some(rect) = places.get(selected.item)
         {
-            for (_, center) in handles(place(&item.object)) {
+            for (_, center) in handles(*rect) {
                 let square = Rect::from_center_size(center, Vec2::splat(2.0 * HANDLE));
                 ui.fill(square, Color::BLACK);
             }
@@ -163,9 +162,9 @@ impl Designer {
         if let Some(edges) = self.edges_at(editor, origin) {
             return Held::Edges(edges);
         }
-        let corner = editor.item().map_or(origin, |item| place(&item.object).min);
+        let rect = self.items(editor).get(editor.selection.item).copied();
 
-        Held::Control(origin - corner)
+        Held::Control(rect.map_or(Vec2::ZERO, |rect| origin - rect.min))
     }
 
     /// The edges that the square under the pointer moves, if there is one around the selected control.
@@ -177,7 +176,8 @@ impl Designer {
             return None;
         }
 
-        let mut handles = handles(place(&item.object)).into_iter();
+        let rect = *self.items(editor).get(selected.item)?;
+        let mut handles = handles(rect).into_iter();
 
         handles
             .find(|(_, center)| is_at(*center, position))
@@ -192,7 +192,7 @@ impl Designer {
 
         match held {
             Held::New(class, corner) => {
-                if editor.add_control(class, corner.into()) {
+                if self.add(editor, class, corner) {
                     // From here on its other corner follows.
                     self.held = Some(Held::Edges([1, 1]));
                     editor.tool = None;
@@ -200,26 +200,49 @@ impl Designer {
                 }
             }
             Held::Control(offset) if editor.selection.item > 0 => {
-                let corner = snapped(position - offset);
+                let corner = snapped(position - offset) - self.origin(editor);
                 if let Some(item) = editor.item_mut() {
                     change(&mut item.object, Property::Left, corner.x);
                     change(&mut item.object, Property::Top, corner.y);
                 }
             }
             Held::Edges(edges) => {
+                let position = snapped(position) - self.origin(editor);
                 if let Some(item) = editor.item_mut() {
-                    resize(&mut item.object, edges, snapped(position));
+                    resize(&mut item.object, edges, position);
                 }
             }
             Held::Control(_) => {}
         }
     }
 
+    /// The corner from which the place of the selected control counts.
+    fn origin(&self, editor: &Editor) -> Vec2 {
+        let parent = editor.item().map_or(0, |item| item.object.parent);
+        let rect = self.items(editor).get(parent as usize).copied();
+
+        rect.map_or(Vec2::ZERO, |rect| rect.min.to_vec2())
+    }
+
+    /// Puts a new control on the form, or on the frame that is there.
+    fn add(&self, editor: &mut Editor, class: Class, corner: Pos2) -> bool {
+        let places = self.items(editor);
+        let items = editor.project.units[self.unit].items.iter().zip(&places);
+        let mut frames = items
+            .enumerate()
+            .skip(1)
+            .filter(|(_, (item, rect))| item.object.class.is_container() && rect.contains(corner));
+        let parent = frames.next_back().map_or(0, |(index, _)| index);
+        let corner = corner - places[parent].min.to_vec2();
+
+        editor.add_control(class, corner.into(), parent)
+    }
+
     /// Puts a new control there, or opens the code on a double click.
     fn click(&self, editor: &mut Editor, position: Option<Pos2>, is_double: bool) {
         if let (Some(class), Some(position)) = (editor.tool, position) {
             editor.select(self.unit, 0);
-            editor.add_control(class, snapped(position).into());
+            self.add(editor, class, snapped(position));
             editor.tool = None;
         } else if is_double && let Some(item) = editor.item() {
             editor.open_handler(item.object.class.main_event());
@@ -252,7 +275,23 @@ fn draw_grid(ui: &mut Ui) {
     });
 }
 
-/// Where an object is drawn.
+/// Where all objects are drawn, beginning with the form. Containers are in front of their controls.
+fn places(items: &[Item]) -> Vec<Rect> {
+    let mut places: Vec<Rect> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let mut rect = place(&item.object);
+        if index > 0
+            && let Some(parent) = places.get(item.object.parent as usize)
+        {
+            rect = rect.translate(parent.min.to_vec2());
+        }
+        places.push(rect);
+    }
+
+    places
+}
+
+/// Where an object is drawn on the form or frame that contains it.
 fn place(object: &Object) -> Rect {
     let rect = form::place(object);
 

@@ -1,5 +1,7 @@
 //! Forms and controls: what they are made of and what can happen to them.
 
+mod properties;
+
 use std::{collections::BTreeMap, rc::Rc};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,16 @@ pub enum Class {
     ListBox,
     /// Something invisible that makes an event again and again.
     Timer,
+    /// One of several buttons of which only one is chosen: those on the same form or frame.
+    OptionButton,
+    /// A group of other controls, which move with it.
+    Frame,
+    /// A text with a list to choose from.
+    ComboBox,
+    /// A horizontal scroll bar.
+    HScrollBar,
+    /// A vertical scroll bar.
+    VScrollBar,
 }
 
 /// Something about an object that has a value.
@@ -49,21 +61,32 @@ pub enum Property {
     Height,
     /// Milliseconds between two events of a timer, or 0 for none.
     Interval,
-    /// Distance to the left side of the form.
+    /// How much a click between arrow and thumb changes a scroll bar.
+    LargeChange,
+    /// Distance to the left side of the form or frame.
     Left,
     /// Number of lines in a list.
     ListCount,
     /// The selected line of a list, starting with 0, or -1.
     ListIndex,
+    /// The value of a scroll bar at its right or lower end.
+    Max,
+    /// The value of a scroll bar at its left or upper end.
+    Min,
     /// Whether a text can have several lines.
     MultiLine,
+    /// How much an arrow changes a scroll bar.
+    SmallChange,
+    /// What the list of a combo box looks like: it opens if it is 0 or 2, and is always there if it is 1.
+    /// With 2, only its lines can be chosen.
+    Style,
     /// Anything the program wants to keep here.
     Tag,
     /// The text that the user can change, or the selected line of a list.
     Text,
-    /// Distance to the top of the form.
+    /// Distance to the top of the form or frame.
     Top,
-    /// Whether a box is checked.
+    /// Whether a box is checked or an option is chosen, or the place of a scroll bar.
     Value,
     /// Whether it is there for the user.
     Visible,
@@ -80,6 +103,10 @@ pub enum Event {
     Click,
     /// It was clicked twice.
     DblClick,
+    /// A key went down while the form is active.
+    KeyDown,
+    /// A character was typed while the form is active.
+    KeyPress,
     /// The form is about to appear.
     Load,
     /// The form has another size.
@@ -110,6 +137,9 @@ pub enum Method {
 pub struct Object {
     /// What it is.
     pub class: Class,
+    /// The frame that contains it, or 0 for the form itself. This counts the objects of the form from
+    /// there on, and is less than its own number.
+    pub parent: u32,
     /// All values that are not the usual ones.
     values: BTreeMap<Property, Value>,
     /// The lines of a list.
@@ -118,13 +148,18 @@ pub struct Object {
 
 impl Class {
     /// All of them with their names.
-    const NAMES: [(Self, &'static str); 7] = [
+    const NAMES: [(Self, &'static str); 12] = [
         (Self::Form, "Form"),
         (Self::Label, "Label"),
         (Self::TextBox, "TextBox"),
         (Self::CommandButton, "CommandButton"),
         (Self::CheckBox, "CheckBox"),
         (Self::ListBox, "ListBox"),
+        (Self::OptionButton, "OptionButton"),
+        (Self::Frame, "Frame"),
+        (Self::ComboBox, "ComboBox"),
+        (Self::HScrollBar, "HScrollBar"),
+        (Self::VScrollBar, "VScrollBar"),
         (Self::Timer, "Timer"),
     ];
 
@@ -155,79 +190,26 @@ impl Class {
         classes.filter(|class| *class != Self::Form)
     }
 
+    /// Whether it can contain controls.
+    #[must_use]
+    pub const fn is_container(self) -> bool {
+        matches!(self, Self::Form | Self::Frame)
+    }
+
     /// The properties that such an object has.
     #[must_use]
     pub const fn properties(self) -> &'static [Property] {
-        use Property as P;
-
         match self {
-            Self::Form => &[
-                P::BackColor,
-                P::BorderStyle,
-                P::Caption,
-                P::Height,
-                P::Tag,
-                P::Width,
-            ],
-            Self::Label => &[
-                P::Alignment,
-                P::BackColor,
-                P::BorderStyle,
-                P::Caption,
-                P::Enabled,
-                P::ForeColor,
-                P::Height,
-                P::Left,
-                P::Tag,
-                P::Top,
-                P::Visible,
-                P::Width,
-            ],
-            Self::TextBox => &[
-                P::Enabled,
-                P::Height,
-                P::Left,
-                P::MultiLine,
-                P::Tag,
-                P::Text,
-                P::Top,
-                P::Visible,
-                P::Width,
-            ],
-            Self::CommandButton => &[
-                P::Caption,
-                P::Enabled,
-                P::Height,
-                P::Left,
-                P::Tag,
-                P::Top,
-                P::Visible,
-                P::Width,
-            ],
-            Self::CheckBox => &[
-                P::Caption,
-                P::Enabled,
-                P::Height,
-                P::Left,
-                P::Tag,
-                P::Top,
-                P::Value,
-                P::Visible,
-                P::Width,
-            ],
-            Self::ListBox => &[
-                P::Enabled,
-                P::Height,
-                P::Left,
-                P::ListCount,
-                P::ListIndex,
-                P::Tag,
-                P::Text,
-                P::Top,
-                P::Visible,
-                P::Width,
-            ],
-            Self::Timer => &[P::Enabled, P::Interval, P::Left, P::Tag, P::Top],
+            Self::Form => properties::FORM,
+            Self::Label => properties::LABEL,
+            Self::TextBox => properties::TEXT_BOX,
+            Self::CommandButton => properties::BUTTON,
+            Self::CheckBox | Self::OptionButton => properties::CHECK_BOX,
+            Self::ListBox => properties::LIST_BOX,
+            Self::Frame => properties::FRAME,
+            Self::ComboBox => properties::COMBO_BOX,
+            Self::HScrollBar | Self::VScrollBar => properties::SCROLL_BAR,
+            Self::Timer => properties::TIMER,
         }
     }
 
@@ -236,9 +218,11 @@ impl Class {
     pub const fn main_property(self) -> Option<Property> {
         match self {
             Self::Form | Self::CommandButton => None,
-            Self::Label => Some(Property::Caption),
-            Self::TextBox | Self::ListBox => Some(Property::Text),
-            Self::CheckBox => Some(Property::Value),
+            Self::Label | Self::Frame => Some(Property::Caption),
+            Self::TextBox | Self::ListBox | Self::ComboBox => Some(Property::Text),
+            Self::CheckBox | Self::OptionButton | Self::HScrollBar | Self::VScrollBar => {
+                Some(Property::Value)
+            }
             Self::Timer => Some(Property::Enabled),
         }
     }
@@ -250,12 +234,17 @@ impl Class {
             Self::Form => &[
                 Event::Click,
                 Event::DblClick,
+                Event::KeyDown,
+                Event::KeyPress,
                 Event::Load,
                 Event::Resize,
                 Event::Unload,
             ],
-            Self::Label | Self::ListBox => &[Event::Click, Event::DblClick],
-            Self::TextBox => &[Event::Change],
+            Self::Label | Self::ListBox | Self::OptionButton | Self::Frame => {
+                &[Event::Click, Event::DblClick]
+            }
+            Self::TextBox | Self::HScrollBar | Self::VScrollBar => &[Event::Change],
+            Self::ComboBox => &[Event::Change, Event::Click],
             Self::CommandButton | Self::CheckBox => &[Event::Click],
             Self::Timer => &[Event::Timer],
         }
@@ -275,7 +264,7 @@ impl Class {
     pub const fn methods(self) -> &'static [Method] {
         match self {
             Self::Form => &[Method::Hide, Method::Show],
-            Self::ListBox => &[Method::AddItem, Method::Clear, Method::RemoveItem],
+            Self::ListBox | Self::ComboBox => &[Method::AddItem, Method::Clear, Method::RemoveItem],
             _ => &[],
         }
     }
@@ -285,9 +274,12 @@ impl Class {
         match self {
             Self::Form => (320.0, 200.0),
             Self::Label => (80.0, 16.0),
-            Self::TextBox => (120.0, 22.0),
+            Self::TextBox | Self::ComboBox => (120.0, 22.0),
             Self::CommandButton => (80.0, 26.0),
-            Self::CheckBox => (120.0, 18.0),
+            Self::CheckBox | Self::OptionButton => (120.0, 18.0),
+            Self::Frame => (160.0, 100.0),
+            Self::HScrollBar => (120.0, 17.0),
+            Self::VScrollBar => (17.0, 120.0),
             Self::ListBox => (120.0, 80.0),
             Self::Timer => (0.0, 0.0),
         }
@@ -296,7 +288,7 @@ impl Class {
 
 impl Property {
     /// All of them with their names, and the type of their values.
-    const NAMES: [(Self, &'static str, Kind); 18] = [
+    const NAMES: [(Self, &'static str, Kind); 23] = [
         (Self::Alignment, "Alignment", Kind::Integer),
         (Self::BackColor, "BackColor", Kind::Long),
         (Self::BorderStyle, "BorderStyle", Kind::Integer),
@@ -305,10 +297,15 @@ impl Property {
         (Self::ForeColor, "ForeColor", Kind::Long),
         (Self::Height, "Height", Kind::Single),
         (Self::Interval, "Interval", Kind::Long),
+        (Self::LargeChange, "LargeChange", Kind::Integer),
         (Self::Left, "Left", Kind::Single),
         (Self::ListCount, "ListCount", Kind::Integer),
         (Self::ListIndex, "ListIndex", Kind::Integer),
+        (Self::Max, "Max", Kind::Integer),
+        (Self::Min, "Min", Kind::Integer),
         (Self::MultiLine, "MultiLine", Kind::Integer),
+        (Self::SmallChange, "SmallChange", Kind::Integer),
+        (Self::Style, "Style", Kind::Integer),
         (Self::Tag, "Tag", Kind::Text),
         (Self::Text, "Text", Kind::Text),
         (Self::Top, "Top", Kind::Single),
@@ -376,7 +373,7 @@ impl Property {
     /// Whether it stays as the form was designed.
     #[must_use]
     pub const fn is_fixed(self) -> bool {
-        matches!(self, Self::BorderStyle | Self::MultiLine)
+        matches!(self, Self::BorderStyle | Self::MultiLine | Self::Style)
     }
 }
 
@@ -385,16 +382,19 @@ impl Event {
     #[must_use]
     pub const fn parameters(self) -> usize {
         match self {
-            Self::Unload => 1,
+            Self::KeyDown => 2,
+            Self::KeyPress | Self::Unload => 1,
             _ => 0,
         }
     }
 
     /// All of them with their names.
-    const NAMES: [(Self, &'static str); 7] = [
+    const NAMES: [(Self, &'static str); 9] = [
         (Self::Change, "Change"),
         (Self::Click, "Click"),
         (Self::DblClick, "DblClick"),
+        (Self::KeyDown, "KeyDown"),
+        (Self::KeyPress, "KeyPress"),
         (Self::Load, "Load"),
         (Self::Resize, "Resize"),
         (Self::Timer, "Timer"),
@@ -443,6 +443,7 @@ impl Object {
     pub const fn new(class: Class) -> Self {
         Self {
             class,
+            parent: 0,
             values: BTreeMap::new(),
             lines: Vec::new(),
         }
@@ -455,7 +456,7 @@ impl Object {
             (_, Property::ListCount) => {
                 Value::Integer(i16::try_from(self.lines.len()).unwrap_or(i16::MAX))
             }
-            (Class::ListBox, Property::Text) => {
+            (Class::ListBox | Class::ComboBox, Property::Text) if self.has_fixed_text() => {
                 let line = self.selected().and_then(|index| self.lines.get(index));
                 Value::Text(line.cloned().unwrap_or_default())
             }
@@ -484,7 +485,9 @@ impl Object {
             Property::BorderStyle if self.class == Class::Form => Value::Integer(2),
             Property::Enabled | Property::Visible => Value::flag(true),
             Property::Height => Value::Single(height),
+            Property::LargeChange | Property::SmallChange => Value::Integer(1),
             Property::ListIndex => Value::Integer(-1),
+            Property::Max => Value::Integer(i16::MAX),
             Property::Width => Value::Single(width),
             _ => property.kind().initial(),
         }
@@ -497,17 +500,60 @@ impl Object {
     /// - The faults of [`Value::convert`].
     pub fn set(&mut self, property: Property, value: Value) -> Result<bool, Fault> {
         let value = self.checked(property, value.convert(property.kind())?)?;
-        let is_new = self.get(property) != value;
-        if is_new {
-            self.values.insert(property, value);
+        if self.get(property) == value {
+            return Ok(false);
         }
+        self.values.insert(property, value);
+        self.adapt(property);
 
-        Ok(is_new)
+        Ok(true)
+    }
+
+    /// Changes what follows from a property that has another value now.
+    fn adapt(&mut self, property: Property) {
+        match (self.class, property) {
+            (Class::ComboBox, Property::ListIndex) => {
+                let line = self.selected().and_then(|index| self.lines.get(index));
+                if let Some(text) = line.cloned() {
+                    self.values.insert(Property::Text, Value::Text(text));
+                }
+            }
+            (Class::ComboBox, Property::Text) => self.select(None),
+            (Class::HScrollBar | Class::VScrollBar, Property::Min | Property::Max) => {
+                let [first, last] = self.range();
+                let value = self.number(Property::Value).clamp(first, last);
+                self.values.insert(
+                    Property::Value,
+                    Value::Single(value)
+                        .convert(Kind::Integer)
+                        .unwrap_or(Value::Integer(0)),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// The least and the greatest value of a scroll bar, which can be at either end.
+    fn range(&self) -> [f32; 2] {
+        let ends = [Property::Min, Property::Max].map(|end| self.number(end));
+
+        [ends[0].min(ends[1]), ends[0].max(ends[1])]
+    }
+
+    /// Whether the text is that of the selected line.
+    #[must_use]
+    pub fn has_fixed_text(&self) -> bool {
+        self.class == Class::ListBox
+            || (self.class == Class::ComboBox
+                && self.values.get(&Property::Style) == Some(&Value::Integer(2)))
     }
 
     /// A value as the property keeps it.
     fn checked(&self, property: Property, value: Value) -> Result<Value, Fault> {
         if let Value::Text(text) = &value {
+            if property == Property::Text && self.has_fixed_text() {
+                return Err(Fault::INVALID_PROPERTY);
+            }
             // Lines end with a single character here.
             return Ok(if text.contains('\r') {
                 Value::Text(text.replace('\r', "").into())
@@ -519,7 +565,16 @@ impl Object {
         let number = value.to_double()?;
         let range = match property {
             flag if flag.is_flag() => return Ok(Value::flag(number != 0.0)),
-            Property::Alignment | Property::Value => 0.0..=2.0,
+            Property::Value if self.class == Class::OptionButton => {
+                return Ok(Value::flag(number != 0.0));
+            }
+            Property::Value if self.class != Class::CheckBox => {
+                let [first, last] = self.range();
+                f64::from(first)..=f64::from(last)
+            }
+            Property::Alignment | Property::Style | Property::Value => 0.0..=2.0,
+            Property::LargeChange | Property::SmallChange => 1.0..=f64::from(i16::MAX),
+            Property::Max | Property::Min => f64::from(i16::MIN)..=f64::from(i16::MAX),
             Property::BackColor | Property::ForeColor => 0.0..=f64::from(0x00FF_FFFF),
             Property::BorderStyle if self.class == Class::Form => 1.0..=3.0,
             Property::BorderStyle => 0.0..=1.0,

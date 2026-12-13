@@ -37,7 +37,7 @@ pub fn show_toolbox(editor: &mut Editor, ui: &mut Ui) {
     if picked.confirmed
         && let Some(class) = editor.tool.take()
     {
-        editor.add_control(class, [16.0, 16.0]);
+        editor.add_control(class, [16.0, 16.0], 0);
     }
 }
 

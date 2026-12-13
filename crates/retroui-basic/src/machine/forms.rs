@@ -107,6 +107,11 @@ impl Machine {
         }
     }
 
+    /// The objects of the form to which an object belongs.
+    pub(super) fn form_of(&self, object: u32) -> Range<usize> {
+        self.forms.owner(object).objects.clone()
+    }
+
     /// The forms that the user can see. If there is none any more, a program is over as soon as it has
     /// nothing to do.
     #[must_use]

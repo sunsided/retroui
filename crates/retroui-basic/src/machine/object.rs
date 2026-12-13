@@ -19,9 +19,14 @@ const MAX_EVENTS: usize = 64;
 
 /// How much a property counts towards [`MAX_CONTENT`]: the length of its text, if it has one.
 fn length(object: &Object, property: Property) -> usize {
-    let is_own = property.kind() == Kind::Text && !property.is_computed(object.class);
+    let property = match (object.class, property) {
+        // It follows from the selected line.
+        (Class::ComboBox, Property::ListIndex) => Property::Text,
+        (_, property) => property,
+    };
+    let is_fixed = property == Property::Text && object.has_fixed_text();
 
-    if is_own {
+    if property.kind() == Kind::Text && !is_fixed {
         object.text(property).len()
     } else {
         0
@@ -31,7 +36,9 @@ fn length(object: &Object, property: Property) -> usize {
 /// The same for a whole object.
 fn content(object: &Object) -> usize {
     let properties = object.class.properties().iter();
-    let texts = properties.map(|property| length(object, *property));
+    let texts = properties
+        .filter(|property| property.kind() == Kind::Text)
+        .map(|property| length(object, *property));
     let lines = object.lines.iter().map(|line| LINE_CONTENT + line.len());
 
     texts.chain(lines).sum()
@@ -45,10 +52,10 @@ pub fn contents(objects: &[Object]) -> usize {
 /// The event after a change of a property.
 const fn event(class: Class, property: Property) -> Option<Event> {
     match (class, property) {
-        (Class::TextBox, Property::Text) => Some(Event::Change),
-        (Class::CheckBox, Property::Value) | (Class::ListBox, Property::ListIndex) => {
-            Some(Event::Click)
-        }
+        (Class::TextBox | Class::ComboBox, Property::Text)
+        | (Class::HScrollBar | Class::VScrollBar, Property::Value) => Some(Event::Change),
+        (Class::CheckBox | Class::OptionButton, Property::Value)
+        | (Class::ListBox | Class::ComboBox, Property::ListIndex) => Some(Event::Click),
         (Class::Form, Property::Width | Property::Height) => Some(Event::Resize),
         _ => None,
     }
@@ -78,17 +85,52 @@ impl Machine {
 
         let is_new = place.set(property, value)?;
         self.content = others + length(place, property);
+        let class = place.class;
+        if class == Class::OptionButton && property == Property::Value {
+            if !place.is(Property::Value) {
+                return Ok(());
+            }
+            self.clear_other_options(object);
+        }
 
-        if is_new && let Some(event) = event(place.class, property) {
+        if is_new && let Some(event) = event(class, property) {
             self.fire(object, event);
         }
 
         Ok(())
     }
 
+    /// Makes an option the only one of its form or frame that is chosen.
+    fn clear_other_options(&mut self, chosen: u32) {
+        let parent = self.objects[chosen as usize].parent;
+        let siblings = self.form_of(chosen);
+
+        for index in siblings {
+            let object = &mut self.objects[index];
+            let is_other = object.class == Class::OptionButton
+                && object.parent == parent
+                && index != chosen as usize;
+            if is_other {
+                // Nobody gets to know, as in Visual Basic.
+                let _ = object.set(Property::Value, Value::flag(false));
+            }
+        }
+    }
+
+    /// Whether there is a procedure for an event.
+    #[must_use]
+    pub fn handles(&self, object: u32, event: Event) -> bool {
+        self.image.handlers.contains_key(&(object, event))
+    }
+
     /// Lets the procedure for an event run as soon as possible, if there is one.
     pub fn fire(&mut self, object: u32, event: Event) {
-        let is_known = self.image.handlers.contains_key(&(object, event));
+        self.fire_with(object, event, &[]);
+    }
+
+    /// The same with numbers for its parameters, see [`Event::parameters`].
+    pub fn fire_with(&mut self, object: u32, event: Event, arguments: &[i16]) {
+        let is_known = self.handles(object, event);
         // These only tell that something is the case, so once is enough.
         let is_waiting = matches!(event, Event::Resize | Event::Timer)
             && self.events.iter().any(|next| next.is((object, event)));
@@ -97,7 +139,7 @@ impl Machine {
             self.events.push_back(Happening {
                 object,
                 event,
-                arguments: Vec::new(),
+                arguments: arguments.iter().copied().map(Value::Integer).collect(),
             });
         }
     }

@@ -187,23 +187,30 @@ impl Reader<'_> {
             name: name.text.clone(),
             object: Object::new(Class::Form),
         }];
-        let mut is_inside = false;
+        // The objects that are not at their end yet. The form is always there.
+        let mut open = vec![0];
 
         while let Some((position, line)) = self.line()? {
+            let current = open[open.len() - 1];
             match line {
-                Line::Begin(class, name) if !is_inside => {
-                    items.push(control(position, &class, name, &items)?);
-                    is_inside = true;
-                }
-                Line::Begin(..) => {
-                    return wrong(position, "A control cannot contain others");
+                Line::Begin(class, name) => {
+                    if !items[current].object.class.is_container() {
+                        return wrong(position, "This control cannot contain others");
+                    }
+                    let mut item = control(position, &class, name, &items)?;
+                    item.object.parent = u32::try_from(current).unwrap_or(0);
+                    open.push(items.len());
+                    items.push(item);
                 }
                 Line::Assign(property, value) => {
-                    let object = &mut items.last_mut().expect("there is the form").object;
-                    assign(position, object, &property, value)?;
+                    assign(position, &mut items[current].object, &property, value)?;
                 }
-                Line::End if is_inside => is_inside = false,
-                Line::End => return Ok(items),
+                Line::End => {
+                    open.pop();
+                    if open.is_empty() {
+                        return Ok(items);
+                    }
+                }
             }
         }
 

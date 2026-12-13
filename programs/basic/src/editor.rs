@@ -168,8 +168,9 @@ impl Editor {
         true
     }
 
-    /// Puts a new control on the selected form, and selects it. Returns whether there was room.
-    pub fn add_control(&mut self, class: Class, [left, top]: [f32; 2]) -> bool {
+    /// Puts a new control on the selected form, and selects it. `parent` is the object that contains it, or
+    /// 0 for the form. Returns whether there was room.
+    pub fn add_control(&mut self, class: Class, [left, top]: [f32; 2], parent: usize) -> bool {
         let count = self.unit().items.len();
         if count == 0 || count >= MAX_ITEMS {
             return false;
@@ -177,6 +178,7 @@ impl Editor {
 
         let name = self.free_name(prefix(class));
         let mut object = Object::new(class);
+        object.parent = u32::try_from(parent).unwrap_or(0);
         for (property, value) in [
             (Property::Caption, Value::Text(name.as_str().into())),
             (Property::Left, Value::Single(left)),
@@ -195,11 +197,11 @@ impl Editor {
         true
     }
 
-    /// Removes the selected control. Forms stay.
+    /// Removes the selected control with all that it contains. Forms stay.
     pub fn remove_control(&mut self) {
         let Selection { unit, item } = self.selection;
         if item > 0 {
-            self.project.units[unit].items.remove(item);
+            remove(&mut self.project.units[unit].items, item);
             self.select(unit, 0);
         }
     }
@@ -320,6 +322,30 @@ pub const fn without(index: usize, removed: usize) -> Option<usize> {
     }
 }
 
+/// Removes an object with all that it contains.
+fn remove(items: &mut Vec<Item>, removed: usize) {
+    // The new numbers of those that stay.
+    let mut numbers: Vec<Option<u32>> = Vec::new();
+    let mut count = 0;
+
+    let all = std::mem::take(items).into_iter().enumerate();
+    for (index, mut item) in all {
+        let parent = match index {
+            0 => Some(0),
+            _ => numbers[item.object.parent as usize],
+        };
+        let Some(parent) = parent.filter(|_| index != removed) else {
+            numbers.push(None);
+            continue;
+        };
+
+        numbers.push(Some(count));
+        count += 1;
+        item.object.parent = parent;
+        items.push(item);
+    }
+}
+
 /// The number of a line after a single change of the code, unless it is gone.
 fn moved(old: &str, new: &str, line: u32) -> Option<u32> {
     let same = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b);
@@ -352,6 +378,11 @@ const fn prefix(class: Class) -> &'static str {
         Class::CheckBox => "Check",
         Class::ListBox => "List",
         Class::Timer => "Timer",
+        Class::OptionButton => "Option",
+        Class::Frame => "Frame",
+        Class::ComboBox => "Combo",
+        Class::HScrollBar => "HScroll",
+        Class::VScrollBar => "VScroll",
     }
 }
 
@@ -389,8 +420,8 @@ mod tests {
     fn names() {
         let mut editor = Editor::default();
         assert!(!editor.is_changed());
-        assert!(editor.add_control(Class::TextBox, [8.0, 8.0]));
-        assert!(editor.add_control(Class::TextBox, [8.0, 8.0]));
+        assert!(editor.add_control(Class::TextBox, [8.0, 8.0], 0));
+        assert!(editor.add_control(Class::TextBox, [8.0, 8.0], 0));
         assert_eq!(editor.item().unwrap().name, "Text2");
         assert!(editor.is_changed());
 
@@ -412,6 +443,29 @@ mod tests {
         assert_eq!(editor.remove_unit(), None);
         editor.remove_control();
         assert_eq!(editor.unit().items.len(), 3);
+    }
+
+    /// A frame takes its controls with it, and the numbers of others stay right.
+    #[test]
+    fn removing_frames() {
+        let mut editor = Editor::default();
+        for (class, parent) in [
+            (Class::Frame, 0),
+            (Class::Frame, 1),
+            (Class::Label, 2),
+            (Class::Frame, 0),
+            (Class::Label, 4),
+        ] {
+            assert!(editor.add_control(class, [8.0, 8.0], parent));
+        }
+        editor.select(0, 1);
+        editor.remove_control();
+
+        let items = editor.unit().items.iter();
+        let seen: Vec<_> = items
+            .map(|item| (item.name.as_str(), item.object.parent))
+            .collect();
+        assert_eq!(seen, [("Form1", 0), ("Frame3", 0), ("Label2", 1)]);
     }
 
     /// Procedures for events are added once, and found again however they are written.
@@ -463,7 +517,7 @@ mod tests {
     fn files() {
         let mut editor = Editor::default();
         for class in Class::controls() {
-            assert!(editor.add_control(class, [8.0, 8.0]));
+            assert!(editor.add_control(class, [8.0, 8.0], 0));
             editor.open_handler(class.main_event());
         }
         editor.add_unit(false);

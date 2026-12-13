@@ -159,7 +159,7 @@ impl Compiler {
             }
         };
 
-        if part.name.key == "list" && class == Class::ListBox {
+        if part.name.key == "list" && matches!(class, Class::ListBox | Class::ComboBox) {
             let [index] = part.arguments.as_deref().unwrap_or_default() else {
                 return wrong(path.position, "Wrong number of arguments");
             };
