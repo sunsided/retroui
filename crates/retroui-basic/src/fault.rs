@@ -1,0 +1,57 @@
+//! Errors while a program runs.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// An error that `On Error` can handle. The numbers are those of Visual Basic, so that `Err` has the
+/// values that programs expect. Programs can make up others with the statement `Error`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fault(pub i16);
+
+impl Fault {
+    /// `Return` without `GoSub`.
+    pub const RETURN_WITHOUT_GOSUB: Self = Self(3);
+    /// An argument has no meaning for a function.
+    pub const ILLEGAL_CALL: Self = Self(5);
+    /// A number does not fit into its type.
+    pub const OVERFLOW: Self = Self(6);
+    /// The arrays are too large.
+    pub const OUT_OF_MEMORY: Self = Self(7);
+    /// An array has no such element.
+    pub const SUBSCRIPT: Self = Self(9);
+    /// Division by zero.
+    pub const DIVISION: Self = Self(11);
+    /// A text and a number do not go together.
+    pub const TYPE_MISMATCH: Self = Self(13);
+    /// A text is too long.
+    pub const STRING_SPACE: Self = Self(14);
+    /// `Resume` outside of an error handler.
+    pub const RESUME: Self = Self(20);
+    /// Too many procedures have called each other.
+    pub const STACK: Self = Self(28);
+
+    /// A description for the user, like the one of `Error$`.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::RETURN_WITHOUT_GOSUB => "Return without GoSub",
+            Self::ILLEGAL_CALL => "Illegal function call",
+            Self::OVERFLOW => "Overflow",
+            Self::OUT_OF_MEMORY => "Out of memory",
+            Self::SUBSCRIPT => "Subscript out of range",
+            Self::DIVISION => "Division by zero",
+            Self::TYPE_MISMATCH => "Type mismatch",
+            Self::STRING_SPACE => "Out of string space",
+            Self::RESUME => "Resume without error",
+            Self::STACK => "Out of stack space",
+            _ => "User-defined error",
+        }
+    }
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.message())
+    }
+}

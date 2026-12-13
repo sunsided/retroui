@@ -2704,6 +2704,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "retroui-basic"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "retroui-cards"
 version = "0.1.0"
 dependencies = [

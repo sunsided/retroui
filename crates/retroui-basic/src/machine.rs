@@ -1,0 +1,420 @@
+//! Runs an [`Image`].
+//!
+//! The machine keeps everything that a program is doing in its own stacks, never in those of Rust.
+//! That is why it can stop after any operation and go on later:
+//!
+//! ```mermaid
+//! stateDiagram-v2
+//!     [*] --> Idle
+//!     Idle --> Running: start
+//!     Running --> Idle: the procedure is done
+//!     Running --> Paused: Budget, Break, DoEvents
+//!     Paused --> Running: run
+//!     Running --> Asking: MsgBox, InputBox
+//!     Asking --> Running: answer
+//!     Running --> Failed: an error nobody handles
+//!     Running --> Ended: End
+//! ```
+
+mod flow;
+mod function;
+mod memory;
+mod print;
+mod random;
+mod trace;
+
+use std::{collections::BTreeSet, rc::Rc};
+
+use crate::{
+    Fault, Value,
+    image::{Image, Op, Passing},
+};
+
+use flow::Frame;
+use memory::{Memory, Reference};
+use print::Line;
+use random::Random;
+use trace::Trace;
+
+pub use trace::{Place, Step};
+
+/// What a machine needs from its surroundings.
+pub trait Outside {
+    /// Shows what `Debug.Print` prints: whole lines that end with a line break, or parts of one if the
+    /// program pauses.
+    fn print(&mut self, text: &str);
+
+    /// Date and time where the user is.
+    fn time(&mut self) -> Moment;
+}
+
+/// Date and time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moment {
+    /// The year, with all digits.
+    pub year: i16,
+    /// The month, from 1 to 12.
+    pub month: u8,
+    /// The day of the month, from 1 to 31.
+    pub day: u8,
+    /// The hour, from 0 to 23.
+    pub hour: u8,
+    /// The minute.
+    pub minute: u8,
+    /// The second.
+    pub second: u8,
+}
+
+/// Why a machine does not go on by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pause {
+    /// There is nothing to do until [`Machine::start`].
+    Idle,
+    /// The budget is used up. Call [`Machine::run`] again soon.
+    Budget,
+    /// The program lets other things happen. Other procedures can start now, see
+    /// [`Machine::start`], and then [`Machine::run`] goes on.
+    DoEvents,
+    /// The statement at this place comes next, and there is a breakpoint, or a [`Step`] ends there.
+    Break(Place),
+    /// The program waits for [`Machine::answer`].
+    Ask(Question),
+    /// There was an error that the program does not handle. The machine keeps its state for anyone
+    /// who wants to look at it, but does not go on.
+    Failed(Fault, Place),
+    /// The program has ended itself.
+    Ended,
+}
+
+/// A dialog that a program wants to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Question {
+    /// `MsgBox`
+    Message {
+        /// The text.
+        text: Rc<str>,
+        /// Which buttons and which picture there are, as in Visual Basic.
+        style: i32,
+        /// The title, or an empty text for the name of the program.
+        title: Rc<str>,
+    },
+    /// `InputBox$`
+    Input {
+        /// The text.
+        text: Rc<str>,
+        /// The title, or an empty text for the name of the program.
+        title: Rc<str>,
+        /// What is in the field at first.
+        suggestion: Rc<str>,
+    },
+}
+
+/// The answer to a [`Question`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// The number of the button, as in Visual Basic.
+    Button(i16),
+    /// What the user typed, or an empty text if that was cancelled.
+    Text(String),
+}
+
+/// Why a procedure cannot start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotStarted {
+    /// Another one is running, or the program is over.
+    Busy,
+    /// The arguments do not fit to the parameters.
+    Arguments,
+}
+
+/// Runs a program.
+pub struct Machine {
+    /// The program.
+    image: Rc<Image>,
+    /// Index of the next operation.
+    next: usize,
+    /// The procedures that are running, the current one at the end.
+    frames: Vec<Frame>,
+    /// What operations work with.
+    values: Vec<Value>,
+    /// Places in the memory that operations work with. The parameters of procedures are here as well.
+    references: Vec<Reference>,
+    /// Where each `Return` leads to.
+    returns: Vec<usize>,
+    /// Variables and arrays.
+    memory: Memory,
+    /// How much work is left until the next pause.
+    budget: i64,
+    /// Why the machine cannot go on, if so.
+    stopped: Option<Pause>,
+    /// Whether other procedures can start now although one is running.
+    is_yielding: bool,
+    /// The last error, for `Err`.
+    fault: Fault,
+    /// The random numbers.
+    random: Random,
+    /// The line that is printed.
+    line: Line,
+    /// What the debugger wants.
+    trace: Trace,
+}
+
+impl Machine {
+    /// Prepares a program. Nothing runs until [`Machine::start`].
+    #[must_use]
+    pub fn new(image: Image) -> Self {
+        Self {
+            next: 0,
+            frames: Vec::new(),
+            values: Vec::new(),
+            references: Vec::new(),
+            returns: Vec::new(),
+            memory: Memory::new(&image),
+            budget: 0,
+            stopped: None,
+            is_yielding: false,
+            fault: Fault(0),
+            random: Random::default(),
+            line: Line::default(),
+            trace: Trace::default(),
+            image: Rc::new(image),
+        }
+    }
+
+    /// Looks for a procedure of a unit by its name in lower case.
+    #[must_use]
+    pub fn find(&self, unit: u32, name: &str) -> Option<u32> {
+        let mut procedures = self.image.procedures.iter();
+        let index = procedures.position(|known| known.unit == unit && known.name == name)?;
+
+        u32::try_from(index).ok()
+    }
+
+    /// Whether a procedure can start now: either nothing is running, or the program has said
+    /// `DoEvents`.
+    #[must_use]
+    pub const fn can_start(&self) -> bool {
+        self.stopped.is_none() && (self.frames.is_empty() || self.is_yielding)
+    }
+
+    /// Starts a procedure that [`Machine::find`] has found. It runs with the next
+    /// [`Machine::run`], and before what was interrupted by `DoEvents`.
+    ///
+    /// # Errors
+    /// Nothing happens then:
+    ///
+    /// - [`NotStarted::Busy`] if [`Machine::can_start`] is false, or too many procedures run already.
+    /// - [`NotStarted::Arguments`] if the arguments do not fit.
+    pub fn start(&mut self, procedure: u32, arguments: Vec<Value>) -> Result<(), NotStarted> {
+        if !self.can_start() {
+            return Err(NotStarted::Busy);
+        }
+
+        let image = self.image.clone();
+        let called = image
+            .procedures
+            .get(procedure as usize)
+            .ok_or(NotStarted::Arguments)?;
+        if called.parameters.len() != arguments.len() {
+            return Err(NotStarted::Arguments);
+        }
+
+        let mut values = Vec::new();
+        for (passing, argument) in called.parameters.iter().zip(arguments) {
+            let (Passing::Value(kind) | Passing::Reference(kind)) = passing else {
+                return Err(NotStarted::Arguments);
+            };
+            let value = argument.convert(*kind);
+            values.push(value.map_err(|_| NotStarted::Arguments)?);
+        }
+
+        self.enter_event(procedure as usize, called, values)
+            .map_err(|_| NotStarted::Busy)
+    }
+
+    /// Answers the question of the last [`Pause::Ask`]. Does nothing if there is none, or if it is of
+    /// the other kind.
+    pub fn answer(&mut self, reply: Reply) {
+        let Some(Pause::Ask(question)) = &self.stopped else {
+            return;
+        };
+
+        let value = match (question, reply) {
+            (Question::Message { .. }, Reply::Button(number)) => Value::Integer(number),
+            (Question::Input { .. }, Reply::Text(text)) => {
+                Value::from_text(text).unwrap_or_else(|_| "".into())
+            }
+            _ => return,
+        };
+        self.values.push(value);
+        self.stopped = None;
+    }
+
+    /// Goes on until there is a reason to pause. Each operation costs at least one of the `budget`,
+    /// and those that handle long texts or large arrays cost more.
+    pub fn run(&mut self, budget: u32, outside: &mut dyn Outside) -> Pause {
+        self.budget = budget.into();
+        self.is_yielding = false;
+
+        let pause = loop {
+            if let Some(stopped) = &self.stopped {
+                break stopped.clone();
+            }
+            if self.frames.is_empty() {
+                break Pause::Idle;
+            }
+            if self.budget <= 0 {
+                break Pause::Budget;
+            }
+
+            match self.step(outside) {
+                Ok(None) => {}
+                Ok(Some(pause)) => break pause,
+                Err(fault) => self.handle(fault),
+            }
+        };
+        self.line.flush(outside);
+
+        pause
+    }
+
+    /// Sets the places where the program pauses.
+    pub fn set_breakpoints(&mut self, places: BTreeSet<Place>) {
+        self.trace.set_breakpoints(places);
+    }
+
+    /// Lets the program pause again after a part of the next [`Machine::run`]. This also is how to
+    /// interrupt a program that is running: with [`Step::Into`].
+    pub fn pause_after(&mut self, step: Step) {
+        self.trace.pause_after(step, self.frames.len());
+    }
+
+    /// The places of the statements that are running, the innermost one first.
+    #[must_use]
+    pub fn places(&self) -> Vec<Place> {
+        let frames = self.frames.iter().rev();
+
+        frames.map(|frame| self.place(frame)).collect()
+    }
+
+    /// Carries out the next operation. Returns why to pause, if so.
+    fn step(&mut self, outside: &mut dyn Outside) -> Result<Option<Pause>, Fault> {
+        let op = self.image.code[self.next];
+        self.next += 1;
+        self.budget -= 1;
+
+        match op {
+            Op::Line(line) => return Ok(self.begin_statement(line)),
+            Op::Constant(index) => {
+                let value = self.image.constants[index as usize].clone();
+                self.values.push(value);
+            }
+            Op::Convert(kind) => {
+                let value = self.pop().convert(kind)?;
+                self.values.push(value);
+            }
+            Op::Unary(operator) => {
+                let value = operator.apply(&self.pop())?;
+                self.values.push(value);
+            }
+            Op::Binary(operator) => {
+                let (right, left) = (self.pop(), self.pop());
+                self.charge_text(&left);
+                self.charge_text(&right);
+                self.values.push(operator.apply(&left, &right)?);
+            }
+            Op::Drop => {
+                self.pop();
+            }
+            Op::Function(function, count) => {
+                let arguments = self.take(count.into());
+                let value = self.function(function, &arguments, outside)?;
+                self.charge_text(&value);
+                self.values.push(value);
+            }
+            Op::Message | Op::Input => return self.ask(op).map(Some),
+            Op::DoEvents => {
+                self.values.push(Value::Integer(0));
+                self.is_yielding = true;
+                return Ok(Some(Pause::DoEvents));
+            }
+            Op::Stop => return Ok(Some(Pause::Break(self.current_place()))),
+            Op::End => self.stopped = Some(Pause::Ended),
+            Op::Print | Op::PrintColumn | Op::PrintSpace { .. } | Op::PrintEnd => {
+                self.print(op, outside)?;
+            }
+            Op::Load(_)
+            | Op::Store(_)
+            | Op::Refer(_)
+            | Op::ReferArray(_)
+            | Op::Element { .. }
+            | Op::Offset(_)
+            | Op::Fetch
+            | Op::Assign
+            | Op::Copy(_)
+            | Op::Dimension { .. }
+            | Op::Erase(_)
+            | Op::Bound { .. } => self.access(op)?,
+            _ => self.flow(op)?,
+        }
+
+        Ok(None)
+    }
+
+    /// Takes the last value.
+    ///
+    /// # Panics
+    /// If there is none, which the compiler makes impossible.
+    fn pop(&mut self) -> Value {
+        self.values.pop().expect("the operation before has left it")
+    }
+
+    /// Takes the last values, in the order in which they were added.
+    fn take(&mut self, count: usize) -> Vec<Value> {
+        let first = self.values.len() - count;
+
+        self.values.split_off(first)
+    }
+
+    /// Takes the last value, which is a whole number.
+    fn pop_long(&mut self) -> Result<i32, Fault> {
+        self.pop().to_long()
+    }
+
+    /// Makes work with long texts more expensive.
+    fn charge_text(&mut self, value: &Value) {
+        if let Value::Text(text) = value {
+            self.charge(text.len() / 16);
+        }
+    }
+
+    /// Uses up a part of the budget.
+    fn charge(&mut self, cost: usize) {
+        self.budget = self
+            .budget
+            .saturating_sub(i64::try_from(cost).unwrap_or(i64::MAX));
+    }
+
+    /// Takes the arguments of a dialog and waits for its answer.
+    fn ask(&mut self, op: Op) -> Result<Pause, Fault> {
+        let arguments = self.take(3);
+
+        let question = if op == Op::Input {
+            Question::Input {
+                text: arguments[0].to_text()?,
+                title: arguments[1].to_text()?,
+                suggestion: arguments[2].to_text()?,
+            }
+        } else {
+            Question::Message {
+                text: arguments[0].to_text()?,
+                style: arguments[1].to_long()?,
+                title: arguments[2].to_text()?,
+            }
+        };
+        let pause = Pause::Ask(question);
+        self.stopped = Some(pause.clone());
+
+        Ok(pause)
+    }
+}
