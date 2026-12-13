@@ -2,8 +2,6 @@
 
 #![forbid(unsafe_code)]
 
-mod cards;
-mod cascade;
 pub mod game;
 
 use retroui_app::{
@@ -11,8 +9,9 @@ use retroui_app::{
     Modifiers, Pos2, Random, Rect, Reply, Role, Sense, System, Ui, Vec2, dialogs::MessageBox, vec2,
 };
 
-use cascade::Cascade;
-use game::{Card, Source, Suit, Table, Target};
+use retroui_cards::{Card, Cascade, SIZE, Suit, paint};
+
+use game::{Source, Table, Target};
 
 /// The icon of the program: two playing cards.
 pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
@@ -105,7 +104,7 @@ impl Places {
     /// Fits seven columns into `table`.
     #[must_use]
     pub fn new(table: Rect) -> Self {
-        let room = table.width() - 2.0 * MARGIN - cards::SIZE.x;
+        let room = table.width() - 2.0 * MARGIN - SIZE.x;
 
         Self {
             table,
@@ -118,7 +117,7 @@ impl Places {
     pub fn top(&self, column: u8) -> Rect {
         let left = MARGIN + f32::from(column) * self.step;
 
-        Rect::from_min_size(self.table.min + vec2(left, MARGIN), cards::SIZE)
+        Rect::from_min_size(self.table.min + vec2(left, MARGIN), SIZE)
     }
 
     /// The place of a foundation.
@@ -131,7 +130,7 @@ impl Places {
     #[must_use]
     pub fn waste(&self, fanned: usize) -> Rect {
         // Narrow tables have no room for a fan before the first foundation.
-        let room = ((2.0 * self.step - cards::SIZE.x) / 2.0).clamp(4.0, WASTE_STEP);
+        let room = ((2.0 * self.step - SIZE.x) / 2.0).clamp(4.0, WASTE_STEP);
         let covered = fanned.saturating_sub(1);
 
         self.top(1)
@@ -145,7 +144,7 @@ impl Places {
         let (hidden, shown) = (column.hidden.len(), column.shown.len());
         let base = self
             .top(u8::try_from(index).unwrap_or(6))
-            .translate(vec2(0.0, cards::SIZE.y + MARGIN));
+            .translate(vec2(0.0, SIZE.y + MARGIN));
 
         let room = self.table.bottom() - base.bottom() - 4.0 - times(HIDDEN_STEP, hidden);
         let step = (room / times(1.0, shown.saturating_sub(1).max(1)))
@@ -168,7 +167,7 @@ impl Places {
 
         shown.last().copied().unwrap_or_else(|| {
             self.top(u8::try_from(index).unwrap_or(6))
-                .translate(vec2(0.0, cards::SIZE.y + MARGIN))
+                .translate(vec2(0.0, SIZE.y + MARGIN))
         })
     }
 
@@ -305,7 +304,7 @@ impl Solitaire {
             && let Some(drag) = self.drag.take()
             && let Some(pointer) = pointer.position
         {
-            let dropped = Rect::from_min_size(pointer - drag.grip, cards::SIZE);
+            let dropped = Rect::from_min_size(pointer - drag.grip, SIZE);
             self.attempt(|table| drop_cards(table, drag.source, dropped, places));
         }
     }
@@ -349,7 +348,7 @@ impl Solitaire {
         }
 
         if let (Some(drag), Some(mouse)) = (&self.drag, mouse) {
-            let mut place = Rect::from_min_size((mouse - drag.grip).round(), cards::SIZE);
+            let mut place = Rect::from_min_size((mouse - drag.grip).round(), SIZE);
             for card in table.cards(drag.source) {
                 paint_card(ui, place, Some(*card));
                 place = place.translate(vec2(0.0, SHOWN_STEP));
@@ -422,7 +421,7 @@ fn drop_cards(table: &mut Table, source: Source, dropped: Rect, places: Places) 
 
 /// Draws a card, or its back for `None`.
 fn paint_card(ui: &mut Ui, place: Rect, card: Option<Card>) {
-    cards::paint(ui, card, &[place.min]);
+    paint(ui, card, &[place.min]);
 }
 
 /// Draws the circle that means: click to turn over the waste.

@@ -49,6 +49,7 @@ minesweeper = { path = "programs/minesweeper" }
 mouse = { path = "programs/mouse" }
 notepad = { path = "programs/notepad" }
 paintbrush = { path = "programs/paintbrush" }
+retroui-cards = { path = "crates/retroui-cards" }
 reversi = { path = "programs/reversi" }
 solitaire = { path = "programs/solitaire" }
 task-list = { path = "programs/task-list" }
