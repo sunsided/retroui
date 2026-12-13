@@ -827,12 +827,18 @@ fn read_dropped(ui: &Ui, inbox: &Inbox) {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
     use eframe::egui::vec2;
     use retroui_app::{
         Application, CallId, Handled, Image, Layout, Method, Response, System, Topic, Ui,
     };
 
     use super::*;
+    use crate::calls::MAX_OPEN;
 
     /// What a window got, for the test to look at.
     type Log = Rc<RefCell<Vec<String>>>;
@@ -1300,6 +1306,44 @@ mod tests {
         assert_eq!(fixture.desktop.workers.len(), MAX_WORKERS - 1);
         fixture.step(vec![Command::Dismiss(first)]);
         assert_eq!(fixture.desktop.workers.len(), 0);
+    }
+
+    /// Calls of a worker fail if it crashes or has too much to do, so that nobody waits forever.
+    #[test]
+    fn workers_fail_calls() {
+        let endless = loader::tests::worker("(loop $again (br $again))", Vec::new());
+
+        for (code, calls, error) in [
+            (b"MZ".to_vec(), 1, CallError::Gone),
+            (endless, MAX_OPEN, CallError::Busy),
+        ] {
+            let mut fixture = Fixture::new();
+            let [owner, peer] = [fixture.windows[0].number(), 1 << 40].map(|window| Peer {
+                window,
+                module: None,
+            });
+            let fork = Command::Fork(Fork {
+                owner,
+                peer,
+                origin: Origin::Bundle,
+                code: code.into(),
+            });
+            let call = |_| fixture.command(None, 1 << 40, ECHO, &String::new());
+            let calls: Vec<_> = (0..calls).map(call).collect();
+            fixture.step(vec![fork]);
+            // This keeps the endless one busy, so that there is no room for the last call.
+            fixture.post(1 << 40, Topic(0), "");
+            fixture.step(calls);
+
+            let start = Instant::now();
+            let mut responses = fixture.responses();
+            while responses.is_empty() {
+                assert!(start.elapsed() < Duration::from_secs(60), "{error}");
+                thread::sleep(Duration::from_millis(5));
+                responses = fixture.responses();
+            }
+            assert!(responses.iter().all(|r| r.data == Err(error.clone())));
+        }
     }
 
     /// The user decides about modules, and is not asked again after refusing.

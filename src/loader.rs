@@ -670,4 +670,4 @@ fn reason(error: &wasmi::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

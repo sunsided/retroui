@@ -478,7 +478,8 @@ impl Application for Reversi {
         if system.parent().as_ref() != Some(&call.from) {
             return Handled::Unknown;
         }
-        let Some(task) = call.arguments(SEARCH) else {
+        // A search has to look ahead.
+        let Some(task) = call.arguments(SEARCH).filter(|task| task.depth > 0) else {
             return Handled::Unknown;
         };
 
