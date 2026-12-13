@@ -8,7 +8,7 @@
 //! ```mermaid
 //! flowchart LR
 //!     input -->|"window_at, raise, drag, ..."| Manager
-//!     Manager -->|"visible, minimized, outline"| drawing
+//!     Manager -->|"visible, minimized, outlines"| drawing
 //! ```
 //!
 //! The content of the windows can be of any type. All coordinates are relative to the top left
@@ -23,8 +23,9 @@
 //!
 //! Edges are magnetic: a dragged window snaps to the area and to other windows. Windows that touch
 //! are attached, and follow the area as one. If they reach from one side of it to the other, they
-//! are stretched with it. Dragging a window away detaches it. Whenever a group changes, its windows
-//! are taken as placed where they are at that moment, and no longer return to older places.
+//! are stretched with it. Dragging the border between them resizes both, and dragging a window
+//! away detaches it. Whenever a group changes, its windows are taken as placed where they are at
+//! that moment, and no longer return to older places.
 //!
 //! ```
 //! use emath::{pos2, vec2};
@@ -58,6 +59,7 @@ mod layout;
 mod magnet;
 mod manager;
 mod metrics;
+mod seam;
 mod window;
 
 pub use manager::{Manager, Visible};

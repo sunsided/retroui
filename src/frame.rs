@@ -73,7 +73,7 @@ enum Operation {
     TaskList,
     /// Show where it would land if released now, after the pointer moved this far.
     Drag(Grip, Vec2),
-    /// Move it to where the outline is.
+    /// Move it to where the outline is, and what shares the dragged border.
     Drop,
 }
 
@@ -128,7 +128,7 @@ pub fn show<P: Program + ?Sized>(
         ui.ctx().request_repaint();
     }
 
-    show_drag_outline(windows, ui, bounds, host);
+    show_drag_outlines(windows, ui, bounds, host);
 }
 
 /// The edges of a window under the pointer, and where the button went down.
@@ -251,12 +251,13 @@ pub fn close<P: Program + ?Sized>(windows: &mut Windows<P>, id: WindowId, shell:
     }
 }
 
-/// Draws the dithered outline of the window that is being moved or resized.
-fn show_drag_outline<P: Program + ?Sized>(windows: &Windows<P>, ui: &Ui, bounds: Rect, host: Host) {
-    let Some(rect) = windows.outline() else {
-        return;
-    };
-
+/// Draws the dithered outlines of the windows that are being moved or resized.
+fn show_drag_outlines<P: Program + ?Sized>(
+    windows: &Windows<P>,
+    ui: &Ui,
+    bounds: Rect,
+    host: Host,
+) {
     let painter = match host {
         Host::Desktop => ui
             .ctx()
@@ -264,7 +265,14 @@ fn show_drag_outline<P: Program + ?Sized>(windows: &Windows<P>, ui: &Ui, bounds:
         Host::Window => ui.painter().clone(),
     };
     let painter = painter.with_clip_rect(bounds);
-    let rect = rect.translate(bounds.min.to_vec2()).round();
+
+    for rect in windows.outlines() {
+        paint_drag_outline(&painter, rect.translate(bounds.min.to_vec2()).round());
+    }
+}
+
+/// Draws one dithered outline, as thick as the border of a window.
+fn paint_drag_outline(painter: &Painter, rect: Rect) {
     let width = METRICS.sizable_border;
     let inner = rect.shrink(width);
 
@@ -274,7 +282,7 @@ fn show_drag_outline<P: Program + ?Sized>(windows: &Windows<P>, ui: &Ui, bounds:
         inner.with_min_x(rect.left()).with_max_x(inner.left()),
         inner.with_min_x(inner.right()).with_max_x(rect.right()),
     ] {
-        paint_dither(&painter, side);
+        paint_dither(painter, side);
     }
 }
 

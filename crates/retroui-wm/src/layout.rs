@@ -17,7 +17,7 @@ use emath::{Pos2, Rangef, Rect, Vec2, pos2};
 /// Part of a title bar that has to stay inside of the area, so that the user can grab it.
 pub const REACHABLE: f32 = 60.0;
 /// Edges that are closer than this are at the same place.
-const SAME: f32 = 0.5;
+pub const SAME: f32 = 0.5;
 
 /// What the layout needs to know of a window.
 #[derive(Clone, Copy, Debug)]
@@ -297,10 +297,12 @@ fn follow(position: f32, free_before: f32, free_after: f32) -> f32 {
 
 /// The corner of `rect`, moved so that enough of the title bar is inside of the area.
 pub fn reachable(rect: Rect, area: Vec2, caption: f32) -> Pos2 {
+    let visible = REACHABLE.min(rect.width());
+
     pos2(
         rect.left()
-            .min(area.x - REACHABLE)
-            .max(REACHABLE - rect.width()),
+            .min(area.x - visible)
+            .max(visible - rect.width()),
         rect.top().min(area.y - caption).max(0.0),
     )
 }

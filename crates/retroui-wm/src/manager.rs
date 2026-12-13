@@ -1,5 +1,7 @@
 //! The stack of windows and everything the user can do to it.
 
+use std::mem;
+
 use emath::{Pos2, Rect, Vec2, pos2, vec2};
 
 use crate::{
@@ -7,6 +9,7 @@ use crate::{
     layout::{Item, group, layout},
     magnet::{pull_edge, pull_window},
     metrics::resize,
+    seam::Seam,
 };
 
 /// A window that is not minimized, and where its parts are.
@@ -50,8 +53,8 @@ pub struct Manager<T> {
     windows: Vec<Window<T>>,
     /// How many windows were opened so far, which staggers their initial places.
     opened: u8,
-    /// The window that is being dragged, and where it would land.
-    dragged: Option<(WindowId, Rect)>,
+    /// The windows that are being dragged, and where they would land.
+    dragged: Vec<(WindowId, Rect)>,
     /// Size of the area, see [`Manager::set_area`].
     area: Vec2,
 }
@@ -64,7 +67,7 @@ impl<T> Manager<T> {
             metrics,
             windows: Vec::new(),
             opened: 0,
-            dragged: None,
+            dragged: Vec::new(),
             area: Vec2::ZERO,
         }
     }
@@ -139,6 +142,20 @@ impl<T> Manager<T> {
         }
 
         self.settle_group(id, &items);
+    }
+
+    /// The windows as if all were placed where they are now. Only those that are shown at their
+    /// own place are magnetic.
+    fn current_items(&self) -> Vec<Item> {
+        let mut items = self.items();
+
+        for ((item, rect), window) in items.iter_mut().zip(self.places()).zip(&self.windows) {
+            item.rect = rect;
+            item.chosen_in = self.area;
+            item.magnetic &= window.show == Show::Normal;
+        }
+
+        items
     }
 
     /// Records the current places of the group of a window as chosen in the current area.
@@ -219,6 +236,8 @@ impl<T> Manager<T> {
     /// Moves or resizes the outline of a window, where `delta` is the way of the pointer since
     /// the button went down. The window itself follows in [`Manager::drop_dragged`].
     ///
+    /// A border between attached windows resizes those on both sides.
+    ///
     /// Does nothing unless the window is [`Show::Normal`], and, for its border, sizable.
     pub fn drag(&mut self, id: WindowId, grip: Grip, delta: Vec2) {
         let Some(window) = self.get(id).filter(|window| window.show == Show::Normal) else {
@@ -227,49 +246,72 @@ impl<T> Manager<T> {
         let Some(rect) = self.rect(id) else {
             return;
         };
-        let (area, reach) = (self.area, self.metrics.magnet);
-        let others = self.magnets(id);
-
-        let outline = match grip {
+        self.dragged = match grip {
             // Dialogs do not attach to anything.
-            Grip::Caption if window.border() == Border::Dialog => rect.translate(delta),
-            Grip::Caption => pull_window(rect.translate(delta), &others, area, reach),
+            Grip::Caption if window.border() == Border::Dialog => vec![(id, rect.translate(delta))],
+            Grip::Caption => {
+                let others = self.magnets(|index| self.windows[index].id() != id);
+                let (area, reach) = (self.area, self.metrics.magnet);
+                vec![(id, pull_window(rect.translate(delta), &others, area, reach))]
+            }
             Grip::Border(edge) if window.border() == Border::Sizable => {
-                let min = window.layout.min_client;
-                let min = self.metrics.outer_size(Border::Sizable, min);
-                // On a small area the window may be smaller than that already.
-                let min = min.min(rect.size());
-                let resized = resize(rect, edge, delta, min);
-                pull_edge(resized, edge, &others, area, min, reach)
+                self.drag_border(id, edge, delta)
             }
             Grip::Border(_) => return,
         };
-
-        self.dragged = Some((id, outline));
     }
 
-    /// The windows that attract a dragged one.
-    fn magnets(&self, dragged: WindowId) -> Vec<Rect> {
-        self.visible()
-            .into_iter()
-            .filter(|window| window.id != dragged)
-            .filter(|window| {
-                let window = self.get(window.id);
-                window.is_some_and(|w| w.show == Show::Normal && w.border() != Border::Dialog)
-            })
-            .map(|window| window.rect)
+    /// Finds the new places of a window whose border is dragged, and of those that share it.
+    fn drag_border(&self, id: WindowId, edge: Edge, delta: Vec2) -> Vec<(WindowId, Rect)> {
+        let items = self.current_items();
+        let Some(start) = self.position(id) else {
+            return Vec::new();
+        };
+        let seams = [
+            Seam::new(&items, start, 0, edge.0),
+            Seam::new(&items, start, 1, edge.1),
+        ];
+        let moves = |index: usize| seams.iter().any(|seam| seam.contains(index));
+
+        let Item { rect, min, .. } = items[start];
+        let min = min.unwrap_or(Vec2::INFINITY).min(rect.size());
+        let resized = resize(rect, edge, delta, min);
+        let others = self.magnets(|index| !moves(index));
+        let reach = self.metrics.magnet;
+        let target = pull_edge(resized, edge, &others, self.area, min, reach);
+
+        let mut rects: Vec<_> = items.iter().map(|item| item.rect).collect();
+        for seam in &seams {
+            seam.apply(&items, target, &mut rects);
+        }
+
+        (0..items.len())
+            .filter(|index| moves(*index))
+            .map(|index| (self.windows[index].id(), rects[index]))
             .collect()
     }
 
-    /// Where the window that is being dragged would land if the user let go now.
-    #[must_use]
-    pub fn outline(&self) -> Option<Rect> {
-        self.dragged.map(|(_, outline)| outline)
+    /// The windows that attract a dragged one, out of those whose index passes the `filter`.
+    fn magnets(&self, filter: impl Fn(usize) -> bool) -> Vec<Rect> {
+        let items = self.current_items();
+
+        items
+            .iter()
+            .enumerate()
+            .filter(|(index, item)| item.magnetic && filter(*index))
+            .map(|(_, item)| item.rect)
+            .collect()
     }
 
-    /// Ends [`Manager::drag`] and moves the window to its outline.
+    /// Where the windows that are being dragged would land if the user let go now: one, or all
+    /// that share the dragged border.
+    pub fn outlines(&self) -> impl Iterator<Item = Rect> {
+        self.dragged.iter().map(|(_, outline)| *outline)
+    }
+
+    /// Ends [`Manager::drag`] and moves the windows to their outlines.
     pub fn drop_dragged(&mut self) {
-        if let Some((id, outline)) = self.dragged.take() {
+        for (id, outline) in mem::take(&mut self.dragged) {
             self.place(id, outline);
         }
     }
@@ -431,9 +473,11 @@ impl<T> Manager<T> {
         self.windows.retain(|window| window.id() != id);
     }
 
-    /// Forgets the outline of a window that goes away while it is dragged.
+    /// Forgets the outlines if a window goes away while it is dragged.
     fn cancel_drag(&mut self, id: WindowId) {
-        self.dragged.take_if(|(dragged, _)| *dragged == id);
+        if self.dragged.iter().any(|(dragged, _)| *dragged == id) {
+            self.dragged.clear();
+        }
     }
 
     /// Stacks all visible windows diagonally, each with its title bar showing.
@@ -660,13 +704,13 @@ mod tests {
         manager.drop_dragged();
         let resized = manager.visible()[1].rect;
         assert_eq!(resized.size(), before.size() + vec2(40.0, 0.0));
-        assert_eq!(manager.outline(), None);
+        assert_eq!(manager.outlines().count(), 0);
 
         manager.drag(fixed, Grip::Border((1, 0)), delta);
-        assert_eq!(manager.outline(), None, "the size is fixed");
+        assert_eq!(manager.outlines().count(), 0, "the size is fixed");
         manager.drag(fixed, Grip::Caption, delta);
         manager.remove(fixed);
-        assert_eq!(manager.outline(), None, "the window is gone");
+        assert_eq!(manager.outlines().count(), 0, "the window is gone");
     }
 
     /// Frames leave exactly the requested room for the contents, and none when maximized.
@@ -799,6 +843,50 @@ mod tests {
             600.0,
             "keeps its size"
         );
+    }
+
+    /// Dragging a shared border resizes the windows on both sides, but no others, and stops where
+    /// one of them gets too small.
+    #[test]
+    fn shared_borders() {
+        let rect =
+            |left, top, right, bottom| Rect::from_min_max(pos2(left, top), pos2(right, bottom));
+        // Two windows on top of each other, beside a tall one.
+        let (mut manager, [top, bottom, tall]) = row([
+            rect(0.0, 0.0, 300.0, 250.0),
+            rect(0.0, 250.0, 300.0, 600.0),
+            rect(300.0, 0.0, 800.0, 600.0),
+        ]);
+        let mut drag = |id, edge, delta| {
+            manager.drag(id, Grip::Border(edge), delta);
+            let outlines = manager.outlines().count();
+            manager.drop_dragged();
+
+            (
+                outlines,
+                [top, bottom, tall].map(|id| manager.rect(id).unwrap()),
+            )
+        };
+
+        let all = [
+            rect(0.0, 0.0, 400.0, 250.0),
+            rect(0.0, 250.0, 400.0, 600.0),
+            rect(400.0, 0.0, 800.0, 600.0),
+        ];
+        assert_eq!(drag(top, (1, 0), vec2(100.0, 50.0)), (3, all));
+
+        let upper = [
+            rect(0.0, 0.0, 400.0, 350.0),
+            rect(0.0, 350.0, 400.0, 600.0),
+            all[2],
+        ];
+        assert_eq!(drag(bottom, (0, -1), vec2(0.0, 100.0)), (2, upper));
+
+        let (_, [first, _, last]) = drag(tall, (-1, 0), vec2(-5000.0, 0.0));
+        assert_eq!((first.right(), last.left()), (50.0, 50.0));
+
+        let (_, [first, second, last]) = drag(tall, (-1, 0), vec2(5.0, 0.0));
+        assert_eq!([first.right(), second.right(), last.left()], [55.0; 3]);
     }
 
     /// What was attached to a closed window stays where it is.
