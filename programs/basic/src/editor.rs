@@ -1,0 +1,407 @@
+//! The program that is edited, with everything that the windows have in common.
+
+use std::collections::BTreeSet;
+
+use retroui_app::document::Content;
+use retroui_basic::{
+    Item, Object, Place, Project, Value,
+    object::{Class, Event, Property},
+    project::{MAX_ITEMS, Unit, is_name},
+};
+
+/// The form or module, and the object on it, that all windows are about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    /// Index of the form or module.
+    pub unit: usize,
+    /// Index of the object: 0 for the form itself. Always 0 for modules.
+    pub item: usize,
+}
+
+/// What a window wants to happen to others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    /// Show a form as it is designed.
+    Design(usize),
+    /// Show the code of a form or module, and select these characters.
+    Code(usize, Option<[usize; 2]>),
+}
+
+/// The program that is edited.
+pub struct Editor {
+    /// Its forms and modules. There is always one.
+    pub project: Project,
+    /// What is selected.
+    pub selection: Selection,
+    /// The kind of control that is drawn next.
+    pub tool: Option<Class>,
+    /// The lines where the program pauses.
+    pub breakpoints: BTreeSet<Place>,
+    /// What a window wants.
+    pub wish: Option<Wish>,
+    /// The file as it was last saved.
+    saved: String,
+    /// Set when there is another project, so that the windows have to start over.
+    pub is_replaced: bool,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        let project = Project {
+            units: vec![Unit::form("Form1")],
+        };
+
+        Self {
+            saved: project.to_text(),
+            project,
+            selection: Selection::default(),
+            tool: None,
+            breakpoints: BTreeSet::new(),
+            wish: None,
+            is_replaced: true,
+        }
+    }
+}
+
+impl Content for Editor {
+    const EXTENSION: &'static str = "bas";
+    const PROGRAM: &'static str = crate::NAME;
+
+    fn encode(&self) -> String {
+        self.project.to_text()
+    }
+
+    fn decode(&mut self, file: &str) -> Result<(), String> {
+        let mut project = Project::parse(file).map_err(|problem| problem.to_string())?;
+        if project.units.is_empty() {
+            return Err("It contains no program.".into());
+        }
+
+        // From now on every window counts its own lines.
+        for unit in &mut project.units {
+            unit.line = 1;
+        }
+        *self = Self {
+            project,
+            ..Self::default()
+        };
+
+        Ok(())
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn is_changed(&self) -> bool {
+        self.project.to_text() != self.saved
+    }
+
+    fn mark_saved(&mut self) {
+        self.saved = self.project.to_text();
+    }
+}
+
+impl Editor {
+    /// The selected form or module.
+    pub fn unit(&self) -> &Unit {
+        &self.project.units[self.selection.unit]
+    }
+
+    /// The selected object, unless a module is selected.
+    pub fn item(&self) -> Option<&Item> {
+        self.unit().items.get(self.selection.item)
+    }
+
+    /// The same, to change it.
+    pub fn item_mut(&mut self) -> Option<&mut Item> {
+        let Selection { unit, item } = self.selection;
+
+        self.project.units[unit].items.get_mut(item)
+    }
+
+    /// Selects an object.
+    pub const fn select(&mut self, unit: usize, item: usize) {
+        self.selection = Selection { unit, item };
+    }
+
+    /// The first name with this beginning and a number that nothing else has.
+    fn free_name(&self, prefix: &str) -> String {
+        let mut names = (1..).map(|number| format!("{prefix}{number}"));
+
+        names
+            .find(|name| self.is_free(name, None))
+            .expect("there are more numbers than names")
+    }
+
+    /// Whether nothing has this name, apart from the object that is `renamed`. Forms and modules share
+    /// their names, and controls those of their form.
+    fn is_free(&self, name: &str, renamed: Option<Selection>) -> bool {
+        let is_same = |other: &str| other.to_lowercase() == name.to_lowercase();
+        let is_renamed = |unit, item| renamed == Some(Selection { unit, item });
+
+        let mut units = self.project.units.iter().enumerate();
+        let is_unit = units.any(|(index, unit)| is_same(&unit.name) && !is_renamed(index, 0));
+        let mut items = self.unit().items.iter().enumerate().skip(1);
+        let is_item = items
+            .any(|(index, item)| is_same(&item.name) && !is_renamed(self.selection.unit, index));
+
+        !is_unit && !is_item
+    }
+
+    /// Gives the selected object another name, if that is possible. Code that mentions the old one
+    /// stays as it is.
+    pub fn rename(&mut self, name: &str) -> bool {
+        if !is_name(name) || !self.is_free(name, Some(self.selection)) {
+            return false;
+        }
+
+        let Selection { unit, item } = self.selection;
+        let unit = &mut self.project.units[unit];
+        if item == 0 {
+            name.clone_into(&mut unit.name);
+        }
+        if let Some(item) = unit.items.get_mut(item) {
+            name.clone_into(&mut item.name);
+        }
+
+        true
+    }
+
+    /// Puts a new control on the selected form, and selects it. Returns whether there was room.
+    pub fn add_control(&mut self, class: Class, [left, top]: [f32; 2]) -> bool {
+        let count = self.unit().items.len();
+        if count == 0 || count >= MAX_ITEMS {
+            return false;
+        }
+
+        let name = self.free_name(prefix(class));
+        let mut object = Object::new(class);
+        for (property, value) in [
+            (Property::Caption, Value::Text(name.as_str().into())),
+            (Property::Left, Value::Single(left)),
+            (Property::Top, Value::Single(top)),
+        ] {
+            if class.properties().contains(&property) {
+                // Places far away from the form stay where they were.
+                let _ = object.set(property, value);
+            }
+        }
+
+        let unit = self.selection.unit;
+        self.project.units[unit].items.push(Item { name, object });
+        self.select(unit, count);
+
+        true
+    }
+
+    /// Removes the selected control. Forms stay.
+    pub fn remove_control(&mut self) {
+        let Selection { unit, item } = self.selection;
+        if item > 0 {
+            self.project.units[unit].items.remove(item);
+            self.select(unit, 0);
+        }
+    }
+
+    /// Adds a form or module, and selects it.
+    pub fn add_unit(&mut self, is_form: bool) {
+        self.selection.item = 0;
+        let unit = if is_form {
+            Unit::form(&self.free_name("Form"))
+        } else {
+            Unit::module(&self.free_name("Module"))
+        };
+
+        self.project.units.push(unit);
+        self.select(self.project.units.len() - 1, 0);
+        self.wish = Some(self.main_window());
+    }
+
+    /// The window in which to begin with the selected form or module.
+    pub fn main_window(&self) -> Wish {
+        if self.unit().items.is_empty() {
+            Wish::Code(self.selection.unit, None)
+        } else {
+            Wish::Design(self.selection.unit)
+        }
+    }
+
+    /// Removes the selected form or module. Returns its index, unless it is the last one.
+    pub fn remove_unit(&mut self) -> Option<usize> {
+        if self.project.units.len() < 2 {
+            return None;
+        }
+
+        let removed = self.selection.unit;
+        self.project.units.remove(removed);
+        self.select(removed.saturating_sub(1), 0);
+        let breakpoints = std::mem::take(&mut self.breakpoints).into_iter();
+        self.breakpoints = breakpoints
+            .filter_map(|Place { unit, line }| {
+                let unit = without(unit as usize, removed)?;
+                let unit = u32::try_from(unit).ok()?;
+
+                Some(Place { unit, line })
+            })
+            .collect();
+
+        Some(removed)
+    }
+
+    /// Shows the procedure for an event of the selected object, which is added if there is none.
+    pub fn open_handler(&mut self, event: Event) {
+        let name = self.handler(event);
+        let unit = self.selection.unit;
+        let code = &mut self.project.units[unit].code;
+
+        let line = find_procedure(code, &name).unwrap_or_else(|| {
+            if !code.is_empty() && !code.ends_with('\n') {
+                code.push('\n');
+            }
+            let line = code.lines().count();
+            code.extend(["\nSub ", &name, " ()\n\nEnd Sub\n"]);
+            line + 1
+        });
+        let inside = line_range(code, line + 1);
+        self.wish = Some(Wish::Code(unit, Some([inside[0]; 2])));
+    }
+
+    /// Whether the selected object has a procedure for an event.
+    pub fn has_handler(&self, event: Event) -> bool {
+        find_procedure(&self.unit().code, &self.handler(event)).is_some()
+    }
+
+    /// The name of the procedure for an event of the selected object.
+    fn handler(&self, event: Event) -> String {
+        // However a form is called, its events are those of "Form".
+        let object = match self.item() {
+            Some(item) if self.selection.item > 0 => &item.name,
+            _ => "Form",
+        };
+
+        format!("{object}_{}", event.name())
+    }
+}
+
+/// The index of something after another one was `removed` from the same list, unless it was that.
+pub const fn without(index: usize, removed: usize) -> Option<usize> {
+    if index == removed {
+        None
+    } else if index > removed {
+        Some(index - 1)
+    } else {
+        Some(index)
+    }
+}
+
+/// What the names of controls begin with.
+const fn prefix(class: Class) -> &'static str {
+    match class {
+        Class::Form => "Form",
+        Class::Label => "Label",
+        Class::TextBox => "Text",
+        Class::CommandButton => "Command",
+        Class::CheckBox => "Check",
+        Class::ListBox => "List",
+        Class::Timer => "Timer",
+    }
+}
+
+/// The index of the line in which a procedure without a result begins.
+fn find_procedure(code: &str, name: &str) -> Option<usize> {
+    let name = name.to_lowercase();
+
+    code.lines().position(|line| {
+        let line = line.trim_start().to_lowercase();
+        let declared = line.strip_prefix("sub ").map(str::trim_start);
+        let behind = declared.and_then(|line| line.strip_prefix(name.as_str()));
+
+        behind.is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
+/// The characters of the line with this index, without its end.
+pub fn line_range(code: &str, index: usize) -> [usize; 2] {
+    let before: usize = code
+        .lines()
+        .take(index)
+        .map(|line| line.chars().count() + 1)
+        .sum();
+    let line = code.lines().nth(index).unwrap_or_default();
+
+    [before, before + line.chars().count()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// New objects get free names, and others can only be changed to free ones.
+    #[test]
+    fn names() {
+        let mut editor = Editor::default();
+        assert!(!editor.is_changed());
+        assert!(editor.add_control(Class::TextBox, [8.0, 8.0]));
+        assert!(editor.add_control(Class::TextBox, [8.0, 8.0]));
+        assert_eq!(editor.item().unwrap().name, "Text2");
+        assert!(editor.is_changed());
+
+        for (name, works) in [
+            ("text1", false),
+            ("TEXT2", true),
+            ("Form1", false),
+            ("a b", false),
+            ("Input1", true),
+        ] {
+            assert_eq!(editor.rename(name), works, "{name}");
+        }
+
+        editor.add_unit(true);
+        assert_eq!(editor.unit().name, "Form2");
+        assert!(editor.rename("Other"));
+        assert_eq!(editor.item().unwrap().name, "Other");
+        assert_eq!(editor.remove_unit(), Some(1));
+        assert_eq!(editor.remove_unit(), None);
+        editor.remove_control();
+        assert_eq!(editor.unit().items.len(), 3);
+    }
+
+    /// Procedures for events are added once, and found again however they are written.
+    #[test]
+    fn handlers() {
+        let mut editor = Editor::default();
+        assert!(!editor.has_handler(Event::Load));
+        editor.open_handler(Event::Load);
+        let code = editor.unit().code.clone();
+        assert_eq!(code, "\nSub Form_Load ()\n\nEnd Sub\n");
+        assert_eq!(editor.wish, Some(Wish::Code(0, Some([18, 18]))));
+
+        editor.project.units[0].code = "Sub Form_Loader ()\nEnd Sub\n SUB  form_load()".into();
+        assert!(editor.has_handler(Event::Load));
+        editor.open_handler(Event::Load);
+        assert_eq!(editor.unit().code.lines().count(), 3);
+        editor.open_handler(Event::Click);
+        assert_eq!(editor.unit().code.lines().count(), 7);
+    }
+
+    /// Whatever is made here is compiled and read again.
+    #[test]
+    fn files() {
+        let mut editor = Editor::default();
+        for class in Class::controls() {
+            assert!(editor.add_control(class, [8.0, 8.0]));
+            editor.open_handler(class.main_event());
+        }
+        editor.add_unit(false);
+        let file = editor.encode();
+        editor.project.compile().unwrap();
+
+        let mut other = Editor::default();
+        other.decode(&file).unwrap();
+        assert_eq!(other.encode(), file);
+        assert!(other.decode("").is_err());
+        assert!(other.decode("Begin Form\n").is_err());
+        assert_eq!(other.encode(), file);
+    }
+}

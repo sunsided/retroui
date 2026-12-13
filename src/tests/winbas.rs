@@ -80,7 +80,7 @@ fn problems() {
     press(&mut harness, Modifiers::NONE, Key::F5);
     assert!(exists(
         &harness,
-        "Run-time error 11: Division by zero (Line 4)"
+        "Run-time error 11: Division by zero (Line 2)"
     ));
     press(&mut harness, Modifiers::NONE, Key::Enter);
     assert!(exists(&harness, "Visual Basic - DEMO.BAS"));
@@ -92,4 +92,96 @@ fn problems() {
     press(&mut harness, Modifiers::NONE, Key::Enter);
     harness.run_steps(5);
     assert!(exists(&harness, "A program of the desktop has this name."));
+}
+
+/// Draws a form with a button, gives both another caption, writes code and runs it. Everything is in the file
+/// afterwards.
+#[test]
+fn design() {
+    let mut harness = desktop(vec2(1280.0, 900.0));
+    let icon = find(&harness, "Visual Basic").center();
+    click(&mut harness, icon, 2);
+
+    let form = find(&harness, "Form Design");
+    click_on(&mut harness, "CommandButton");
+    let corner = form.min + vec2(41.0, 38.0);
+    drag(&mut harness, corner, corner + vec2(96.0, 32.0));
+    let button = find(&harness, "Command1");
+    assert_eq!(button.min, form.min + vec2(40.0, 40.0));
+    assert_eq!(button.size(), vec2(96.0, 32.0));
+
+    // Move it, then make it smaller at the right side.
+    drag(
+        &mut harness,
+        button.center(),
+        button.center() + vec2(16.0, 8.0),
+    );
+    let moved = find(&harness, "Command1");
+    assert_eq!(moved, button.translate(vec2(16.0, 8.0)));
+    drag(
+        &mut harness,
+        moved.right_center(),
+        moved.right_center() - vec2(16.0, 0.0),
+    );
+    assert_eq!(find(&harness, "Command1").size(), vec2(80.0, 32.0));
+
+    // Labels are unique, as the list says "Caption: Command1".
+    click_on(&mut harness, "Caption: Command1");
+    press(&mut harness, Modifiers::COMMAND, Key::A);
+    harness.event(Event::Text("Press me".into()));
+    harness.run_steps(3);
+    assert!(exists(&harness, "Caption: Press me"));
+
+    let place = find(&harness, "Command1").center();
+    click(&mut harness, place, 2);
+    assert!(exists(&harness, "Form1.Code"));
+    harness.event(Event::Text("Form1.Caption = \"Well done\"".into()));
+    harness.run_steps(3);
+
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    assert!(!exists(&harness, "Form Design"));
+    click_on(&mut harness, "Press me");
+    assert!(exists(&harness, "Well done"));
+    press(&mut harness, Modifiers::ALT, Key::R);
+    press(&mut harness, Modifiers::NONE, Key::E);
+    assert!(exists(&harness, "Form Design"));
+
+    press(&mut harness, Modifiers::COMMAND, Key::S);
+    harness.event(Event::Text("mine".into()));
+    harness.run_steps(3);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    let file = storage::read("mine.bas").unwrap().unwrap();
+    assert!(
+        file.contains("Begin CommandButton Command1\n    Caption = \"Press me\"\n"),
+        "{file}"
+    );
+    assert!(
+        file.contains("Sub Command1_Click ()\nForm1.Caption = \"Well done\"\nEnd Sub"),
+        "{file}"
+    );
+}
+
+/// The last control is removed by a key, but not while that belongs to a text.
+#[test]
+fn delete_key() {
+    let mut harness = open(COUNTER);
+    let button = find(&harness, "Command1").center();
+    click(&mut harness, button, 1);
+    click_on(&mut harness, "Caption: More");
+    press(&mut harness, Modifiers::NONE, Key::Delete);
+    assert!(exists(&harness, "Command1"));
+
+    click(&mut harness, button, 1);
+    press(&mut harness, Modifiers::NONE, Key::Delete);
+    assert!(!exists(&harness, "Command1"));
+}
+
+/// Problems are shown where they are.
+#[test]
+fn compiler_messages() {
+    let mut harness = open("Begin Form Form1\nEnd\n\nSub Form_Load ()\nx = \nEnd Sub");
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    assert!(exists(&harness, "Expected: expression. (Line 3)"));
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert!(exists(&harness, "Form1.Code"));
 }

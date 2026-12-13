@@ -1,5 +1,7 @@
 //! Forms, controls, and what happens to them.
 
+use crate::project::{is_name, shown, typed};
+
 use super::{Class, Event, Fault, Machine, Pause, Place, Project, Property, Screen, Value, finish};
 
 /// A form with a control of each kind, whose code is `code`. That begins in line 19.
@@ -267,4 +269,56 @@ fn wrong_descriptions() {
 
     let only_code = Project::parse("Begin Module M\nEnd").unwrap();
     assert!(only_code.compile().is_err());
+}
+
+/// What was written is read as the same, whatever somebody has typed.
+#[test]
+fn projects_round_trip() {
+    let text = "Begin Form Main\n  Caption = \"say \"\"hi\"\"\"\n  Height = 50.5\n  BackColor = &HC0C0C0&\n  \
+                Begin TextBox Text1\n    Enabled = False\n    Left = -5\n    MultiLine = True\n  End\n  \
+                Begin Timer Timer1\n    Interval = 500\n  End\nEnd\n\nSub Form_Load ()\nEnd Sub\n\
+                Begin Module Tools\nEnd\nGlobal x\n";
+    let mut project = Project::parse(text).unwrap();
+    let written = project.to_text();
+    let again = Project::parse(&written).unwrap();
+    assert_eq!(again.to_text(), written);
+    assert_eq!(project.units.len(), 2);
+    for line in text.lines() {
+        assert!(written.contains(line), "{line} is missing in\n{written}");
+    }
+
+    project.units[1].code = "Begin Form Trap\nno end".into();
+    let object = &mut project.units[0].items[1].object;
+    let text = Value::Text("two\nlines".into());
+    object.set(Property::Text, text).unwrap();
+    let again = Project::parse(&project.to_text()).unwrap();
+    assert_eq!(again.units.len(), 2);
+    assert_eq!(again.units[1].code.trim(), "Begin Form Trap\nno end");
+    let text = again.units[0].items[1].object.text(Property::Text);
+    assert_eq!(&*text, "two lines");
+}
+
+/// Names and values are checked while they are typed.
+#[test]
+fn typed_names_and_values() {
+    for name in ["Form1", "a_b", "Größe"] {
+        assert!(is_name(name), "{name}");
+    }
+    for name in ["", "1a", "a b", "Sub", "form", "a$", " a", "a'b", "\""] {
+        assert!(!is_name(name), "{name}");
+    }
+
+    for (property, text) in [
+        (Property::Caption, "It's \"me\""),
+        (Property::Left, "-12.5"),
+        (Property::BackColor, "&H0000FF&"),
+        (Property::Visible, "False"),
+    ] {
+        let value = typed(property, text).unwrap();
+        let value = value.convert(property.kind()).unwrap();
+        assert_eq!(shown(property, &value), text);
+    }
+    assert_eq!(typed(Property::Left, "1 2"), None);
+    assert_eq!(typed(Property::Left, "-"), None);
+    assert_eq!(typed(Property::Left, "\""), None);
 }

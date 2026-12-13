@@ -22,7 +22,11 @@
 //! Global Count
 //! ```
 //!
-//! The first form is the one that opens.
+//! The first form is the one that opens. Forms and modules begin at the very left.
+
+mod write;
+
+pub use write::shown;
 
 use crate::{
     Image, Problem, Value,
@@ -34,7 +38,7 @@ use crate::{
 };
 
 /// Most objects on a form.
-const MAX_ITEMS: usize = 256;
+pub const MAX_ITEMS: usize = 256;
 
 /// The forms and modules of a program.
 #[derive(Clone, Debug, Default)]
@@ -217,8 +221,12 @@ fn number(index: usize) -> u32 {
     u32::try_from(index + 1).unwrap_or(u32::MAX)
 }
 
-/// Whether a line of code is none, but the beginning of the next form or module.
+/// Whether a line of code is none, but the beginning of the next form or module. It has to be at the
+/// very left, so that a space makes a difference.
 fn begins_unit(line: &str) -> bool {
+    if line.starts_with(char::is_whitespace) {
+        return false;
+    }
     let mut words = line.split_whitespace().map(str::to_ascii_lowercase);
 
     words.next().as_deref() == Some("begin")
@@ -235,18 +243,53 @@ fn line(tokens: &[Token]) -> Option<Line> {
         }
         [Token::Word(end)] if end.key == "end" => Some(Line::End),
         [Token::Word(property), Token::Symbol("="), value @ ..] => {
-            let value = match value {
-                [Token::Literal(value)] => value.clone(),
-                [Token::Symbol("-"), Token::Literal(value)] => {
-                    crate::Unary::Negate.apply(value).ok()?
-                }
-                [Token::Word(word)] if word.key == "true" => Value::flag(true),
-                [Token::Word(word)] if word.key == "false" => Value::flag(false),
-                _ => return None,
-            };
-            Some(Line::Assign(property.clone(), value))
+            Some(Line::Assign(property.clone(), constant(value)?))
         }
         _ => None,
+    }
+}
+
+/// The value of a property in a description.
+fn constant(tokens: &[Token]) -> Option<Value> {
+    match tokens {
+        [Token::Literal(value)] => Some(value.clone()),
+        [Token::Symbol("-"), Token::Literal(value)] => crate::Unary::Negate.apply(value).ok(),
+        [Token::Word(word)] if word.key == "true" => Some(Value::flag(true)),
+        [Token::Word(word)] if word.key == "false" => Some(Value::flag(false)),
+        _ => None,
+    }
+}
+
+/// The value that somebody has typed for a property, if it is one. Texts need no quotes.
+#[must_use]
+pub fn typed(property: Property, text: &str) -> Option<Value> {
+    if property.kind() == crate::Kind::Text {
+        return Some(Value::Text(text.into()));
+    }
+
+    let tokens = lexer::split(text, 1).ok()?.into_iter();
+    let tokens: Vec<_> = tokens
+        .map(|(token, _)| token)
+        .filter(|token| *token != Token::End)
+        .collect();
+
+    constant(&tokens)
+}
+
+/// Whether a form, module or control can be called like this.
+#[must_use]
+pub fn is_name(text: &str) -> bool {
+    let tokens = lexer::split(text, 1).unwrap_or_default();
+
+    match &tokens[..] {
+        [(Token::Word(word), _), rest @ ..] => {
+            word.text == text
+                && word.suffix.is_none()
+                && !is_reserved(word)
+                && word.key != "form"
+                && rest.iter().all(|(token, _)| *token == Token::End)
+        }
+        _ => false,
     }
 }
 

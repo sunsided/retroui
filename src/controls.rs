@@ -90,6 +90,7 @@ pub fn list_box<'a>(
 ) -> Option<Picked> {
     theme::field(ui.painter(), rect);
     let shown = ui.scope_id().with((salt, "shown"));
+    let lines_id = ui.scope_id().with((salt, "lines"));
     let mut picked = None;
 
     scroll_view(
@@ -102,7 +103,10 @@ pub fn list_box<'a>(
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
             for (index, text) in lines.enumerate() {
-                let (line, response) = ui.allocate_exact_size(vec2(width, LINE), Sense::CLICK);
+                let (line, _) = ui.allocate_exact_size(vec2(width, LINE), Sense::hover());
+                // The numbers that egui gives to its widgets depend on the order of the windows, and
+                // a click may change that.
+                let response = ui.interact(line, lines_id.with(index), Sense::CLICK);
                 let is_selected = selected == Some(index);
                 response
                     .widget_info(|| WidgetInfo::selected(Role::ListItem, true, is_selected, text));

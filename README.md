@@ -112,9 +112,11 @@ closes them without asking.
 
 ### Visual Basic
 
-"Visual Basic" in the group "Accessories" makes programs without Rust, also in the browser. It opens
-files in the format that `retroui_basic::project` describes, runs them with F5, and "Make Program..."
-turns them into a module. Natively that is saved in the folder `apps`, in the browser it is a download.
+"Visual Basic" in the group "Accessories" makes programs without Rust, also in the browser. Choose a
+control in the toolbox and draw it on the form, change its properties in the list, and double click it
+to write code for its main event; the menu "Code" has all others. F5 runs the program, and
+"Make Program..." turns it into a module. Natively that is saved in the folder `apps`, in the browser it
+is a download. A project is a single text file, see `retroui_basic::project`.
 
 Such a module is a copy of `basrun.wasm` with the compiled program in a custom section, which it gets
 with `System::resource`. It has the same limits as any other loaded program.

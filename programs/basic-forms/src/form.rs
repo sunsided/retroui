@@ -1,10 +1,11 @@
 //! Draws forms and passes on what the user does.
 
 mod label;
+pub mod still;
 
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
-use retroui_app::{Align2, Area, Color, LINE, Rect, Role, TextArea, Ui, pos2, vec2};
+use retroui_app::{Area, Color, Rect, Role, Sense, TextArea, Ui, pos2, vec2};
 use retroui_basic::{
     Machine, Value,
     object::{Class, Event, Object, Property},
@@ -87,56 +88,36 @@ fn clicked(clicks: u8) -> Vec<Input> {
 /// Draws a control.
 fn control(ui: &mut Ui, index: u32, object: &Object, texts: &mut Texts) -> Vec<Input> {
     let rect = place(object);
-    let is_enabled = object.is(Property::Enabled);
     let caption = object.text(Property::Caption);
+
+    if !object.is(Property::Enabled) {
+        still::show(ui, rect, object, Color::SHADOW);
+        let area = Area::new(("still", index), rect, Role::Label, &caption);
+        ui.area(area.sense(Sense::Nothing));
+        return Vec::new();
+    }
 
     match object.class {
         Class::Label => {
             label::show(ui, rect, object);
             let area = Area::new(("label", index), rect, Role::Label, &caption);
-            let clicks = ui.area(area).clicks;
-            if is_enabled {
-                clicked(clicks)
-            } else {
-                Vec::new()
-            }
+            clicked(ui.area(area).clicks)
         }
-        Class::CommandButton if is_enabled => {
+        Class::CommandButton => {
             let caption = without_mnemonic(&caption);
             let is_pressed = ui.named_button(("button", index), rect, &caption, Color::BLACK);
             clicked(u8::from(is_pressed))
         }
-        Class::CommandButton => {
-            let face = rect.shrink(1.0);
-            ui.outline(rect, Color::BLACK);
-            ui.bevel(face, 2, false);
-            let caption = without_mnemonic(&caption);
-            ui.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                &caption,
-                Color::SHADOW,
-            );
-            Vec::new()
-        }
         Class::CheckBox => check_box(ui, index, rect, &caption, object),
-        Class::TextBox if is_enabled => text_box(ui, index, rect, object, texts),
-        Class::TextBox => {
-            let text = object.text(Property::Text);
-            disabled(ui, rect, text.lines());
-            Vec::new()
-        }
-        Class::ListBox if is_enabled => list_box(ui, index, rect, object),
-        Class::ListBox => {
-            disabled(ui, rect, object.lines.iter().map(|line| &**line));
-            Vec::new()
-        }
+        Class::TextBox => text_box(ui, index, rect, object, texts),
+        Class::ListBox => list_box(ui, index, rect, object),
         Class::Form | Class::Timer => Vec::new(),
     }
 }
 
 /// Where a control is. All edges are between pixels.
-fn place(object: &Object) -> Rect {
+#[must_use]
+pub fn place(object: &Object) -> Rect {
     let number = |property| object.number(property).round();
 
     Rect::from_min_size(
@@ -146,7 +127,8 @@ fn place(object: &Object) -> Rect {
 }
 
 /// The colour that a property describes: red is in the lowest byte.
-fn color(object: &Object, property: Property) -> Color {
+#[must_use]
+pub fn color(object: &Object, property: Property) -> Color {
     let number = object.get(property).to_long().unwrap_or(0);
     let [red, green, blue, _] = number.to_le_bytes();
 
@@ -174,33 +156,13 @@ fn without_mnemonic(caption: &str) -> String {
 fn check_box(ui: &mut Ui, index: u32, rect: Rect, caption: &str, object: &Object) -> Vec<Input> {
     let caption = without_mnemonic(caption);
     let mut is_checked = object.is(Property::Value);
-
-    if object.is(Property::Enabled) {
-        if ui.named_check_box(("check", index), rect, &caption, &mut is_checked) {
-            let value = Value::Integer(i16::from(is_checked));
-            return vec![Input::Set(Property::Value, value)];
-        }
+    if !ui.named_check_box(("check", index), rect, &caption, &mut is_checked) {
         return Vec::new();
     }
 
-    let square = Rect::from_min_size(rect.min + vec2(0.0, 2.0), vec2(13.0, 13.0));
-    ui.field(square);
-    if is_checked {
-        ui.line(
-            [square.left_top(), square.right_bottom()],
-            1.0,
-            Color::SHADOW,
-        );
-        ui.line(
-            [square.right_top(), square.left_bottom()],
-            1.0,
-            Color::SHADOW,
-        );
-    }
-    let corner = rect.min + vec2(19.0, 0.0);
-    ui.text(corner, Align2::LEFT_TOP, &caption, Color::SHADOW);
+    let value = Value::Integer(i16::from(is_checked));
 
-    Vec::new()
+    vec![Input::Set(Property::Value, value)]
 }
 
 /// Draws a text that the user can change.
@@ -251,21 +213,4 @@ fn list_box(ui: &mut Ui, index: u32, rect: Rect, object: &Object) -> Vec<Input> 
     let line = Value::Long(i32::try_from(picked.index).unwrap_or(-1));
 
     vec![Input::Set(Property::ListIndex, line)]
-}
-
-/// Draws a field with lines that the user cannot use.
-fn disabled<'a>(ui: &mut Ui, rect: Rect, lines: impl Iterator<Item = &'a str>) {
-    ui.field(rect);
-    ui.clip(Some(rect.shrink(1.0)));
-
-    let mut corner = rect.min + vec2(5.0, 3.0);
-    for line in lines {
-        if corner.y >= rect.bottom() {
-            break;
-        }
-        ui.text(corner, Align2::LEFT_TOP, line, Color::SHADOW);
-        corner.y += LINE;
-    }
-
-    ui.clip(None);
 }

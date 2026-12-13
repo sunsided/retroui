@@ -113,25 +113,42 @@ pub struct Object {
 }
 
 impl Class {
-    /// All of them with their names in lower case.
+    /// All of them with their names.
     const NAMES: [(Self, &'static str); 7] = [
-        (Self::Form, "form"),
-        (Self::Label, "label"),
-        (Self::TextBox, "textbox"),
-        (Self::CommandButton, "commandbutton"),
-        (Self::CheckBox, "checkbox"),
-        (Self::ListBox, "listbox"),
-        (Self::Timer, "timer"),
+        (Self::Form, "Form"),
+        (Self::Label, "Label"),
+        (Self::TextBox, "TextBox"),
+        (Self::CommandButton, "CommandButton"),
+        (Self::CheckBox, "CheckBox"),
+        (Self::ListBox, "ListBox"),
+        (Self::Timer, "Timer"),
     ];
 
-    /// The class with a name in lower case.
+    /// The class with this name.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         let mut names = Self::NAMES.iter();
 
         names
-            .find(|(_, known)| *known == name)
+            .find(|(_, known)| known.eq_ignore_ascii_case(name))
             .map(|(class, _)| *class)
+    }
+
+    /// Its name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        let mut names = Self::NAMES.iter();
+
+        names
+            .find(|(class, _)| *class == self)
+            .map_or("", |(_, name)| name)
+    }
+
+    /// All classes of controls.
+    pub fn controls() -> impl Iterator<Item = Self> {
+        let classes = Self::NAMES.iter().map(|(class, _)| *class);
+
+        classes.filter(|class| *class != Self::Form)
     }
 
     /// The properties that such an object has.
@@ -206,7 +223,7 @@ impl Class {
                 P::Visible,
                 P::Width,
             ],
-            Self::Timer => &[P::Enabled, P::Interval, P::Tag],
+            Self::Timer => &[P::Enabled, P::Interval, P::Left, P::Tag, P::Top],
         }
     }
 
@@ -240,6 +257,15 @@ impl Class {
         }
     }
 
+    /// The event that most programs want to handle.
+    #[must_use]
+    pub fn main_event(self) -> Event {
+        match self {
+            Self::Form => Event::Load,
+            _ => self.events()[0],
+        }
+    }
+
     /// The methods that such an object has.
     #[must_use]
     pub const fn methods(self) -> &'static [Method] {
@@ -264,36 +290,58 @@ impl Class {
 }
 
 impl Property {
-    /// All of them with their names in lower case, and the type of their values.
+    /// All of them with their names, and the type of their values.
     const NAMES: [(Self, &'static str, Kind); 18] = [
-        (Self::Alignment, "alignment", Kind::Integer),
-        (Self::BackColor, "backcolor", Kind::Long),
-        (Self::BorderStyle, "borderstyle", Kind::Integer),
-        (Self::Caption, "caption", Kind::Text),
-        (Self::Enabled, "enabled", Kind::Integer),
-        (Self::ForeColor, "forecolor", Kind::Long),
-        (Self::Height, "height", Kind::Single),
-        (Self::Interval, "interval", Kind::Long),
-        (Self::Left, "left", Kind::Single),
-        (Self::ListCount, "listcount", Kind::Integer),
-        (Self::ListIndex, "listindex", Kind::Integer),
-        (Self::MultiLine, "multiline", Kind::Integer),
-        (Self::Tag, "tag", Kind::Text),
-        (Self::Text, "text", Kind::Text),
-        (Self::Top, "top", Kind::Single),
-        (Self::Value, "value", Kind::Integer),
-        (Self::Visible, "visible", Kind::Integer),
-        (Self::Width, "width", Kind::Single),
+        (Self::Alignment, "Alignment", Kind::Integer),
+        (Self::BackColor, "BackColor", Kind::Long),
+        (Self::BorderStyle, "BorderStyle", Kind::Integer),
+        (Self::Caption, "Caption", Kind::Text),
+        (Self::Enabled, "Enabled", Kind::Integer),
+        (Self::ForeColor, "ForeColor", Kind::Long),
+        (Self::Height, "Height", Kind::Single),
+        (Self::Interval, "Interval", Kind::Long),
+        (Self::Left, "Left", Kind::Single),
+        (Self::ListCount, "ListCount", Kind::Integer),
+        (Self::ListIndex, "ListIndex", Kind::Integer),
+        (Self::MultiLine, "MultiLine", Kind::Integer),
+        (Self::Tag, "Tag", Kind::Text),
+        (Self::Text, "Text", Kind::Text),
+        (Self::Top, "Top", Kind::Single),
+        (Self::Value, "Value", Kind::Integer),
+        (Self::Visible, "Visible", Kind::Integer),
+        (Self::Width, "Width", Kind::Single),
     ];
 
-    /// The property with a name in lower case.
+    /// The property with this name.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         let mut names = Self::NAMES.iter();
 
         names
-            .find(|(_, known, _)| *known == name)
+            .find(|(_, known, _)| known.eq_ignore_ascii_case(name))
             .map(|(property, ..)| *property)
+    }
+
+    /// Its name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        let mut names = Self::NAMES.iter();
+
+        names
+            .find(|(property, ..)| *property == self)
+            .map_or("", |(_, name, _)| name)
+    }
+
+    /// Whether it is either true or false.
+    #[must_use]
+    pub const fn is_flag(self) -> bool {
+        matches!(self, Self::Enabled | Self::MultiLine | Self::Visible)
+    }
+
+    /// Whether it is a colour.
+    #[must_use]
+    pub const fn is_color(self) -> bool {
+        matches!(self, Self::BackColor | Self::ForeColor)
     }
 
     /// The type of its values.
@@ -314,6 +362,12 @@ impl Property {
         )
     }
 
+    /// Whether it can be chosen while a form is designed.
+    #[must_use]
+    pub const fn is_designed(self, class: Class) -> bool {
+        !self.is_computed(class) && !matches!(self, Self::ListIndex)
+    }
+
     /// Whether it stays as the form was designed.
     #[must_use]
     pub const fn is_fixed(self) -> bool {
@@ -322,24 +376,40 @@ impl Property {
 }
 
 impl Event {
-    /// The event with a name in lower case.
+    /// All of them with their names.
+    const NAMES: [(Self, &'static str); 7] = [
+        (Self::Change, "Change"),
+        (Self::Click, "Click"),
+        (Self::DblClick, "DblClick"),
+        (Self::Load, "Load"),
+        (Self::Resize, "Resize"),
+        (Self::Timer, "Timer"),
+        (Self::Unload, "Unload"),
+    ];
+
+    /// The event with this name.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "change" => Self::Change,
-            "click" => Self::Click,
-            "dblclick" => Self::DblClick,
-            "load" => Self::Load,
-            "resize" => Self::Resize,
-            "timer" => Self::Timer,
-            "unload" => Self::Unload,
-            _ => return None,
-        })
+        let mut names = Self::NAMES.iter();
+
+        names
+            .find(|(_, known)| known.eq_ignore_ascii_case(name))
+            .map(|(event, _)| *event)
+    }
+
+    /// Its name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        let mut names = Self::NAMES.iter();
+
+        names
+            .find(|(event, _)| *event == self)
+            .map_or("", |(_, name)| name)
     }
 }
 
 impl Method {
-    /// The method with a name in lower case.
+    /// The method with this name.
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -378,6 +448,15 @@ impl Object {
                 None => self.usual(property),
             },
         }
+    }
+
+    /// The properties that the file of a form has to mention, because they are not as usual.
+    pub fn changed(&self) -> impl Iterator<Item = Property> {
+        let properties = self.class.properties().iter().copied();
+
+        properties.filter(|property| {
+            property.is_designed(self.class) && self.get(*property) != self.usual(*property)
+        })
     }
 
     /// The value of a property as long as nothing has changed it.
@@ -423,9 +502,7 @@ impl Object {
 
         let number = value.to_double()?;
         let range = match property {
-            Property::Enabled | Property::Visible | Property::MultiLine => {
-                return Ok(Value::flag(number != 0.0));
-            }
+            flag if flag.is_flag() => return Ok(Value::flag(number != 0.0)),
             Property::Alignment | Property::Value => 0.0..=2.0,
             Property::BackColor | Property::ForeColor => 0.0..=f64::from(0x00FF_FFFF),
             Property::BorderStyle if self.class == Class::Form => 1.0..=3.0,
