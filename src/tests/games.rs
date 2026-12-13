@@ -6,12 +6,13 @@ use std::{
 };
 
 use dungeon::Dungeon;
-use eframe::egui::{Event, Key, Modifiers, Pos2, pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use mastermind::Mastermind;
 use mouse::Mouse;
 use reversi::Reversi;
 use tiles::Tiles;
+use walls::Walls;
 
 use crate::{app::App, hosted::Hosted, tests};
 
@@ -268,21 +269,67 @@ fn mouse_runs_from_cats() {
 
 /// Nothing moves while another window is active.
 #[test]
-fn mouse_rests_in_the_background() {
-    let mut harness = tests::desktop(vec2(1024.0, 768.0));
-    tests::launch(&mut harness, "Mouse");
-    let field = tests::find(&harness, "Field");
-    let picture = |harness: &mut Harness<App>| {
-        harness.run_steps(60);
-        let shapes = harness.output().shapes.iter().map(|shape| &shape.shape);
-        let inside = shapes.filter(|shape| field.contains_rect(shape.visual_bounding_rect()));
-        inside.map(|shape| format!("{shape:?}")).collect::<Vec<_>>()
-    };
-    let first = picture(&mut harness);
-    assert_ne!(picture(&mut harness), first);
+fn games_rest_in_the_background() {
+    for (program, field) in [("Mouse", "Field"), ("Walls", "Room")] {
+        let mut harness = tests::desktop(vec2(1024.0, 768.0));
+        tests::launch(&mut harness, program);
+        let field = tests::find(&harness, field);
+        let picture = |harness: &mut Harness<App>| {
+            harness.run_steps(60);
+            let shapes = harness.output().shapes.iter().map(|shape| &shape.shape);
+            let inside = shapes.filter(|shape| field.contains_rect(shape.visual_bounding_rect()));
+            inside.map(|shape| format!("{shape:?}")).collect::<Vec<_>>()
+        };
+        let first = picture(&mut harness);
+        assert_ne!(picture(&mut harness), first, "{program}");
 
-    // The Task List opens above the desktop.
-    tests::click(&mut harness, pos2(1000.0, 700.0), 2);
-    let resting = picture(&mut harness);
-    assert_eq!(picture(&mut harness), resting);
+        // The Task List opens above the desktop.
+        tests::click(&mut harness, pos2(1000.0, 700.0), 2);
+        let resting = picture(&mut harness);
+        assert_eq!(picture(&mut harness), resting, "{program}");
+    }
+}
+
+/// A click builds a wall in the direction that Space, the menu and the secondary button change.
+#[test]
+fn walls_are_built() {
+    let mut harness = tests::program(Walls::new(1));
+    let room = tests::find(&harness, "Room");
+    assert!(harness.state().is_vertical());
+
+    tests::press(&mut harness, Modifiers::NONE, Key::Space);
+    assert!(!harness.state().is_vertical());
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: room.center(),
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run_steps(1);
+    }
+    assert!(harness.state().is_vertical());
+    assert!(!harness.state().is_building());
+
+    // The border is solid already.
+    tests::click(&mut harness, room.min + vec2(5.0, 5.0), 1);
+    assert!(!harness.state().is_building());
+
+    // Sooner or later no ball is in the way.
+    let mut percent = 0;
+    for _ in 0..10 {
+        tests::click(&mut harness, room.min + vec2(40.0, 100.0), 1);
+        assert!(harness.state().is_building());
+        harness.run_steps(120);
+        assert!(!harness.state().is_building());
+        percent = harness.state().percent();
+        if percent > 0 {
+            break;
+        }
+        tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    }
+    assert_ne!(percent, 0);
+
+    tests::press(&mut harness, Modifiers::NONE, Key::F2);
+    assert_eq!(harness.state().percent(), 0);
 }

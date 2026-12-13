@@ -2624,6 +2624,7 @@ dependencies = [
  "reversi",
  "solitaire",
  "tiles",
+ "walls",
  "wasm-bindgen-futures",
  "wasmi",
  "wat",
@@ -3300,6 +3301,13 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "walls"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
 ]
 
 [[package]]
@@ -4083,6 +4091,14 @@ version = "0.1.0"
 dependencies = [
  "retroui-app",
  "tiles",
+]
+
+[[package]]
+name = "winwall"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+ "walls",
 ]
 
 [[package]]

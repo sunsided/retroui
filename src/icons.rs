@@ -74,6 +74,7 @@ mod tests {
             program_manager::ICON,
             solitaire::ICON,
             tiles::ICON,
+            walls::ICON,
             TASK_LIST,
             retroui_app::dialogs::INFORMATION,
         ] {
