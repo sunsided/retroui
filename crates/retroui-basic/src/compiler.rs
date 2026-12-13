@@ -10,12 +10,15 @@
 
 mod builtin;
 mod call;
+mod debug;
 mod declare;
 mod expression;
 mod object;
 mod scope;
 mod statement;
 mod variable;
+
+pub use debug::{Debugger, Snippet, compile_for_debugger};
 
 use std::collections::BTreeMap;
 
@@ -55,6 +58,11 @@ pub struct Item {
 /// # Errors
 /// Describes the first problem.
 pub fn compile(sources: &[Source<'_>]) -> Result<Image, Problem> {
+    build(sources).map(|compiler| compiler.image)
+}
+
+/// Compiles the units of a program, and returns all that was found out about it.
+fn build(sources: &[Source<'_>]) -> Result<Compiler, Problem> {
     let mut units = Vec::new();
     for (index, source) in sources.iter().enumerate() {
         units.push(parser::parse(source.text, source.line).map_err(in_unit(index))?);
@@ -80,7 +88,7 @@ pub fn compile(sources: &[Source<'_>]) -> Result<Image, Problem> {
         compiler.compile_unit(unit).map_err(in_unit(index))?;
     }
 
-    Ok(compiler.image)
+    Ok(compiler)
 }
 
 /// Adds the unit to what the rest of the compiler finds wrong.
@@ -112,6 +120,8 @@ struct Compiler {
     unit: usize,
     /// The current procedure.
     scope: Scope,
+    /// The names of all procedures that are finished, in the same order.
+    scopes: Vec<Scope>,
 }
 
 impl Compiler {
@@ -127,6 +137,7 @@ impl Compiler {
             records: Vec::new(),
             unit: 0,
             scope: Scope::default(),
+            scopes: Vec::new(),
         }
     }
 
@@ -174,10 +185,11 @@ impl Compiler {
             unit: small(self.unit),
             start,
             parameters: signature.passings(),
-            cells: scope.cells,
-            arrays: scope.arrays,
+            cells: scope.cells.clone(),
+            arrays: scope.arrays.clone(),
             result: scope.result,
         });
+        self.remember(scope);
 
         Ok(())
     }

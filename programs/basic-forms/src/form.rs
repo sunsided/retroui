@@ -63,6 +63,20 @@ pub fn show(machine: &mut Machine, form: u32, texts: &mut Texts, ui: &mut Ui) {
     }
 }
 
+/// Draws a form without any reaction to the user.
+pub fn show_still(machine: &Machine, form: u32, ui: &mut Ui) {
+    let objects = machine.objects();
+    let background = color(&objects[form as usize], Property::BackColor);
+    ui.fill(ui.client(), background);
+
+    for index in controls(machine, form) {
+        let object = &objects[index as usize];
+        if object.is(Property::Visible) {
+            still::show(ui, place(object), object, Color::BLACK);
+        }
+    }
+}
+
 /// Tells the machine what the user has done.
 fn pass_on(machine: &mut Machine, object: u32, inputs: Vec<Input>) {
     for input in inputs {

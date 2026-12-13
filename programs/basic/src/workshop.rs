@@ -5,6 +5,8 @@ use retroui_app::{
     windows::{self, Child, Window, Windows},
 };
 
+use retroui_basic::Place;
+
 use crate::{
     ICON,
     code::Code,
@@ -175,10 +177,15 @@ impl Workshop {
     }
 
     /// The code in the active window.
-    pub fn active_code(&mut self) -> Option<&mut Code> {
+    fn active_code(&mut self) -> Option<&mut Code> {
         let id = self.windows.active()?.id();
 
         self.code(id)
+    }
+
+    /// The line with the cursor, if the active window has code.
+    pub fn place(&mut self, editor: &Editor) -> Option<Place> {
+        self.active_code().map(|code| code.place(editor))
     }
 
     /// Lets the active editor do something. Returns whether there is one.
@@ -249,7 +256,14 @@ impl Workshop {
                     title.clone_from(&editor.project.units[designer.unit].name);
                 }
                 Pane::Code(code) => {
-                    *title = format!("{}.Code", editor.project.units[code.unit].name);
+                    let place = code.place(editor);
+                    let mark = if editor.breakpoints.contains(&place) {
+                        " (Breakpoint)"
+                    } else {
+                        ""
+                    };
+                    let name = &editor.project.units[code.unit].name;
+                    *title = format!("{name}.Code - Line {}{mark}", place.line);
                 }
                 _ => {}
             }

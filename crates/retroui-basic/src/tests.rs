@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::{
     Fault, Image, Item, Machine, Moment, NotStarted, Object, Outside, Pause, Place, Project,
-    Question, Reply, Source, Step, Value, compile,
+    Question, Reply, Source, Step, Value, compile, compile_for_debugger,
     object::{Class, Event, Property},
 };
 
@@ -579,6 +579,59 @@ fn debugging() {
     assert_eq!(line(&go(&mut machine, Some(Step::Over))), 6);
     assert_eq!(go(&mut machine, None), Pause::Idle);
     assert_eq!(screen.0, " 6 \n 2 \n");
+}
+
+/// While the program is paused, single lines see the names of the procedure and can change everything.
+/// Then the program goes on as if nothing had happened.
+#[test]
+fn lines_while_paused() {
+    let text = "Dim shared1\nSub Main ()\nDim a(3), b$\nOn Error Resume Next\nn = 2: a(1) = 5\nFor i = 1 To 2\nStop\nNext\n? n; a(1); shared1; b$\nEnd Sub\n\
+                Function Twice (x)\nTwice = 2 * x\nEnd Function\nSub Bad ()\nError 5\nEnd Sub\nSub Forever ()\nDo\nLoop\nEnd Sub";
+    let source = Source {
+        text,
+        line: 1,
+        items: &[],
+    };
+    let (image, mut debugger) = compile_for_debugger(&[source]).unwrap();
+    let mut machine = Machine::new(image);
+    machine.start(0, Vec::new()).unwrap();
+    let mut screen = Screen::default();
+    assert_eq!(line(&finish(&mut machine, &mut screen)), 7);
+
+    let mut run = |machine: &mut Machine, line: &str, screen: &mut Screen| {
+        let snippet = debugger.compile(line, machine.procedure().unwrap())?;
+        let result = machine.execute(&snippet, screen);
+        result.map_err(|fault| fault.to_string())
+    };
+    for (line, printed) in [
+        ("? n, Twice(n + 1)", " 2             6 \n"),
+        ("n = Twice(21): a(1) = a(1) + 1", ""),
+        ("shared1 = 3: b$ = \"x\"", ""),
+        ("For i = i To 1: ? i: Next: i = 1", " 1 \n"),
+        ("Print_ = 1", "!Variable not defined: Print_"),
+        ("new = 1", "!Variable not defined: new"),
+        ("? 1 / 0", "!Division by zero"),
+        ("Bad", "!Illegal function call"),
+        ("Forever", "!Illegal function call"),
+        ("MsgBox \"a\"", "!Illegal function call"),
+        ("End", "!Illegal function call"),
+        ("Dim c(5)", "!This is not possible here"),
+        ("Exit Sub", "!This is not possible here"),
+        ("On Error GoTo 0", "!This is not possible here"),
+        ("Return", "!This is not possible here"),
+        ("? \"still\"; n", "still 42 \n"),
+    ] {
+        screen.0.clear();
+        let result = run(&mut machine, line, &mut screen);
+        let seen = result.map_or_else(|problem| format!("!{problem}"), |()| screen.0.clone());
+        assert_eq!(seen, printed, "{line}");
+    }
+
+    screen.0.clear();
+    assert_eq!(line(&finish(&mut machine, &mut screen)), 7);
+    assert_eq!(finish(&mut machine, &mut screen), Pause::Idle);
+    assert_eq!(screen.0, " 42  6  3 x\n");
+    assert!(machine.procedure().is_none());
 }
 
 /// A step over a call does not stop inside of it.

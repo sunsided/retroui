@@ -113,7 +113,7 @@ pub struct UnitScope {
 }
 
 /// The names of a procedure, and what is not finished yet.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Scope {
     /// Variables and constants.
     pub names: BTreeMap<String, Symbol>,

@@ -2,7 +2,7 @@
 
 use retroui_app::{Border, Layout, Reply, System, Ui, Vec2, vec2};
 use retroui_basic::{
-    Image, Machine, Moment, Outside, Pause, Value,
+    Fault, Image, Machine, Moment, Outside, Pause, Snippet, Value,
     object::{Event, Object, Property},
 };
 
@@ -111,6 +111,24 @@ impl Session {
     /// Draws the form and tells the machine what the user does.
     pub fn show(&mut self, ui: &mut Ui) {
         form::show(&mut self.machine, FORM, &mut self.texts, ui);
+    }
+
+    /// Draws the form as it is, without any reaction to the user.
+    pub fn show_still(&self, ui: &mut Ui) {
+        form::show_still(&self.machine, FORM, ui);
+    }
+
+    /// Carries out a line in a program that is paused, see [`Machine::execute`].
+    ///
+    /// # Errors
+    /// Any error that the line causes.
+    pub fn execute(&mut self, line: &Snippet, system: &mut System) -> Result<(), Fault> {
+        let mut desktop = Desktop {
+            system,
+            output: &mut self.output,
+        };
+
+        self.machine.execute(line, &mut desktop)
     }
 
     /// Keeps window and form at the same size. The last one that changes it decides. Returns the new

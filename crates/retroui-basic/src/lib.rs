@@ -50,7 +50,7 @@ pub mod project;
 mod syntax;
 mod value;
 
-pub use compiler::{Item, Source, compile};
+pub use compiler::{Debugger, Item, Snippet, Source, compile, compile_for_debugger};
 pub use fault::Fault;
 pub use image::Image;
 pub use machine::{Machine, Moment, NotStarted, Outside, Pause, Place, Question, Reply, Step};

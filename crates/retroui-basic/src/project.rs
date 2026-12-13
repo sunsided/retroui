@@ -29,8 +29,8 @@ mod write;
 pub use write::shown;
 
 use crate::{
-    Image, Problem, Value,
-    compiler::{Item, Source, compile},
+    Debugger, Image, Problem, Value,
+    compiler::{Item, Source, compile, compile_for_debugger},
     lexer::{self, Token, Word},
     object::{Class, Object, Property},
     parser::is_reserved,
@@ -90,6 +90,19 @@ impl Project {
     /// # Errors
     /// Describes the first problem.
     pub fn compile(&self) -> Result<Image, Problem> {
+        compile(&self.sources()?)
+    }
+
+    /// The same, with what a debugger needs.
+    ///
+    /// # Errors
+    /// Describes the first problem.
+    pub fn compile_for_debugger(&self) -> Result<(Image, Debugger), Problem> {
+        compile_for_debugger(&self.sources()?)
+    }
+
+    /// The units for the compiler. One of them has to be a form.
+    fn sources(&self) -> Result<Vec<Source<'_>>, Problem> {
         if self.units.iter().all(|unit| unit.items.is_empty()) {
             return Err(Problem {
                 unit: 0,
@@ -104,7 +117,7 @@ impl Project {
             items: &unit.items,
         });
 
-        compile(&sources.collect::<Vec<_>>())
+        Ok(sources.collect())
     }
 }
 

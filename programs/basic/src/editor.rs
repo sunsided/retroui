@@ -249,6 +249,31 @@ impl Editor {
         Some(removed)
     }
 
+    /// Adds or removes a breakpoint.
+    pub fn toggle_breakpoint(&mut self, place: Place) {
+        if !self.breakpoints.remove(&place) {
+            self.breakpoints.insert(place);
+        }
+    }
+
+    /// Changes the code of a form or module. Breakpoints stay at their statements.
+    pub fn set_code(&mut self, unit: usize, code: String) {
+        let old = std::mem::replace(&mut self.project.units[unit].code, code);
+        let new = &self.project.units[unit].code;
+        let breakpoints = std::mem::take(&mut self.breakpoints).into_iter();
+
+        self.breakpoints = breakpoints
+            .filter_map(|place| {
+                if place.unit as usize == unit {
+                    let line = moved(&old, new, place.line)?;
+                    Some(Place { line, ..place })
+                } else {
+                    Some(place)
+                }
+            })
+            .collect();
+    }
+
     /// Shows the procedure for an event of the selected object, which is added if there is none.
     pub fn open_handler(&mut self, event: Event) {
         let name = self.handler(event);
@@ -293,6 +318,28 @@ pub const fn without(index: usize, removed: usize) -> Option<usize> {
     } else {
         Some(index)
     }
+}
+
+/// The number of a line after a single change of the code, unless it is gone.
+fn moved(old: &str, new: &str, line: u32) -> Option<u32> {
+    let same = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b);
+    let same = same.count();
+    let breaks = |text: &[u8]| {
+        let parts = text.split(|byte| *byte == b'\n').count();
+        u32::try_from(parts - 1).unwrap_or(u32::MAX)
+    };
+
+    // The last line that begins in front of the change. A change at its very beginning moves it.
+    let start = old.as_bytes().get(..same)?;
+    let is_whole = start.last().is_none_or(|byte| *byte == b'\n');
+    let fixed = breaks(start) + u32::from(!is_whole);
+    if line <= fixed {
+        return Some(line);
+    }
+
+    let line = (line + breaks(new.as_bytes())).checked_sub(breaks(old.as_bytes()))?;
+
+    (line > fixed).then_some(line)
 }
 
 /// What the names of controls begin with.
@@ -383,6 +430,32 @@ mod tests {
         assert_eq!(editor.unit().code.lines().count(), 3);
         editor.open_handler(Event::Click);
         assert_eq!(editor.unit().code.lines().count(), 7);
+    }
+
+    /// Breakpoints move with their lines, and go away with them.
+    #[test]
+    fn breakpoints() {
+        let code = "a\nb\nc\nd";
+        for (new, lines) in [
+            ("a\nb\nc\nd", vec![1, 3]),
+            ("x\na\nb\nc\nd", vec![2, 4]),
+            ("a\nbb\nc\nd", vec![1, 3]),
+            ("a\nb\n\nc\nd", vec![1, 4]),
+            ("a\nb\ncc\nd", vec![1, 3]),
+            ("a\nb\nc\n\nd", vec![1, 3]),
+            ("a\nc\nd", vec![1, 2]),
+            ("a\nd", vec![1]),
+            ("", vec![]),
+        ] {
+            let mut editor = Editor::default();
+            editor.set_code(0, code.into());
+            for line in [1, 3] {
+                editor.toggle_breakpoint(Place { unit: 0, line });
+            }
+            editor.set_code(0, new.into());
+            let seen: Vec<_> = editor.breakpoints.iter().map(|place| place.line).collect();
+            assert_eq!(seen, lines, "{new:?}");
+        }
     }
 
     /// Whatever is made here is compiled and read again.

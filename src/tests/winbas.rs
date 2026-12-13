@@ -83,7 +83,10 @@ fn problems() {
         "Run-time error 11: Division by zero (Line 2)"
     ));
     press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS"));
+    assert!(exists(&harness, "Visual Basic - DEMO.BAS [break]"));
+    press(&mut harness, Modifiers::ALT, Key::R);
+    press(&mut harness, Modifiers::NONE, Key::E);
+    assert!(exists(&harness, "Form1.Code - Line 2"));
 
     press(&mut harness, Modifiers::ALT, Key::F);
     press(&mut harness, Modifiers::NONE, Key::K);
@@ -134,7 +137,7 @@ fn design() {
 
     let place = find(&harness, "Command1").center();
     click(&mut harness, place, 2);
-    assert!(exists(&harness, "Form1.Code"));
+    assert!(exists(&harness, "Form1.Code - Line 3"));
     harness.event(Event::Text("Form1.Caption = \"Well done\"".into()));
     harness.run_steps(3);
 
@@ -183,5 +186,42 @@ fn compiler_messages() {
     press(&mut harness, Modifiers::NONE, Key::F5);
     assert!(exists(&harness, "Expected: expression. (Line 3)"));
     press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert!(exists(&harness, "Form1.Code"));
+    assert!(exists(&harness, "Form1.Code - Line 3"));
+}
+
+/// Pauses at a breakpoint, shows and changes a variable, goes a step further and then on.
+#[test]
+fn debugging() {
+    let mut harness = open(COUNTER);
+    press(&mut harness, Modifiers::NONE, Key::F7);
+    assert!(exists(&harness, "Form1.Code - Line 1"));
+    for _ in 0..3 {
+        press(&mut harness, Modifiers::NONE, Key::ArrowDown);
+    }
+    press(&mut harness, Modifiers::NONE, Key::F9);
+    assert!(exists(&harness, "Form1.Code - Line 4 (Breakpoint)"));
+
+    press(&mut harness, Modifiers::ALT, Key::R);
+    press(&mut harness, Modifiers::NONE, Key::W);
+    harness.event(Event::Text("Count * 2".into()));
+    harness.run_steps(3);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    click_on(&mut harness, "More");
+    assert!(exists(&harness, "Visual Basic - DEMO.BAS [break]"));
+    assert!(exists(&harness, "*>   Count = Count + 1"));
+    assert!(exists(&harness, "Count * 2 = 0"));
+    press(&mut harness, Modifiers::NONE, Key::F8);
+    assert!(exists(&harness, "Count * 2 = 2"));
+    assert!(exists(&harness, "  >   Caption = \"Counted\" & Count"));
+
+    click_on(&mut harness, "Immediate");
+    harness.event(Event::Text("Count = 41: ? Count + 1".into()));
+    harness.run_steps(3);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert!(exists(&harness, "Count * 2 = 82"));
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
+    assert!(exists(&harness, "Counted41"));
 }

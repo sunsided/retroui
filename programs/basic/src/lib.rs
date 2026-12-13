@@ -28,10 +28,10 @@ use retroui_app::{
     shell::{self, NewProgram},
     vec2,
 };
-use retroui_basic::{Place, Problem, Project, object::Event};
+use retroui_basic::{Place, Problem, Project, Step, object::Event};
 
 use editor::{Editor, Wish, line_range};
-use run::Run;
+use run::{News, Run};
 use workshop::Workshop;
 
 /// The icon: a form and a pencil.
@@ -64,6 +64,18 @@ enum Action {
     Start,
     /// End the running program.
     End,
+    /// Pause it.
+    Break,
+    /// Run up to another statement.
+    Step(Step),
+    /// Add or remove a breakpoint at the current line.
+    ToggleBreakpoint,
+    /// Remove all breakpoints.
+    ClearBreakpoints,
+    /// Ask for an expression whose value is shown.
+    AddWatch,
+    /// Forget those expressions.
+    ClearWatches,
     /// Show the version.
     About,
 }
@@ -102,6 +114,8 @@ impl EditAction {
 enum Question {
     /// How to call the program file.
     Make,
+    /// Which value to show.
+    Watch,
     /// Nothing, it was a message.
     Message,
 }
@@ -117,6 +131,8 @@ pub struct Basic {
     workshop: Workshop,
     /// The running program.
     run: Option<Run>,
+    /// The expressions whose values are shown while it is paused.
+    watches: Vec<String>,
     /// The question that is open.
     question: Option<Question>,
     /// The call that makes a program file.
@@ -149,12 +165,7 @@ impl Basic {
             },
             Menu {
                 title: "&Run",
-                entries: vec![
-                    Entry::new("&Start", Action::Start)
-                        .shortcut("F5")
-                        .enabled(!is_running),
-                    Entry::new("&End", Action::End).enabled(is_running),
-                ],
+                entries: self.run_menu(),
             },
             Menu {
                 title: "&Window",
@@ -164,6 +175,38 @@ impl Basic {
                 title: "&Help",
                 entries: vec![Entry::new("&About Visual Basic...", Action::About)],
             },
+        ]
+    }
+
+    /// The entries that run and debug the program.
+    fn run_menu(&self) -> Vec<Entry<Action>> {
+        let run = self.run.as_ref();
+        let is_paused = run.is_some_and(Run::is_paused);
+        let can_start = run.is_none_or(Run::can_go_on);
+        let start = if run.is_some() { "&Continue" } else { "&Start" };
+
+        vec![
+            Entry::new(start, Action::Start)
+                .shortcut("F5")
+                .enabled(can_start),
+            Entry::new("&Break", Action::Break).enabled(run.is_some() && !is_paused),
+            Entry::new("&End", Action::End).enabled(run.is_some()),
+            Entry::separator(),
+            Entry::new("Step &Into", Action::Step(Step::Into))
+                .shortcut("F8")
+                .enabled(can_start),
+            Entry::new("Step &Over", Action::Step(Step::Over))
+                .shortcut("Shift+F8")
+                .enabled(can_start),
+            Entry::separator(),
+            Entry::new("&Toggle Breakpoint", Action::ToggleBreakpoint)
+                .shortcut("F9")
+                .enabled(run.is_none() || is_paused),
+            Entry::new("C&lear All Breakpoints", Action::ClearBreakpoints)
+                .enabled(!self.editor.breakpoints.is_empty()),
+            Entry::separator(),
+            Entry::new("Add &Watch...", Action::AddWatch),
+            Entry::new("Clea&r Watches", Action::ClearWatches).enabled(!self.watches.is_empty()),
         ]
     }
 
@@ -225,12 +268,20 @@ impl Basic {
             return Some(Action::File(document::Action::Save));
         }
         // All other keys belong to the running program.
-        if self.run.is_some() {
+        if self.run.as_ref().is_some_and(|run| !run.is_paused()) {
             return None;
         }
 
         if ui.pressed(Modifiers::NONE, Key::Function(5)) {
             Some(Action::Start)
+        } else if ui.pressed(Modifiers::NONE, Key::Function(8)) {
+            Some(Action::Step(Step::Into))
+        } else if ui.pressed(Modifiers::SHIFT, Key::Function(8)) {
+            Some(Action::Step(Step::Over))
+        } else if ui.pressed(Modifiers::NONE, Key::Function(9)) {
+            Some(Action::ToggleBreakpoint)
+        } else if self.run.is_some() {
+            None
         } else if ui.pressed(Modifiers::NONE, Key::Function(7)) {
             Some(Action::ViewCode)
         } else if ui.pressed(Modifiers::SHIFT, Key::Function(7)) {
@@ -271,8 +322,36 @@ impl Basic {
             }
             Action::Handler(event) => self.editor.open_handler(event),
             Action::Switch(window) => self.workshop.switch_to(window),
-            Action::Start => self.start(system),
-            Action::End => self.run = None,
+            Action::Start => self.start(None, system),
+            Action::Step(step) => self.start(Some(step), system),
+            Action::End => self.end(),
+            Action::Break => {
+                if let Some(run) = &mut self.run {
+                    run.interrupt();
+                }
+            }
+            Action::ToggleBreakpoint => {
+                let place = match &self.run {
+                    Some(run) => run.selected(),
+                    None => self.workshop.place(&self.editor),
+                };
+                if let Some(place) = place {
+                    self.editor.toggle_breakpoint(place);
+                    self.update_breakpoints();
+                }
+            }
+            Action::ClearBreakpoints => {
+                self.editor.breakpoints.clear();
+                self.update_breakpoints();
+            }
+            Action::AddWatch => {
+                self.question = Some(Question::Watch);
+                system.open(Prompt::new("Add Watch", "Expression:", ""));
+            }
+            Action::ClearWatches => {
+                self.watches.clear();
+                self.update_watches(system);
+            }
             Action::About => {
                 self.question = Some(Question::Message);
                 system.about(NAME);
@@ -307,14 +386,45 @@ impl Basic {
         self.tell(MessageBox::inform(NAME, &lines), system);
     }
 
-    /// Runs the program.
-    fn start(&mut self, system: &mut System) {
-        match self.editor.project.compile() {
-            Ok(image) => {
-                self.run = Run::start(image);
-                system.repaint_after(0.0);
-            }
+    /// Runs the program, or lets it go on. With a `step` it pauses again after that.
+    fn start(&mut self, step: Option<Step>, system: &mut System) {
+        system.repaint_after(0.0);
+        if let Some(run) = &mut self.run {
+            run.go_on(step);
+            return;
+        }
+
+        let Editor {
+            project,
+            breakpoints,
+            ..
+        } = &self.editor;
+        match Run::start(project, breakpoints, step.is_some()) {
+            Ok(run) => self.run = run,
             Err(problem) => self.show_problem(&problem, system),
+        }
+    }
+
+    /// Ends the running program at once. If it has failed, the user probably wants to change that line.
+    fn end(&mut self) {
+        let run = self.run.take();
+
+        if let Some(Place { unit, line }) = run.and_then(|run| run.failed()) {
+            self.point_to(unit as usize, line);
+        }
+    }
+
+    /// Tells the running program where to pause.
+    fn update_breakpoints(&mut self) {
+        if let Some(run) = &mut self.run {
+            run.set_breakpoints(&self.editor.breakpoints);
+        }
+    }
+
+    /// Shows the values of other expressions.
+    fn update_watches(&mut self, system: &mut System) {
+        if let Some(run) = &mut self.run {
+            run.watch(&self.watches, system);
         }
     }
 
@@ -357,14 +467,16 @@ impl Basic {
             return;
         }
 
-        let end = self.run.as_mut().and_then(|run| run.advance(system));
-        if let Some(end) = end {
-            self.run = None;
-            system.repaint_after(0.0);
-            if let Some((message, Place { unit, line })) = end.failure {
-                self.point_to(unit as usize, line);
-                self.tell(message, system);
+        let Some(run) = &mut self.run else {
+            return;
+        };
+        match run.advance(&self.watches, system) {
+            Some(News::Ended) => {
+                self.end();
+                system.repaint_after(0.0);
             }
+            Some(News::Failed(message)) => self.tell(message, system),
+            None => {}
         }
     }
 }
@@ -387,7 +499,11 @@ fn edit_menu(can_paste: bool) -> Vec<Entry<Action>> {
 
 impl Application for Basic {
     fn title(&self) -> String {
-        let state = if self.run.is_some() { " [run]" } else { "" };
+        let state = match &self.run {
+            None => "",
+            Some(run) if run.is_paused() => " [break]",
+            Some(_) => " [run]",
+        };
 
         self.document.title::<Editor>() + state
     }
@@ -412,7 +528,7 @@ impl Application for Basic {
 
         ui.fill(workspace, Color::FACE);
         match &mut self.run {
-            Some(run) => run.show(workspace, ui),
+            Some(run) => run.show(&self.editor.breakpoints, workspace, ui),
             None => self.workshop.show(&mut self.editor, workspace, ui),
         }
 
@@ -424,6 +540,14 @@ impl Application for Basic {
             Some(Question::Make) => {
                 if let Reply::Text { text, .. } = reply {
                     self.make(text, system);
+                }
+            }
+            Some(Question::Watch) => {
+                if let Reply::Text { text, .. } = reply
+                    && !text.trim().is_empty()
+                {
+                    self.watches.push(text.trim().into());
+                    self.update_watches(system);
                 }
             }
             Some(Question::Message) => {}

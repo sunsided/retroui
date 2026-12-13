@@ -2,6 +2,8 @@
 
 use retroui_app::{Edit, TextArea, Ui};
 
+use retroui_basic::Place;
+
 use crate::editor::Editor;
 
 /// A window with code.
@@ -24,7 +26,7 @@ impl Code {
         Self {
             unit,
             edit: None,
-            select: None,
+            select: Some([0, 0]),
             known: None,
             selection: [0, 0],
         }
@@ -36,7 +38,7 @@ impl Code {
             editor.select(self.unit, 0);
         }
 
-        let code = &mut editor.project.units[self.unit].code;
+        let code = &editor.project.units[self.unit].code;
         let (changed, selection) = ui.text_area(TextArea {
             id: u64::try_from(self.unit).unwrap_or(0),
             rect: ui.client(),
@@ -48,11 +50,21 @@ impl Code {
         });
 
         self.selection = selection;
-        if let Some(text) = changed {
-            *code = text;
+        if changed.is_some() || self.known.as_ref() != Some(code) {
+            let text = changed.unwrap_or_else(|| code.clone());
+            self.known = Some(text.clone());
+            editor.set_code(self.unit, text);
         }
-        if self.known.as_ref() != Some(code) {
-            self.known = Some(code.clone());
+    }
+
+    /// The line with the cursor.
+    pub fn place(&self, editor: &Editor) -> Place {
+        let before = editor.project.units[self.unit].code.chars();
+        let breaks = before.take(self.selection[0]).filter(|c| *c == '\n');
+
+        Place {
+            unit: u32::try_from(self.unit).unwrap_or(u32::MAX),
+            line: u32::try_from(breaks.count() + 1).unwrap_or(u32::MAX),
         }
     }
 }

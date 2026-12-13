@@ -45,6 +45,17 @@ pub struct Frame {
     failed: Option<usize>,
 }
 
+impl Frame {
+    /// The same, but it handles no errors, and neither do its callers.
+    pub const fn alone(self) -> Self {
+        Self {
+            is_event: true,
+            handling: Handling::None,
+            ..self
+        }
+    }
+}
+
 impl Machine {
     /// The procedure that is running.
     ///
@@ -317,7 +328,7 @@ impl Machine {
     }
 
     /// Forgets the current procedure and goes back to its caller.
-    fn leave(&mut self) {
+    pub(super) fn leave(&mut self) {
         let Some(frame) = self.frames.pop() else {
             return;
         };
