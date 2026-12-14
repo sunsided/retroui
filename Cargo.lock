@@ -1533,6 +1533,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "grouse"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2984,6 +2991,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "freecell",
+ "grouse",
  "jiff",
  "mahjong",
  "mastermind",
@@ -4548,6 +4556,14 @@ name = "winfree"
 version = "0.1.0"
 dependencies = [
  "freecell",
+ "retroui-app",
+]
+
+[[package]]
+name = "wingrous"
+version = "0.1.0"
+dependencies = [
+ "grouse",
  "retroui-app",
 ]
 
