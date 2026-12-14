@@ -110,6 +110,41 @@ the files from `target/modules`. To give the native version to someone, copy
 They are trusted more than other modules: their limits only catch mistakes, and "End Task" never
 closes them without asking.
 
+### Basic Workshop
+
+"Basic Workshop" in the group "Accessories" makes programs without Rust, also in the browser. Choose a
+control in the toolbox and draw it on the form, change its properties in the list, and double click it
+to write code for its main event; the menu "Code" has all others. F5 runs the program, and
+"Make Program..." turns it into a module. Natively that is saved in the folder `apps`, in the browser it
+is a download. A project is a single text file, see `retroui_basic::project`.
+
+F9 sets a breakpoint in the line of the cursor. While the program is paused there, by "Break", by `Stop`
+or by an error, F8 runs a single statement and Shift+F8 also steps over calls. "Add Watch..." shows the
+value of an expression at each pause, and the Immediate window carries out lines like `? Count` or
+`Count = 5` in the procedure that is paused. The code itself can only be changed after the end.
+
+A program can have several forms. The first one opens at the start, and `Form2.Show` shows another one,
+or `Form2.Show 1` as a dialog that has to be closed first. `Hide`, `Load` and `Unload` work as well, and
+the program ends with its last visible form.
+
+If a control gets the name of another one of its kind, confirmed with Enter, both are in a control array:
+the code finds them with `Label1(i)`, and can make more with `Load Label1(i)`.
+
+Such a module is a copy of `basrun.wasm` with the compiled program in a custom section, which it gets
+with `System::resource`. It has the same limits as any other loaded program.
+
+"Menu Design" in the menu "Window" gives a form its menus. Their captions and names are in the list of
+properties, and a caption of `-` is a line.
+
+Programs draw on forms and picture boxes with `Line`, `Circle`, `PSet` and `Print`. Everything stays until
+`Cls`, and too many figures are an error like too many lines in a list.
+
+`Open`, `Print #`, `Write #`, `Input #`, `Line Input #` and `Kill` use files of text. Each program has its
+own: `scores.txt` of `chess.wasm` is `chess.scores.txt` in the data folder, and `winbas.chess.scores.txt`
+while Basic Workshop runs the project `chess`. So a module that gets another name no longer finds them.
+
+The language is a subset of that of Visual Basic 1.0, see `crates/retroui-basic`.
+
 ### Calls
 
 Windows can call functions of each other. Both sides share a `Method`, which has a name and the types

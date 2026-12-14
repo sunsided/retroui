@@ -391,6 +391,14 @@ impl<T> Manager<T> {
         }
     }
 
+    /// Moves a window as if the user had done that. The size of the area must be known, see
+    /// [`Manager::set_area`].
+    pub fn move_to(&mut self, id: WindowId, corner: Pos2) {
+        if let Some(rect) = self.rect(id) {
+            self.place(id, Rect::from_min_size(corner, rect.size()));
+        }
+    }
+
     /// Brings a window to the front, and restores it if it is minimized.
     pub fn switch_to(&mut self, id: WindowId) {
         self.raise(id);

@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{ErrorKind, Write as _},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
 
@@ -64,20 +64,29 @@ pub fn read(name: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// Creates or replaces a file.
+pub fn write(name: &str, text: &str) -> Result<(), String> {
+    replace(&folder()?, name, text.as_bytes())
+}
+
+/// Creates or replaces a file in the folder of applications.
+pub fn save_application(name: &str, bytes: &[u8]) -> Result<(), String> {
+    replace(&application_folder()?, name, bytes)
+}
+
 /// Writes a file next to its destination and then moves it there, so that a crash or a full
 /// disk never leaves half a file behind.
-pub fn write(name: &str, text: &str) -> Result<(), String> {
+fn replace(folder: &Path, name: &str, contents: &[u8]) -> Result<(), String> {
     /// Keeps the temporary files of this process apart.
     static NEXT: AtomicU32 = AtomicU32::new(0);
 
-    let folder = folder()?;
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let temporary = folder.join(format!("{}-{number}.tmp", std::process::id()));
 
-    let result = fs::create_dir_all(&folder)
+    let result = fs::create_dir_all(folder)
         .and_then(|()| fs::File::create(&temporary))
         .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
+            file.write_all(contents)?;
             file.sync_all()
         })
         .and_then(|()| fs::rename(&temporary, folder.join(name)));

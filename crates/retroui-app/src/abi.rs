@@ -51,11 +51,54 @@ use crate::{
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 /// The oldest version that the desktop still understands. Since then, new kinds of messages were
 /// only added at the end.
 pub const OLDEST: u32 = 8;
+
+/// The name of a custom section with data that belongs to a module, see [`System::resource`]. Tools
+/// can add it to a finished module with [`attach`], so that the same code becomes many programs.
+pub const RESOURCE: &str = "retroui.resource";
+
+/// Adds data to a module, which must not have any yet.
+///
+/// ```
+/// use retroui_app::abi::attach;
+///
+/// let empty = b"\0asm\x01\0\0\0";
+/// let module = attach(empty, b"data");
+/// assert_eq!(&module[8..10], [0, 21]);
+/// assert_eq!(&module[10..], b"\x10retroui.resourcedata");
+/// ```
+#[must_use]
+pub fn attach(module: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut contents = Vec::new();
+    push_length(&mut contents, RESOURCE.len());
+    contents.extend(RESOURCE.as_bytes());
+    contents.extend(data);
+
+    // Custom sections have the number 0 and can be anywhere.
+    let mut module = module.to_vec();
+    module.push(0);
+    push_length(&mut module, contents.len());
+    module.extend(contents);
+
+    module
+}
+
+/// Adds a length as WebAssembly encodes it: seven bits per byte, the lowest first.
+fn push_length(bytes: &mut Vec<u8>, mut length: usize) {
+    loop {
+        let [low, ..] = length.to_le_bytes();
+        length >>= 7;
+        if length == 0 {
+            bytes.push(low);
+            return;
+        }
+        bytes.push(low | 0x80);
+    }
+}
 
 /// The number of the main program, which always starts first.
 pub const MAIN: u32 = 1;
@@ -145,6 +188,12 @@ pub enum Effect {
     Close,
     /// End a worker.
     Kill(Peer),
+    /// Open a program of the module in a window that does not block this one.
+    Launch(Window),
+    /// Remove the window of the program with this number without asking.
+    Dismiss(u32),
+    /// Bring the window of the program with this number to the front.
+    Raise(u32),
 }
 
 /// A new window.
@@ -167,6 +216,8 @@ pub struct Window {
 pub struct Programs {
     /// The programs by number.
     running: BTreeMap<u32, Box<dyn Application>>,
+    /// The numbers of programs by those for [`System::dismiss`].
+    windows: BTreeMap<u32, u32>,
     /// How many were started so far.
     started: u32,
     /// The window that has made this copy of the module, if it is a worker.
@@ -190,6 +241,7 @@ impl Programs {
             match call {
                 Call::Drop(id) => {
                     self.running.remove(&id);
+                    self.windows.retain(|_, program| *program != id);
                 }
                 Call::Start(parent) => {
                     self.parent = parent;
@@ -227,7 +279,10 @@ impl Programs {
 
         Outcome {
             title: program.title(),
-            effects: effects.into_iter().map(|e| self.convert(e)).collect(),
+            effects: effects
+                .into_iter()
+                .filter_map(|e| self.convert(e))
+                .collect(),
             closing,
         }
     }
@@ -236,10 +291,12 @@ impl Programs {
     fn start(&mut self, start: Start, host: &mut dyn Host) -> Vec<Effect> {
         let mut system = System::with_parent(host, self.parent.clone());
         let program = start(&mut system);
-        let mut effects = vec![Effect::Open(self.open(program))];
+        let window = self.open(program);
+        self.windows.insert(0, window.program);
+        let mut effects = vec![Effect::Open(window)];
 
         if self.parent.is_some() {
-            effects.extend(system.finish().into_iter().map(|e| self.convert(e)));
+            effects.extend(system.finish().into_iter().filter_map(|e| self.convert(e)));
         }
 
         effects
@@ -261,9 +318,9 @@ impl Programs {
         window
     }
 
-    /// Replaces dialogs by their numbers.
-    fn convert(&mut self, effect: system::Effect) -> Effect {
-        match effect {
+    /// Replaces windows by the numbers of their programs. Returns `None` if there is no such window.
+    fn convert(&mut self, effect: system::Effect) -> Option<Effect> {
+        Some(match effect {
             system::Effect::Open(dialog) => Effect::Open(self.open(dialog)),
             system::Effect::AskFile(query) => Effect::AskFile(query),
             system::Effect::Post { to, topic, data } => Effect::Post { to, topic, data },
@@ -284,7 +341,14 @@ impl Programs {
             system::Effect::Minimize => Effect::Minimize,
             system::Effect::Close => Effect::Close,
             system::Effect::Kill(worker) => Effect::Kill(worker),
-        }
+            system::Effect::Launch(number, program) => {
+                let window = self.open(program);
+                self.windows.insert(number, window.program);
+                Effect::Launch(window)
+            }
+            system::Effect::Dismiss(number) => Effect::Dismiss(*self.windows.get(&number)?),
+            system::Effect::Raise(number) => Effect::Raise(*self.windows.get(&number)?),
+        })
     }
 }
 
@@ -348,6 +412,21 @@ mod tests {
         handle(Call::Drop(1));
         assert_eq!(handle(Call::Close(1)).closing, None);
         assert_eq!(handle(Call::Close(2)).title, "Asking");
+    }
+
+    /// A window that is launched can be dismissed by its number, until it is gone.
+    #[test]
+    fn launched_windows() {
+        let mut programs = Programs::default();
+        let mut convert = |effect| programs.convert(effect);
+        let launch = system::Effect::Launch(5, Box::new(Asking));
+        assert!(matches!(convert(launch), Some(Effect::Launch(w)) if w.program == 1));
+        let dismissed = convert(system::Effect::Dismiss(5));
+        assert!(matches!(dismissed, Some(Effect::Dismiss(1))));
+        assert!(convert(system::Effect::Dismiss(6)).is_none());
+
+        programs.handle(Call::Drop(1), |_| Box::new(Asking), &mut Nobody);
+        assert!(programs.convert(system::Effect::Dismiss(5)).is_none());
     }
 
     /// Adds one, after asking another window to do the same.

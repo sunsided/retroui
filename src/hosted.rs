@@ -81,8 +81,8 @@ fn deliver(effects: Vec<Effect>, shell: &mut Shell) {
             Effect::Resize(client) => shell.send(Command::Resize(shell.window, client)),
             Effect::Minimize => shell.send(Command::Minimize(shell.window)),
             Effect::Close => shell.send(Command::Dismiss(shell.window)),
-            // Only modules have workers.
-            Effect::Kill(_) => {}
+            // Only modules have workers and several windows.
+            Effect::Kill(_) | Effect::Launch(..) | Effect::Dismiss(_) | Effect::Raise(_) => {}
         }
     }
 }

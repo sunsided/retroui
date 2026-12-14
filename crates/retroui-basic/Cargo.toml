@@ -1,0 +1,16 @@
+[package]
+name = "retroui-basic"
+description = "A subset of Visual Basic: compiles source text and runs it in a machine that can pause anywhere."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+
+[lints]
+workspace = true

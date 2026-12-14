@@ -1,6 +1,7 @@
 //! Drives the whole desktop without a window, through the same input and accessibility tree as
 //! a user.
 
+mod basic;
 mod dialogs;
 mod games;
 mod menus;
@@ -9,6 +10,7 @@ mod minesweeper;
 mod paintbrush;
 mod program_manager;
 mod solitaire;
+mod winbas;
 mod windows;
 
 use std::{

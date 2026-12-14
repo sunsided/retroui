@@ -5,7 +5,7 @@ mod message_box;
 mod prompt;
 
 pub use file_dialog::FileDialog;
-pub use message_box::MessageBox;
+pub use message_box::{Buttons, MessageBox};
 pub use prompt::Prompt;
 
 use crate::Image;

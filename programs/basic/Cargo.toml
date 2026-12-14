@@ -1,0 +1,18 @@
+[package]
+name = "basic"
+description = "Basic Workshop for the retroui desktop."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+basic-forms = { path = "../basic-forms" }
+retroui-app = { path = "../../crates/retroui-app" }
+retroui-basic = { path = "../../crates/retroui-basic" }
+
+[lints]
+workspace = true

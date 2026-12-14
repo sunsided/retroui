@@ -12,7 +12,9 @@ use eframe::egui::{Context, CursorIcon, Key, Modifiers, Sense, Ui};
 use program_manager::ProgramManager;
 use retroui_app::{
     CallError, CallId, Handled, Invocation, Message, Method, Peer, Response,
-    shell::{self, PAGE, Task},
+    abi::attach,
+    files::file_name,
+    shell::{self, NewProgram, PAGE, Task},
 };
 use retroui_wm::{Window, WindowId};
 
@@ -166,11 +168,39 @@ impl Desktop {
                 file: file.into(),
                 origin: Origin::Bundle,
                 bytes,
+                made: None,
             });
         });
 
         // Natively it is there already.
         self.launch_arrivals();
+    }
+
+    /// Makes a program, and starts it as soon as its other part was loaded. From then on it is like
+    /// any other module that the user has got from somewhere.
+    fn make(&mut self, program: NewProgram, caller: CallId) -> Handled {
+        let Some(file) = file_name(&program.name, "wasm") else {
+            return refuse("This name is not possible.");
+        };
+        if programs::is_bundled(&file) {
+            return refuse("A program of the desktop has this name.");
+        }
+
+        let (inbox, ctx) = (self.inbox.clone(), self.ctx.clone());
+        bundle::load(programs::RUNTIME, move |bytes| {
+            inbox.borrow_mut().push(Arrival {
+                file,
+                origin: Origin::User,
+                bytes,
+                made: Some((caller, program.resource)),
+            });
+            ctx.request_repaint();
+        });
+
+        // Natively it is there already.
+        self.launch_arrivals();
+
+        Handled::Later
     }
 
     /// Starts all modules that have arrived.
@@ -179,14 +209,27 @@ impl Desktop {
             file,
             origin,
             bytes,
+            made,
         } in self.inbox.take()
         {
-            let callers = match origin {
-                Origin::Bundle => self.loading.remove(&*file),
-                Origin::User => None,
+            let mut callers = match origin {
+                Origin::Bundle => self.loading.remove(&*file).unwrap_or_default(),
+                Origin::User => Vec::new(),
             };
+            let mut bytes = bytes;
+            if let Some((caller, resource)) = made {
+                bytes = match bytes.and_then(|runtime| keep(&file, &runtime, &resource)) {
+                    Err(problem) => {
+                        // Whoever wants the program tells the user.
+                        self.answer(caller, Handled::Refused(problem));
+                        continue;
+                    }
+                    module => module,
+                };
+                callers.push(caller);
+            }
 
-            self.launch_module(&file, origin, bytes, callers.into_iter().flatten());
+            self.launch_module(&file, origin, bytes, callers);
         }
     }
 
@@ -446,6 +489,7 @@ impl Desktop {
                 shell.send(Command::Exit);
                 shell::EXIT.answer(&())
             }
+            Manage::Make(make) => self.make(make, call.id),
         }
     }
 
@@ -793,6 +837,16 @@ struct Arrival {
     origin: Origin,
     /// The contents, or why there are none.
     bytes: Result<Vec<u8>, String>,
+    /// Who makes a program out of it, and what is to be added.
+    made: Option<(CallId, Vec<u8>)>,
+}
+
+/// Adds data to a module and keeps the result, which is returned.
+fn keep(file: &str, module: &[u8], resource: &[u8]) -> Result<Vec<u8>, String> {
+    let module = attach(module, resource);
+    storage::save_application(file, &module, loader::has_resource)?;
+
+    Ok(module)
 }
 
 /// Where modules arrive. Browsers read files in the background.
@@ -804,6 +858,7 @@ fn read_dropped(ui: &Ui, inbox: &Inbox) {
         file,
         origin: Origin::User,
         bytes,
+        made: None,
     };
 
     for file in ui.input(|input| input.raw.dropped_files.clone()) {
@@ -1153,6 +1208,43 @@ mod tests {
         assert_eq!(fixture.count("Calculator"), 1);
         fixture.call_as(progman, service::DESKTOP, shell::EXIT, &());
         assert!(fixture.desktop.ending.is_some());
+    }
+
+    /// Programs of the desktop can make new ones, which never take the place of any other.
+    #[test]
+    fn programs_are_made() {
+        let mut fixture = Fixture::new();
+        storage::install("mine.wasm", crate::bundle::TASK_LIST);
+        let program = |name: &str| NewProgram {
+            name: name.into(),
+            resource: b"nonsense".into(),
+        };
+
+        // The runtime says that the program is damaged, but it is one.
+        for _ in 0..2 {
+            fixture.call(service::DESKTOP, shell::MAKE, &program("New"));
+            fixture.step(Vec::new());
+            let made = fixture.responses()[0].result(shell::MAKE).unwrap();
+            assert_eq!(made.module.as_deref(), Some("New"));
+        }
+        assert_eq!(fixture.count("Basic Runtime"), 2);
+        let saved = storage::read_application("New.wasm").unwrap();
+        assert!(loader::has_resource(&saved));
+
+        for name in ["mine", "SOL", "winbas.wasm", "basrun", "progman", "a/b", ""] {
+            fixture.call(service::DESKTOP, shell::MAKE, &program(name));
+            fixture.step(Vec::new());
+            let refused = fixture.responses()[0].result(shell::MAKE);
+            assert!(matches!(refused, Err(CallError::Refused(_))), "{name}");
+        }
+        assert_eq!(storage::applications(), ["mine.wasm", "New.wasm"]);
+        let mine = storage::read_application("mine.wasm").unwrap();
+        assert_eq!(mine, crate::bundle::TASK_LIST);
+
+        fixture.call_as(Some("winbas"), service::DESKTOP, shell::MAKE, &program("x"));
+        let refused = fixture.responses()[0].result(shell::MAKE);
+        assert!(matches!(refused, Err(CallError::Refused(_))));
+        assert!(storage::read_application("x.wasm").is_err());
     }
 
     /// A trusted window gets the list of the others, and again as soon as that changes. It can close

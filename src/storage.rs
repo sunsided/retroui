@@ -80,6 +80,25 @@ pub fn read_application(name: &str) -> Result<Vec<u8>, String> {
     backend::read_application(name)
 }
 
+/// Keeps a module that was just made: in the folder of applications, or as a download if there is
+/// none. An older one with the same name is replaced if it `may_be_replaced`.
+///
+/// # Errors
+/// Describes the problem if it cannot be written, or would replace anything else.
+pub fn save_application(
+    name: &str,
+    bytes: &[u8],
+    may_be_replaced: impl Fn(&[u8]) -> bool,
+) -> Result<(), String> {
+    if applications().iter().any(|known| known == name)
+        && !read_application(name).is_ok_and(|old| may_be_replaced(&old))
+    {
+        return Err("There is another program with this name.".into());
+    }
+
+    backend::save_application(name, bytes)
+}
+
 #[cfg(test)]
 pub use backend::install;
 

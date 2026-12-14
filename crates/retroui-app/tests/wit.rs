@@ -20,7 +20,7 @@ use retroui_app::{
     abi::{Call, Effect, Outcome, Window},
     pos2,
     request::{self, Answer, Entry, Menu, Operation, Request},
-    shell::{self, Program, Task},
+    shell::{self, NewProgram, Program, Task},
     vec2,
 };
 use retroui_wm::Grip;
@@ -355,17 +355,16 @@ fn components() -> Vec<Request<'static>> {
         area.cursor = cursor;
         Request::Area(area)
     };
-    let editing = |edit| {
-        Request::TextArea(TextArea {
-            id: 1,
-            rect: rect(),
-            text: "a\nb",
-            wrap: true,
-            replaced: false,
-            edit: Some(edit),
-            select: Some([1, 200]),
-        })
+    let area_with = |edit| TextArea {
+        id: 1,
+        rect: rect(),
+        text: "a\nb",
+        wrap: true,
+        replaced: false,
+        edit,
+        select: Some([1, 200]),
     };
+    let editing = |edit| Request::TextArea(area_with(Some(edit)));
     let entry = Entry {
         label: "E&xit",
         shortcut: "",
@@ -373,6 +372,7 @@ fn components() -> Vec<Request<'static>> {
         checked: false,
     };
     let mut requests = vec![
+        Request::SharedTextArea(area_with(None)),
         sensing(Sense::Nothing, Cursor::Arrow),
         sensing(Sense::Click, Cursor::Crosshair),
         sensing(Sense::ClickAndDrag, Cursor::Arrow),
@@ -504,6 +504,7 @@ fn services() -> Vec<Request<'static>> {
             text: "b",
         },
         Request::RemoveFile("a.txt"),
+        Request::Resource,
     ];
     requests.extend(Key::NAMED.map(Request::Held));
 
@@ -584,6 +585,8 @@ fn answers() -> Vec<Answer> {
         Answer::File(Err("damaged".into())),
         Answer::Written(Ok(())),
         Answer::Written(Err("full".into())),
+        Answer::Resource(Some(vec![1, 200])),
+        Answer::Resource(None),
     ]
 }
 
@@ -647,20 +650,25 @@ fn calls() -> Vec<Call> {
     ]
 }
 
+/// A window with everything.
+fn window() -> Window {
+    Window {
+        program: 1,
+        title: "Chess".into(),
+        icon: Image::new("0F\n.."),
+        layout: Layout {
+            border: Border::Sizable,
+            client: vec2(3.0, 4.0),
+            min_client: vec2(1.0, 2.0),
+        },
+        service: Some("chess".into()),
+    }
+}
+
 /// What a module wants.
 fn effects() -> Vec<Effect> {
     vec![
-        Effect::Open(Window {
-            program: 1,
-            title: "Chess".into(),
-            icon: Image::new("0F\n.."),
-            layout: Layout {
-                border: Border::Sizable,
-                client: vec2(3.0, 4.0),
-                min_client: vec2(1.0, 2.0),
-            },
-            service: Some("chess".into()),
-        }),
+        Effect::Open(window()),
         Effect::AskFile(FileQuery {
             extension: "txt".into(),
             save_as: Some("a".into()),
@@ -685,6 +693,9 @@ fn effects() -> Vec<Effect> {
         Effect::Minimize,
         Effect::Close,
         Effect::Kill(peer()),
+        Effect::Launch(window()),
+        Effect::Dismiss(300),
+        Effect::Raise(300),
     ]
 }
 
@@ -710,6 +721,11 @@ fn check_methods(reader: &mut Reader) {
     reader.check_method(shell::CASCADE, &(), &());
     reader.check_method(shell::TILE, &(), &());
     reader.check_method(shell::EXIT, &(), &());
+    let make = NewProgram {
+        name: "Chess".into(),
+        resource: vec![1, 200],
+    };
+    reader.check_method(shell::MAKE, &make, &peer());
 }
 
 /// The description and the types in Rust have the same contents, in both directions.

@@ -37,10 +37,12 @@ dirs = "7"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Element", "HtmlCanvasElement", "MessageEvent", "RequestCache", "RequestInit", "Response", "Storage", "Url", "Window", "Worker"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "MessageEvent", "RequestCache", "RequestInit", "Response", "Storage", "Url", "Window", "Worker"] }
 
 [dev-dependencies]
 # The programs are modules, see build.rs. Tests look into them.
+basic = { path = "programs/basic" }
+basic-forms = { path = "programs/basic-forms" }
 calculator = { path = "programs/calculator" }
 clock = { path = "programs/clock" }
 dungeon = { path = "programs/dungeon" }
@@ -60,6 +62,7 @@ solitaire = { path = "programs/solitaire" }
 task-list = { path = "programs/task-list" }
 tiles = { path = "programs/tiles" }
 walls = { path = "programs/walls" }
+retroui-basic = { path = "crates/retroui-basic" }
 serde = "1"
 wat = "1"
 egui_kittest = { version = "0.38", features = ["eframe"] }

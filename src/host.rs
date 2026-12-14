@@ -7,13 +7,13 @@
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use eframe::egui::{
-    self, Color32, ColorImage, CursorIcon, FontId, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle,
-    TextureOptions, UiBuilder, Vec2, WidgetInfo, accesskit, pos2,
+    self, Color32, ColorImage, CursorIcon, FontId, Id, Mesh, Pos2, Rect, Shape, Stroke,
+    TextureHandle, TextureOptions, UiBuilder, Vec2, WidgetInfo, accesskit, pos2,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use retroui_app::{
     Area, Border, Color, Cursor, Drag, Event, Frame, Host, Interaction, Key, LocalTime, Modifiers,
-    Pointer, Role, Sense, TEXT_HEIGHT, View,
+    Pointer, Role, Sense, TEXT_HEIGHT, TextArea, View,
     request::{self, Answer, Operation, Request},
 };
 
@@ -196,8 +196,8 @@ impl Host for EguiHost {
                 let version = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
                 Answer::Text(Some(version.into()))
             }
-            // Only modules have workers, and the loader takes care of them.
-            Request::Fork => Answer::Done,
+            // Only modules have these, and the loader takes care of them.
+            Request::Fork | Request::Resource => Answer::Done,
             Request::ReserveCall => Answer::Call(self.calls.reserve()),
             Request::Find(name) => Answer::Peers(
                 self.services
@@ -307,6 +307,18 @@ impl Window {
         (layer == Some(self.ui.layer_id())).then(|| position - self.origin())
     }
 
+    /// Shows a text editor with one of the functions of [`editor`].
+    fn edit<'a>(
+        &mut self,
+        area: TextArea<'a>,
+        show: impl FnOnce(&mut egui::Ui, Id, Rect, bool, TextArea<'a>) -> (Option<String>, [usize; 2]),
+    ) -> Answer {
+        let (id, rect) = (self.id(area.id), self.place(area.rect));
+        let (text, selection) = show(&mut self.ui, id, rect, self.active, area);
+
+        Answer::TextArea { text, selection }
+    }
+
     /// Carries out the requests that need a window.
     fn call(&mut self, request: Request<'_>) -> Answer {
         match request {
@@ -338,11 +350,8 @@ impl Window {
                 let response = controls::text_field(&mut self.ui, id, rect, &mut text, self.active);
                 Answer::Text(response.changed().then_some(text))
             }
-            Request::TextArea(area) => {
-                let (id, rect) = (self.id(area.id), self.place(area.rect));
-                let (text, selection) = editor::show(&mut self.ui, id, rect, self.active, area);
-                Answer::TextArea { text, selection }
-            }
+            Request::TextArea(area) => self.edit(area, editor::show),
+            Request::SharedTextArea(area) => self.edit(area, editor::show_shared),
             Request::ListBox {
                 id,
                 rect,

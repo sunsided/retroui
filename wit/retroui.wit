@@ -1,4 +1,4 @@
-/// What programs and the desktop say to each other, in version 8 of the interface.
+/// What programs and the desktop say to each other, in version 9 of the interface.
 ///
 /// This describes the types, so that programs can be written in other languages than Rust. Modules
 /// are no components: they have the exports and imports that are described in
@@ -300,6 +300,12 @@ interface program {
     close,
     /// End a worker.
     kill(peer),
+    /// Open a window that does not block this one. There can be 32 at a time.
+    launch(new-window),
+    /// Close the window of another program of this module without asking.
+    dismiss(program-id),
+    /// Bring the window of another program of this module to the front.
+    raise(program-id),
   }
 
   /// A new window.
@@ -428,6 +434,10 @@ interface host {
     write-file(written-file),
     /// Delete a file: `written`.
     remove-file(string),
+    /// Get the contents of the custom section `retroui.resource` of the module: `resource`.
+    %resource,
+    /// The same as `text-area`, but for a window with other controls: `text-area`.
+    shared-text-area(text-area),
   }
 
   /// The answers.
@@ -458,6 +468,8 @@ interface host {
     file(result<option<string>, string>),
     /// Nothing, or the problem.
     written(result<_, string>),
+    /// The contents of the section, if there is one.
+    %resource(option<list<u8>>),
   }
 
   /// A line.
@@ -711,6 +723,14 @@ interface shell {
     owner: option<peer>,
   }
 
+  /// A program to be made.
+  record new-program {
+    /// Becomes the name of the file.
+    name: string,
+    /// What the new module gets with the request `resource`.
+    %resource: list<u8>,
+  }
+
   /// At most 32 programs, beginning with the one that has this number. None if there are no more.
   programs: func(first: u32) -> list<program>;
 
@@ -734,4 +754,7 @@ interface shell {
 
   /// Ends the session.
   exit: func();
+
+  /// Makes a program file out of `basrun.wasm`, starts it and returns its window.
+  make: func(program: new-program) -> peer;
 }
