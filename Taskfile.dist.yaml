@@ -48,6 +48,53 @@ tasks:
     cmds:
       - cargo test --workspace {{.CLI_ARGS}}
 
+  test:prop:
+    desc: Run the property tests with many more cases (CASES=10000)
+    env:
+      PROPTEST_CASES: '{{.CASES | default "10000"}}'
+    cmds:
+      - cargo test --package retroui-basic --package retroui-app --lib
+
+  fuzz:
+    desc: Run random programs in the machine of Basic Workshop (SECONDS=60)
+    dir: fuzz
+    preconditions: &fuzz-preconditions
+      - sh: command -v cargo-fuzz
+        msg: "cargo-fuzz not found: run cargo install cargo-fuzz --locked"
+      - sh: rustup toolchain list | grep -q nightly
+        msg: "nightly Rust missing: run rustup toolchain install nightly"
+    cmds:
+      - mkdir -p corpus/program
+      # New inputs go to the first folder, the second one is a part of the repository.
+      - >-
+        cargo +nightly fuzz run program corpus/program seeds/program --
+        -dict=basic.dict -max_len=4096 -timeout=10
+        -max_total_time={{.SECONDS | default "60"}} {{.CLI_ARGS}}
+
+  fuzz:check:
+    desc: Format check and clippy for the fuzz targets, which are a workspace of their own
+    dir: fuzz
+    preconditions: *fuzz-preconditions
+    cmds:
+      - cargo fmt --check
+      - cargo +nightly clippy -- -D warnings
+
+  kani:
+    desc: Prove properties of small functions for all inputs (about a minute)
+    preconditions:
+      - sh: command -v cargo-kani
+        msg: "Kani not found: run cargo install --locked kani-verifier && cargo kani setup"
+    cmds:
+      - cargo kani --package retroui-basic --package retroui-app --output-format terse
+
+  mutants:
+    desc: Find changes of the language crate that no test notices (JOBS=4, may take an hour)
+    preconditions:
+      - sh: command -v cargo-mutants
+        msg: "cargo-mutants not found: run cargo install cargo-mutants --locked"
+    cmds:
+      - cargo mutants --package retroui-basic --output target --jobs {{.JOBS | default "4"}} {{.CLI_ARGS}}
+
   fmt:
     desc: Format the sources
     cmds:

@@ -19,9 +19,13 @@ All programs are WebAssembly modules, so you also need that target for the nativ
 
 The commands behind these [tasks](https://taskfile.dev) are in `Taskfile.dist.yaml`.
 
+The language of Basic Workshop has more checks, each with a tool of its own: `task test:prop` runs its
+property tests with many cases, `task fuzz` runs random programs, `task kani` proves properties of small
+functions, and `task mutants` looks for changes that no test notices.
+
 It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind, Solitaire,
-Dungeon, Tiles, Mouse, Walls, FreeCell, Snake, Pipes, Mahjong and
-Pinball.
+Dungeon, Tiles, Mouse, Walls, FreeCell, Snake, Pipes, Mahjong,
+Pinball and Basic Workshop.
 
 In Program Manager you can drag icons to any place in their group, where they stay also after a
 restart. "Arrange Icons" in the menu "Window" lines up the active group again.
