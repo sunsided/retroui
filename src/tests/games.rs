@@ -9,6 +9,7 @@ use dungeon::Dungeon;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use freecell::{FreeCell, Places};
+use grouse::Grouse;
 use mahjong::Mahjong;
 use mastermind::Mastermind;
 use mouse::Mouse;
@@ -20,7 +21,7 @@ use tiles::Tiles;
 use uiiai::Uiiai;
 use walls::Walls;
 
-use crate::{app::App, hosted::Hosted, sound, tests};
+use crate::{app::App, hosted::Hosted, sound, storage, tests};
 
 /// The centres of all cells the player can choose from.
 fn possible(harness: &Harness<Hosted<Reversi>>) -> Vec<Pos2> {
@@ -606,4 +607,60 @@ fn closing_stops_the_song() {
     tests::press(&mut harness, Modifiers::CTRL, Key::F4);
     assert!(!tests::exists(&harness, "Spinning cat"));
     assert_eq!(sound::played(), [0]);
+}
+
+/// The first click only begins. Then every press shoots, and the right button reloads.
+#[test]
+fn grouse_is_hunted() {
+    let mut harness = tests::program(Grouse::new(1));
+    let field = tests::find(&harness, "Moor");
+    harness.run_steps(120);
+    assert_eq!(harness.state().seconds_left(), 90);
+
+    tests::click(&mut harness, field.center(), 1);
+    assert_eq!((harness.state().score(), harness.state().shells()), (0, 8));
+    assert_eq!(sound::played().len(), 1);
+
+    // The button counts as soon as it goes down.
+    while harness.state().score() == 0 {
+        let Some(bird) = harness.state().target() else {
+            harness.run_steps(1);
+            continue;
+        };
+        let place = field.min + vec2(bird.x, bird.y);
+        tests::button(&mut harness, place, true);
+        tests::button(&mut harness, place, false);
+        assert!(harness.state().seconds_left() > 60, "no bird was hit");
+        if harness.state().shells() == 0 {
+            tests::press(&mut harness, Modifiers::NONE, Key::Space);
+        }
+    }
+    tests::press(&mut harness, Modifiers::NONE, Key::Space);
+    assert_eq!(harness.state().shells(), 8);
+
+    // An empty gun does nothing until it is filled.
+    for left in [7, 6, 5, 4, 3, 2, 1, 0, 0] {
+        tests::button(&mut harness, field.center(), true);
+        tests::button(&mut harness, field.center(), false);
+        assert_eq!(harness.state().shells(), left);
+    }
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: field.center(),
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.run_steps(1);
+    }
+    assert_eq!(harness.state().shells(), 8);
+
+    // The time runs out once, and the result is kept.
+    while harness.state().seconds_left() > 0 {
+        harness.run_steps(30);
+    }
+    harness.run_steps(5);
+    let score = harness.state().score();
+    let best = storage::read("wingrous.ini").unwrap();
+    assert_eq!(best, Some(format!("best={score}\n")));
 }
