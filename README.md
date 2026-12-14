@@ -25,7 +25,7 @@ property tests with many cases, `task fuzz` runs random programs, `task kani` pr
 functions, and `task mutants` looks for changes that no test notices.
 
 It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind, Solitaire,
-Dungeon, Tiles, Mouse, Walls, FreeCell, Snake, Pipes, Mahjong,
+Dungeon, Tiles, Mouse, Walls, FreeCell, Snake, Snail, Pipes, Mahjong,
 Pinball, Basic Workshop and uiiai, a cat that spins and sings.
 
 In Program Manager you can drag icons to any place in their group, where they stay also after a
