@@ -6,11 +6,18 @@ use crate::{Fault, Machine, Moment, Outside, Pause, Source, compile};
 
 /// Files in memory, and what was printed.
 #[derive(Default)]
-struct Disk {
+pub struct Disk {
     /// The files by their names.
     files: BTreeMap<String, String>,
     /// What was printed.
     printed: String,
+}
+
+impl Disk {
+    /// What was printed.
+    pub fn printed(&self) -> &str {
+        &self.printed
+    }
 }
 
 impl Outside for Disk {
@@ -44,7 +51,7 @@ impl Outside for Disk {
 }
 
 /// Runs the code of a procedure up to its end.
-fn run(disk: &mut Disk, code: &str) -> Machine {
+pub fn run(disk: &mut Disk, code: &str) -> Machine {
     let text = format!("Sub Main ()\n{code}\nEnd Sub");
     let source = Source {
         text: &text,

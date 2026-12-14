@@ -3,6 +3,7 @@
 mod drawing;
 mod files;
 mod forms;
+mod properties;
 
 use std::collections::BTreeSet;
 
