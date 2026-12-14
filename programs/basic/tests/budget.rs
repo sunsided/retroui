@@ -44,6 +44,12 @@ impl Outside for Disk {
         Ok(self.files.get(name).cloned())
     }
 
+    fn remove_file(&mut self, name: &str) -> Result<(), Fault> {
+        self.files.remove(name);
+
+        Ok(())
+    }
+
     fn write_file(&mut self, name: &str, text: &str) -> Result<(), Fault> {
         if self.is_full {
             return Err(Fault::DEVICE);
@@ -342,4 +348,39 @@ fn damaged_files() {
         assert_eq!(budget.summary().0, "Entries: 0");
         assert_eq!(budget.disk.files["budget.txt"], text);
     }
+}
+
+/// A budget that is too large to be saved leaves the file as it was, also after the end.
+#[test]
+fn full_files() {
+    let mut text = String::from("\"Household Budget 1\",2000\n");
+    let line = format!("\"1992-01-05\",2,\"{}\",-1\n", "x".repeat(1000));
+    // Files have at most 256 KiB.
+    while text.len() + line.len() < 256 << 10 {
+        text += &line;
+    }
+    let files = [("budget.txt".to_string(), text.clone())];
+    let mut budget = Budget::new(Disk {
+        files: files.into(),
+        is_full: false,
+    });
+    assert_eq!(budget.run(), Pause::Idle);
+    budget.press("AddButton");
+    budget.fill("1992-02-01", &"y".repeat(1000), "1");
+    assert_eq!(budget.run(), Pause::Idle);
+
+    // It fails as often as anyone tries, until there is room again.
+    for _ in 0..2 {
+        budget.click("SaveItem");
+        let message = "The budget cannot be saved: Out of memory.";
+        assert_eq!(budget.question(), message);
+        budget.answer(1);
+        assert_eq!(budget.disk.files["budget.txt"], text);
+    }
+    budget.click("RemoveButton");
+    budget.question();
+    budget.answer(YES);
+    budget.press("SaveItem");
+    assert_eq!(budget.disk.files.len(), 1);
+    assert_eq!(budget.disk.files["budget.txt"], text);
 }

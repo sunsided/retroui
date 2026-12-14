@@ -665,6 +665,8 @@ Option Explicit
 
 Global Const CATEGORIES = 6
 Global Const FILE_NAME = "budget.txt"
+' Only there while the budget is saved.
+Const TRIAL_NAME = "budget.tmp"
 ' The first line of the file. Others are no budgets.
 Const MARK = "Household Budget 1"
 
@@ -786,25 +788,34 @@ Function Compare (One As String, Other As String) As Integer
   If One > Other Then Compare = 1
 End Function
 
-' Writes the file. Returns whether that was possible.
+' Writes the file. Returns whether that was possible. A file that cannot be finished would replace the
+' old one by a part, so another one shows first whether there is enough room.
 Function SaveLedger () As Integer
-  Dim File As Integer, i As Integer
   On Error GoTo Failed
-  File = FreeFile
-  Open FILE_NAME For Output As #File
-  Write #File, MARK, SpendingLimit
-  For i = 1 To EntryCount
-    Write #File, Entries(i).Day, Entries(i).Category, Entries(i).Note, Entries(i).Amount
-  Next
-  Close #File
+  WriteLedger TRIAL_NAME
+  WriteLedger FILE_NAME
+  Kill TRIAL_NAME
   IsChanged = False
   SaveLedger = True
   Exit Function
 
 Failed:
   MsgBox "The budget cannot be saved: " & Error$ & ".", 48, "Household Budget"
+  ' Another try needs the file again.
+  Close
   Exit Function
 End Function
+
+Sub WriteLedger (FileName As String)
+  Dim File As Integer, i As Integer
+  File = FreeFile
+  Open FileName For Output As #File
+  Write #File, MARK, SpendingLimit
+  For i = 1 To EntryCount
+    Write #File, Entries(i).Day, Entries(i).Category, Entries(i).Note, Entries(i).Amount
+  Next
+  Close #File
+End Sub
 
 ' Reads the file. Returns False if there is none.
 Function LoadLedger () As Integer
