@@ -9,6 +9,9 @@ use retroui_basic::{
     project::{MAX_ITEMS, Unit, is_name, is_unique},
 };
 
+/// A calculator that shows how to use buttons, menus and dialogs.
+const EXAMPLE: &str = include_str!("../assets/calculator.bas");
+
 /// The form or module, and the object on it, that all windows are about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -45,6 +48,8 @@ pub struct Editor {
     saved: String,
     /// Set when there is another project, so that the windows have to start over.
     pub is_replaced: bool,
+    /// Whether the next new project is the example instead of an empty one.
+    pub wants_example: bool,
 }
 
 impl Default for Editor {
@@ -61,6 +66,7 @@ impl Default for Editor {
             breakpoints: BTreeSet::new(),
             wish: None,
             is_replaced: true,
+            wants_example: false,
         }
     }
 }
@@ -92,7 +98,12 @@ impl Content for Editor {
     }
 
     fn clear(&mut self) {
+        let wants_example = self.wants_example;
         *self = Self::default();
+
+        if wants_example {
+            self.decode(EXAMPLE).expect("the example is valid");
+        }
     }
 
     fn is_changed(&self) -> bool {
@@ -614,6 +625,25 @@ mod tests {
         let code = &editor.unit().code;
         assert!(code.contains("Sub Form_KeyDown (KeyCode As Integer, Shift As Integer)"));
         assert!(Project::parse(&editor.encode()).unwrap().compile().is_ok());
+    }
+
+    /// The example is a new project without changes that compiles, and it is written like any other.
+    #[test]
+    fn example() {
+        let mut editor = Editor {
+            wants_example: true,
+            ..Editor::default()
+        };
+        editor.clear();
+        editor.mark_saved();
+        assert!(!editor.is_changed());
+        assert_eq!(editor.encode(), EXAMPLE);
+        if let Err(problem) = editor.project.compile() {
+            panic!("{problem}");
+        }
+
+        editor.clear();
+        assert_ne!(editor.encode(), EXAMPLE);
     }
 
     /// A frame takes its controls with it, and the numbers of others stay right.
