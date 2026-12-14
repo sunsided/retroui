@@ -538,3 +538,27 @@ mod tests {
         assert!(matches!(&started.effects[..], [Effect::Open(_)]));
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// A length can be read again as WebAssembly defines it, and takes five bytes at most.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn lengths_can_be_read() {
+        // Modules have addresses of 32 bits.
+        let length: u32 = kani::any();
+        let mut bytes = Vec::new();
+        push_length(&mut bytes, length as usize);
+
+        assert!((1..=5).contains(&bytes.len()));
+        let mut read = 0_u64;
+        for (index, byte) in bytes.iter().enumerate() {
+            read |= u64::from(byte & 0x7F) << (7 * index);
+            // Only the last byte has no mark.
+            assert!((byte & 0x80 == 0) == (index + 1 == bytes.len()));
+        }
+        assert!(read == length.into());
+    }
+}

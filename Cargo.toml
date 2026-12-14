@@ -73,6 +73,8 @@ workspace = true
 [workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
+# Proofs are only there for `cargo kani`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

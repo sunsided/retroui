@@ -69,7 +69,11 @@ impl Project {
     /// Describes the first thing that is wrong with the descriptions. Nobody looks into the code yet.
     pub fn parse(text: &str) -> Result<Self, Problem> {
         let mut reader = Reader {
-            lines: text.lines().collect(),
+            // Other systems end lines with more than `\n`.
+            lines: text
+                .lines()
+                .map(|line| line.trim_end_matches('\r'))
+                .collect(),
             at: 0,
         };
         let mut units: Vec<Unit> = Vec::new();

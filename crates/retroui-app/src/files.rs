@@ -9,7 +9,7 @@ const MAX_LENGTH: usize = 255;
 /// Names that are devices on every Windows up to today, whatever extension they have.
 const DEVICES: [&str; 4] = ["con", "prn", "aux", "nul"];
 
-/// Turns what the user typed into a file name with the given extension.
+/// Turns what the user typed into a file name with the given extension, which has no point.
 ///
 /// The extension is added if it is missing. Returns `None` if the name is not allowed.
 #[must_use]
@@ -76,6 +76,10 @@ pub fn find<'a>(files: &'a [String], name: &str) -> Option<&'a String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use proptest::prelude::*;
+
     use super::*;
 
     /// Names of any script and length are completed, but cannot leave the folder.
@@ -121,5 +125,29 @@ mod tests {
         assert_eq!(find(&files, "ärger.TXT"), Some(&files[0]));
         assert_eq!(find(&files, "A.txt"), Some(&files[2]));
         assert_eq!(find(&files, "b.txt"), None);
+    }
+
+    proptest! {
+        /// Whatever a program asks for, the name stays in the folder.
+        #[test]
+        fn no_name_leaves_the_folder(
+            input in prop_oneof![any::<String>(), "[./\\\\:a-c \0]{0,12}"],
+            extension in prop_oneof![any::<String>(), "[a-c./]{0,4}"],
+        ) {
+            if let Some(name) = file_name(&input, &extension) {
+                let path = Path::new(&name);
+                prop_assert_eq!(path.file_name().and_then(|name| name.to_str()), Some(&*name));
+                prop_assert!(!name.contains(['/', '\\', ':', '\0']));
+                prop_assert!(name.len() <= MAX_LENGTH);
+            }
+        }
+
+        /// A name that was completed is complete, so that it is the same the next time.
+        #[test]
+        fn names_are_stable(input in any::<String>(), extension in "[a-zA-Z0-9]{1,4}") {
+            if let Some(name) = file_name(&input, &extension) {
+                prop_assert_eq!(file_name(&name, &extension), Some(name));
+            }
+        }
     }
 }

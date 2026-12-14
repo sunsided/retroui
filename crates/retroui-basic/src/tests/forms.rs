@@ -39,7 +39,7 @@ const TIMER: u32 = 6;
 
 /// Runs statements when the form loads, and compares the printed lines without spaces around them.
 #[track_caller]
-fn prints(body: &str, expected: &[&str]) {
+pub fn prints(body: &str, expected: &[&str]) {
     let mut screen = Screen::default();
     let mut machine = machine(&format!("Sub Form_Load ()\n{body}\nEnd Sub"));
     machine.open(0);
@@ -324,7 +324,7 @@ fn typed_names_and_values() {
 }
 
 /// Two forms: `Form1` has a button, and `Form2` a label and a procedure for `Unload`.
-fn two_forms(first: &str, second: &str) -> Machine {
+pub fn two_forms(first: &str, second: &str) -> Machine {
     let text = format!(
         "Begin Form Form1\nBegin CommandButton Command1\nEnd\nEnd\n{first}\n\
          Begin Form Form2\nBegin Label Label1\nCaption = \"new\"\nEnd\nEnd\n\
@@ -339,7 +339,7 @@ fn two_forms(first: &str, second: &str) -> Machine {
 }
 
 /// Index of `Form2` there.
-const FORM2: u32 = 2;
+pub const FORM2: u32 = 2;
 
 /// A form is loaded when it is used, and is new again after it was unloaded.
 #[test]
@@ -548,7 +548,7 @@ fn parameters_of_events() {
 }
 
 /// A form with two texts in an array and a list in another one.
-fn with_arrays(code: &str) -> Machine {
+pub fn with_arrays(code: &str) -> Machine {
     let text = |index: u8| {
         format!("Begin TextBox Text1\nIndex = {index}\nLeft = 5\nText = \"t{index}\"\nEnd\n")
     };

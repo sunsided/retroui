@@ -80,7 +80,9 @@ impl Unit {
         }
         file.push_str("End\n");
 
-        for line in self.code.lines() {
+        // An empty line at the end counts as well, or else each time of saving would remove one.
+        let lines = self.code.split('\n').filter(|_| !self.code.is_empty());
+        for line in lines {
             if begins_unit(line) {
                 file.push(' ');
             }
@@ -117,5 +119,23 @@ pub fn shown(property: Property, value: &Value) -> String {
         }
         Value::Long(color) if property.is_color() => format!("&H{color:06X}&"),
         number => value::text(number).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Saving keeps empty lines at the end of the code, however often it happens.
+    #[test]
+    fn empty_lines_at_the_end() {
+        let mut unit = Unit::form("Form1");
+        unit.code = "Global a\n\n".into();
+        let mut project = Project { units: vec![unit] };
+
+        for _ in 0..3 {
+            project = Project::parse(&project.to_text()).unwrap();
+            assert_eq!(project.units[0].code, "Global a\n\n");
+        }
     }
 }

@@ -40,3 +40,21 @@ impl Random {
         Value::Single(number)
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// From any seed, all numbers are from 0 up to but not including 1.
+    #[kani::proof]
+    fn numbers_are_below_one() {
+        let mut random = Random::default();
+        random.reseed(kani::any());
+        if kani::any() {
+            random.advance();
+        }
+
+        assert!(random.0 < RANGE);
+        assert!(matches!(random.value(), Value::Single(number) if (0.0..1.0).contains(&number)));
+    }
+}

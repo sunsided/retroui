@@ -1,8 +1,11 @@
 //! Runs whole programs.
 
+mod details;
 mod drawing;
 mod files;
 mod forms;
+mod objects;
+mod properties;
 
 use std::collections::BTreeSet;
 

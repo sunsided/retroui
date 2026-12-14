@@ -235,3 +235,45 @@ fn join(left: &Value, right: &Value) -> Result<Value, Fault> {
 
     Value::from_text([&*left, &*right].concat())
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// No pair of whole numbers overflows before [`narrow`] looks at the result, or divides by zero.
+    #[kani::proof]
+    fn whole_numbers_never_panic() {
+        let operators = [
+            Binary::Multiply,
+            Binary::DivideWhole,
+            Binary::Modulo,
+            Binary::Add,
+            Binary::Subtract,
+            Binary::And,
+            Binary::Or,
+            Binary::Xor,
+            Binary::Equivalent,
+            Binary::Implies,
+        ];
+        let index: usize = kani::any_where(|index| *index < operators.len());
+
+        let _ = operators[index].calculate_whole(kani::any(), kani::any());
+    }
+
+    /// Operators for bits never leave the type of their operands, so they cannot fail.
+    #[kani::proof]
+    fn bits_always_fit() {
+        let (left, right): (i16, i16) = (kani::any(), kani::any());
+
+        for operator in [
+            Binary::And,
+            Binary::Or,
+            Binary::Xor,
+            Binary::Equivalent,
+            Binary::Implies,
+        ] {
+            let result = operator.calculate_whole(left.into(), right.into());
+            assert!(result.is_ok_and(|result| narrow(result, Kind::Integer).is_ok()));
+        }
+    }
+}

@@ -209,3 +209,29 @@ impl From<&'static str> for Value {
         Self::Text(text.into())
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Rounding moves a number by a half at most, and only those that do not fit are refused.
+    #[kani::proof]
+    fn whole_numbers_are_near() {
+        let number: f64 = kani::any();
+
+        match whole(number) {
+            Ok(rounded) => assert!((f64::from(rounded) - number).abs() <= 0.5),
+            Err(_) => assert!(
+                !number.is_finite() || number < f64::from(i32::MIN) || number > f64::from(i32::MAX)
+            ),
+        }
+    }
+
+    /// Values of [`Kind::Single`] are always finite.
+    #[kani::proof]
+    fn singles_are_finite() {
+        if let Ok(value) = single(kani::any()) {
+            assert!(matches!(value, Value::Single(number) if number.is_finite()));
+        }
+    }
+}

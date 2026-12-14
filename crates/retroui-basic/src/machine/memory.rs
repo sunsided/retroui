@@ -403,3 +403,46 @@ impl Machine {
         }
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// No bounds overflow, and an array never has more than [`MAX_ELEMENTS`] values.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn counts_are_limited() {
+        let bounds: [(i32, i32); 2] = kani::any();
+        let width: usize = kani::any_where(|width| (1..=256).contains(width));
+
+        if let Ok(count) = count(&bounds, width) {
+            assert!((1..=MAX_ELEMENTS).contains(&count));
+        }
+    }
+
+    /// Every index that is inside of the bounds leads to an element inside of the array. Larger
+    /// bounds take the solver too long.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn elements_are_inside() {
+        let bounds: [(i8, i8); 2] = kani::any();
+        let bounds = bounds.map(|(first, last)| (i32::from(first), i32::from(last)));
+        let Ok(count) = count(&bounds, 1) else {
+            return;
+        };
+        let array = Array {
+            kinds: [Kind::Integer].into(),
+            bounds: bounds.to_vec(),
+            is_fixed: true,
+            values: Vec::new(),
+        };
+
+        let subscripts: [i32; 2] = kani::any();
+        match array.find(&subscripts.map(Value::Long)) {
+            Ok(place) => assert!(place < count),
+            Err(_) => {
+                assert!((0..2).any(|at| !(bounds[at].0..=bounds[at].1).contains(&subscripts[at])))
+            }
+        }
+    }
+}

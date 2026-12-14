@@ -1,0 +1,6 @@
+# Only the language has enough tests that run without the desktop. See `task mutants`.
+examine_globs = ["crates/retroui-basic/src/**"]
+# Proofs are no part of the program, see `task kani`.
+exclude_re = ["proofs::"]
+# Many mutants never come to an end, which the tests reach within a second.
+minimum_test_timeout = 10
