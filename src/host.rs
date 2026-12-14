@@ -21,7 +21,7 @@ use crate::{
     calls::Calls,
     controls, editor, frame, icons, menu,
     program::{Service, Shell},
-    sprite, storage, theme,
+    sound, sprite, storage, theme,
 };
 
 /// Longest side of an image. Graphics cards cannot show much larger ones.
@@ -210,6 +210,10 @@ impl Host for EguiHost {
             Request::ReadFile(name) => Answer::File(storage::read(name)),
             Request::WriteFile { name, text } => Answer::Written(storage::write(name, text)),
             Request::RemoveFile(name) => Answer::Written(storage::remove(name)),
+            Request::Play { rate, samples } => {
+                sound::play(rate, samples);
+                Answer::Done
+            }
             Request::DefineImage { key, width, pixels } => {
                 self.define_image(key, width, pixels);
                 Answer::Done

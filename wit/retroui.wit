@@ -1,4 +1,4 @@
-/// What programs and the desktop say to each other, in version 9 of the interface.
+/// What programs and the desktop say to each other, in version 10 of the interface.
 ///
 /// This describes the types, so that programs can be written in other languages than Rust. Modules
 /// are no components: they have the exports and imports that are described in
@@ -438,6 +438,16 @@ interface host {
     %resource,
     /// The same as `text-area`, but for a window with other controls: `text-area`.
     shared-text-area(text-area),
+    /// Play a sound instead of the current one: `done`.
+    play(sound),
+  }
+
+  /// A sound with a single channel.
+  record sound {
+    /// Samples per second, from 8000 to 48000.
+    rate: u32,
+    /// At most 262144, where 128 is silence. Without any, the current sound only stops.
+    samples: list<u8>,
   }
 
   /// The answers.

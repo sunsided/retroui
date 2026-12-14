@@ -51,7 +51,7 @@ use crate::{
 };
 
 /// Changes whenever a message does.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 /// The oldest version that the desktop still understands. Since then, new kinds of messages were
 /// only added at the end.
