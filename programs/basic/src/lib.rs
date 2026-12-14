@@ -32,7 +32,7 @@ use retroui_app::{
 };
 use retroui_basic::{Place, Problem, Project, Step, object::Event};
 
-use editor::{Editor, Wish, line_range};
+use editor::{EXAMPLES, Editor, Wish, line_range};
 use run::{News, Run};
 use workshop::Workshop;
 
@@ -46,8 +46,8 @@ const NAME: &str = "Basic Workshop";
 enum Action {
     /// An entry of the File menu.
     File(document::Action),
-    /// Open the example as a new project.
-    Example,
+    /// Open the example with this file as a new project.
+    Example(&'static str),
     /// Add a form, or a module if this is `false`.
     Add(bool),
     /// Remove the selected form or module.
@@ -220,7 +220,7 @@ impl Basic {
     fn file_menu(&self) -> Vec<Entry<Action>> {
         let mut entries = document::Action::menu(Action::File);
         let exit = entries.len() - 2;
-        let example = Entry::new("Open Examp&le", Action::Example);
+        let examples = EXAMPLES.map(|(label, file)| Entry::new(label, Action::Example(file)));
         let is_editing = self.run.is_none();
         let can_remove = is_editing && self.editor.project.units.len() > 1;
         let name = &self.editor.unit().name;
@@ -237,7 +237,7 @@ impl Basic {
             ],
         );
         // Behind "Open...".
-        entries.insert(2, example);
+        entries.splice(2..2, examples);
 
         entries
     }
@@ -307,12 +307,12 @@ impl Basic {
                 if !matches!(action, document::Action::Save | document::Action::SaveAs) {
                     self.end(system);
                 }
-                self.editor.wants_example = false;
+                self.editor.example = None;
                 self.document.run(action, &mut self.editor, system);
             }
-            Action::Example => {
+            Action::Example(file) => {
                 self.end(system);
-                self.editor.wants_example = true;
+                self.editor.example = Some(file);
                 self.document
                     .run(document::Action::New, &mut self.editor, system);
             }

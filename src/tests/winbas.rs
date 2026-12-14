@@ -347,3 +347,22 @@ fn example() {
     click_on(&mut harness, "Yes");
     assert!(!exists(&harness, "7 * 6 = 42"));
 }
+
+/// The larger example runs on the desktop. Its own tests are those of the program `basic`.
+#[test]
+fn budget() {
+    let mut harness = desktop(vec2(1280.0, 900.0));
+    let icon = find(&harness, "Basic Workshop").center();
+    click(&mut harness, icon, 2);
+    press(&mut harness, Modifiers::ALT, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::B);
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    harness.run_steps(10);
+    let question = "There is no budget yet. Begin with an example?";
+    assert!(exists(&harness, question));
+
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    harness.run_steps(10);
+    assert!(exists(&harness, "Entries: 22\nBalance:\n2,532.85"));
+    assert!(exists(&harness, "Washing machine"));
+}

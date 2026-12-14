@@ -122,8 +122,9 @@ to write code for its main event; the menu "Code" has all others. F5 runs the pr
 "Make Program..." turns it into a module. Natively that is saved in the folder `apps`, in the browser it
 is a download. A project is a single text file, see `retroui_basic::project`.
 
-"Open Example" in the menu "File" shows a finished program: a calculator with buttons, menus, a list and
-message boxes.
+The menu "File" has two examples. The calculator is a small one with buttons, menus, a list and message
+boxes. The household budget is a larger one with two forms and a module: it sorts and filters entries in a
+table, draws charts, asks for entries in a dialog, and keeps them in a file.
 
 F9 sets a breakpoint in the line of the cursor. While the program is paused there, by "Break", by `Stop`
 or by an error, F8 runs a single statement and Shift+F8 also steps over calls. "Add Watch..." shows the
