@@ -1,4 +1,4 @@
-//! The rules: a snake eats apples and grows, until it hits something.
+//! The rules: a snake eats apples and grows, until it hits something. A snail does not grow.
 
 use std::collections::VecDeque;
 
@@ -12,10 +12,6 @@ pub const HEIGHT: usize = 20;
 pub const APPLES: usize = 8;
 /// How many lives there are at first.
 const LIVES: usize = 3;
-/// How long the snake is at first.
-const LENGTH: usize = 4;
-/// How much longer an apple makes it.
-const GROWTH: usize = 4;
 /// Where the head starts. All rooms are free to the left and right of it.
 const START: usize = 17 * WIDTH + 5;
 /// How many turns are remembered until the snake gets there.
@@ -86,6 +82,33 @@ impl Direction {
     }
 }
 
+/// Who eats the apples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Animal {
+    /// Gets longer with each apple.
+    Snake,
+    /// Is as long as a cell, whatever it eats.
+    Snail,
+}
+
+impl Animal {
+    /// How long it is at first.
+    const fn length(self) -> usize {
+        match self {
+            Self::Snake => 4,
+            Self::Snail => 1,
+        }
+    }
+
+    /// How much longer an apple makes it.
+    const fn growth(self) -> usize {
+        match self {
+            Self::Snake => 4,
+            Self::Snail => 0,
+        }
+    }
+}
+
 /// Something the player has to know.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notice {
@@ -99,6 +122,8 @@ pub enum Notice {
 
 /// A room with a snake.
 pub struct World {
+    /// Who is in it. Where it says snake, the snail is meant as well.
+    pub animal: Animal,
     /// Whether there is a wall, for each cell.
     pub walls: Vec<bool>,
     /// The cells of the snake, beginning with the head.
@@ -125,8 +150,9 @@ pub struct World {
 
 impl World {
     /// The first level.
-    pub fn new(random: Random) -> Self {
+    pub fn new(animal: Animal, random: Random) -> Self {
         let mut world = Self {
+            animal,
             walls: Vec::new(),
             snake: VecDeque::new(),
             apple: 0,
@@ -153,7 +179,9 @@ impl World {
 
     /// Puts a short snake at the start.
     fn place_snake(&mut self) {
-        self.snake = (0..LENGTH).map(|index| START - index).collect();
+        self.snake = (0..self.animal.length())
+            .map(|index| START - index)
+            .collect();
         self.direction = Direction::Right;
         self.turns.clear();
         self.growth = 0;
@@ -178,6 +206,11 @@ impl World {
         self.turns.back().copied().unwrap_or(self.direction)
     }
 
+    /// Where the snake goes in its next step.
+    pub fn facing(&self) -> Direction {
+        self.turns.front().copied().unwrap_or(self.direction)
+    }
+
     /// Lets the snake turn in one of the next steps. It cannot turn back.
     pub fn turn(&mut self, direction: Direction) {
         let heading = self.heading();
@@ -194,6 +227,7 @@ impl World {
         }
 
         self.direction = self.turns.pop_front().unwrap_or(self.direction);
+        let head = self.direction.step(self.snake[0]);
         if self.growth > 0 {
             self.growth -= 1;
         } else {
@@ -201,7 +235,6 @@ impl World {
             self.snake.pop_back();
         }
 
-        let head = self.direction.step(self.snake[0]);
         if self.walls[head] || self.snake.contains(&head) {
             return Some(self.crash());
         }
@@ -228,7 +261,7 @@ impl World {
     fn eat(&mut self) -> Option<Notice> {
         self.score += 10 * self.level;
         self.eaten += 1;
-        self.growth += GROWTH;
+        self.growth += self.animal.growth();
 
         if self.eaten < APPLES {
             self.place_apple();
@@ -264,7 +297,12 @@ mod tests {
 
     /// A world whose apple is out of the way.
     fn world() -> World {
-        let mut world = World::new(Random::new(1));
+        with(Animal::Snake)
+    }
+
+    /// The same with this animal.
+    fn with(animal: Animal) -> World {
+        let mut world = World::new(animal, Random::new(1));
         world.apple = WIDTH + 1;
 
         world
@@ -305,7 +343,7 @@ mod tests {
             assert_eq!(world.step(), None);
         }
         assert_eq!(world.snake[0], START - WIDTH - 2);
-        assert_eq!(world.snake.len(), LENGTH);
+        assert_eq!(world.snake.len(), Animal::Snake.length());
     }
 
     /// Apples make the snake longer, and the last one leads to the next room.
@@ -316,16 +354,38 @@ mod tests {
         assert_eq!(world.step(), None);
         assert_eq!((world.eaten, world.score), (1, 10));
         world.apple = WIDTH + 1;
-        for _ in 0..=GROWTH {
+        for _ in 0..=Animal::Snake.growth() {
             world.step();
         }
-        assert_eq!(world.snake.len(), LENGTH + GROWTH);
+        assert_eq!(
+            world.snake.len(),
+            Animal::Snake.length() + Animal::Snake.growth()
+        );
 
         world.eaten = APPLES - 1;
         world.apple = world.snake[0] + 1;
         assert_eq!(world.step(), Some(Notice::NextLevel));
         assert_eq!((world.level, world.eaten), (2, 0));
-        assert_eq!(world.snake.len(), LENGTH);
+        assert_eq!(world.snake.len(), Animal::Snake.length());
+    }
+
+    /// The snail eats and crashes like the snake, but always fits into a single cell.
+    #[test]
+    fn snails_never_grow() {
+        let mut world = with(Animal::Snail);
+        for cell in START + 1..START + 4 {
+            world.apple = cell;
+            assert_eq!(world.step(), None);
+            assert_eq!(world.snake, [cell]);
+        }
+        assert_eq!((world.eaten, world.score), (3, 30));
+
+        world.apple = WIDTH + 1;
+        world.turn(Direction::Down);
+        assert_eq!(world.facing(), Direction::Down);
+        assert_eq!(world.step(), None);
+        assert_eq!(world.step(), Some(Notice::Crashed));
+        assert_eq!((world.snake.len(), world.lives), (1, LIVES - 1));
     }
 
     /// Walls and the snake itself cost a life, but not the end of the tail, which moves away.

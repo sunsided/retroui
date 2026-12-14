@@ -31,15 +31,21 @@ pub struct Entry {
 }
 
 /// An entry for the module `$file`, which `build.rs` makes. The icon of the program in
-/// `programs/$program` is a part of retroui, so that the module is not needed until it starts.
+/// `programs/$program` is a part of retroui, so that the module is not needed until it starts. It is in
+/// the file `$icon` if there are several programs in that folder.
 macro_rules! bundled {
     ($name:literal, $program:literal, $file:literal) => {
+        bundled!($name, $program, $file, "icon")
+    };
+    ($name:literal, $program:literal, $file:literal, $icon:literal) => {
         Entry {
             name: Cow::Borrowed($name),
             icon: Image::new(include_str!(concat!(
                 "../programs/",
                 $program,
-                "/assets/icon.txt"
+                "/assets/",
+                $icon,
+                ".txt"
             ))),
             start: Start::Bundled(concat!($file, ".wasm")),
         }
@@ -67,6 +73,7 @@ const GAMES: &[Entry] = &[
     bundled!("Walls", "walls", "winwall"),
     bundled!("FreeCell", "freecell", "winfree"),
     bundled!("Snake", "snake", "winsnake"),
+    bundled!("Snail", "snake", "winsnail", "snail-icon"),
     bundled!("Pipes", "pipes", "winpipe"),
     bundled!("Mahjong", "mahjong", "winmahj"),
     bundled!("Pinball", "pinball", "winball"),

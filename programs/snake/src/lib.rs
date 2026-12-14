@@ -1,6 +1,7 @@
-//! Snake.
+//! Snake, and Snail.
 //!
 //! The player steers a snake to apples. It gets longer with each of them, and must not hit anything.
+//! The snail does the same, but never gets longer, and is very slow.
 #![forbid(unsafe_code)]
 
 mod world;
@@ -11,17 +12,19 @@ use retroui_app::{
     dialogs::MessageBox, vec2,
 };
 
-use world::{APPLES, Direction, HEIGHT, Notice, WIDTH, World};
+use world::{APPLES, Animal, Direction, HEIGHT, Notice, WIDTH, World};
 
 /// The icon of the program.
 pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
+/// The icon of the program with the snail.
+pub const SNAIL_ICON: Image = Image::new(include_str!("../assets/snail-icon.txt"));
+/// The snail on its way to the right.
+const SNAIL: Image = Image::new(include_str!("../assets/snail.txt"));
 /// Something to eat.
 const APPLE: Image = Image::new(include_str!("../assets/apple.txt"));
 /// A piece of wall.
 const WALL: Image = Image::new(include_str!("../assets/wall.txt"));
 
-/// The file with the best score.
-const FILE: &str = "winsnake.ini";
 /// Edge length of a cell in pixels.
 const PIXELS: usize = 16;
 /// Edge length of a cell.
@@ -36,6 +39,8 @@ const PAUSE: f64 = 0.15;
 const HASTE: f64 = 0.01;
 /// It is never shorter than this.
 const MIN_PAUSE: f64 = 0.06;
+/// How many times longer all of that is for the snail.
+const SLOWNESS: f64 = 10.0;
 
 /// The entries of the menu bar.
 #[derive(Clone, Copy)]
@@ -68,13 +73,40 @@ impl Snake {
     /// A new game. Where the apples are depends on `seed`.
     #[must_use]
     pub fn new(seed: u64) -> Self {
+        Self::with(Animal::Snake, seed)
+    }
+
+    /// The same with a snail.
+    #[must_use]
+    pub fn snail(seed: u64) -> Self {
+        Self::with(Animal::Snail, seed)
+    }
+
+    /// A new game with this animal.
+    fn with(animal: Animal, seed: u64) -> Self {
         let mut random = Random::new(seed);
 
         Self {
-            world: World::new(Random::new(random.bits())),
+            world: World::new(animal, Random::new(random.bits())),
             next_step: None,
             best: 0,
             random,
+        }
+    }
+
+    /// The name of the program.
+    const fn name(&self) -> &'static str {
+        match self.world.animal {
+            Animal::Snake => "Snake",
+            Animal::Snail => "Snail",
+        }
+    }
+
+    /// The file with the best score. Its name has to begin like that of the module.
+    const fn file(&self) -> &'static str {
+        match self.world.animal {
+            Animal::Snake => "winsnake.ini",
+            Animal::Snail => "winsnail.ini",
         }
     }
 
@@ -98,6 +130,11 @@ impl Snake {
 
     /// The menu bar in its current state.
     fn menus(&self) -> [Menu<Action>; 2] {
+        let about = match self.world.animal {
+            Animal::Snake => "&About Snake...",
+            Animal::Snail => "&About Snail...",
+        };
+
         [
             Menu {
                 title: "&Game",
@@ -115,7 +152,7 @@ impl Snake {
                 entries: vec![
                     Entry::new("&Controls...", Action::Controls),
                     Entry::separator(),
-                    Entry::new("&About Snake...", Action::About),
+                    Entry::new(about, Action::About),
                 ],
             },
         ]
@@ -125,21 +162,25 @@ impl Snake {
     fn run(&mut self, action: Action, system: &mut System) {
         match action {
             Action::New => {
-                self.world = World::new(Random::new(self.random.bits()));
+                self.world = World::new(self.world.animal, Random::new(self.random.bits()));
                 self.next_step = None;
             }
             Action::Pause => self.next_step = None,
             Action::Exit => system.close(),
             Action::Controls => {
+                let goal = match self.world.animal {
+                    Animal::Snake => "Eat the apples, and do not hit the walls or yourself.",
+                    Animal::Snail => "Eat the apples, and do not hit the walls. Take your time.",
+                };
                 let lines = [
                     "Arrow keys: turn".into(),
                     "Space: pause".into(),
                     "Or click where you want to go.".into(),
-                    "Eat the apples, and do not hit the walls or yourself.".into(),
+                    goal.into(),
                 ];
                 system.open(MessageBox::inform("Controls", &lines));
             }
-            Action::About => system.about("Snake"),
+            Action::About => system.about(self.name()),
         }
     }
 
@@ -163,7 +204,7 @@ impl Snake {
             return;
         };
         if now >= time {
-            let pause = pause(self.world.level);
+            let pause = pause(self.world.animal, self.world.level);
             self.next_step = Some(now + pause);
             let notice = self.world.step();
             self.handle(ui, notice);
@@ -206,9 +247,13 @@ impl Snake {
         if score > self.best {
             self.best = score;
             lines.push("Nobody was better than that!".into());
-            lines.extend(system.write_file(FILE, &format!("best={score}\n")).err());
+            lines.extend(
+                system
+                    .write_file(self.file(), &format!("best={score}\n"))
+                    .err(),
+            );
         }
-        system.open(MessageBox::inform("Snake", &lines));
+        system.open(MessageBox::inform(self.name(), &lines));
     }
 
     /// Draws the field.
@@ -226,6 +271,16 @@ impl Snake {
         ui.fill(field, Color::BLACK);
         ui.images(WALL.key(), &walls, || WALL.pixels());
         ui.image(&APPLE, place(*apple));
+
+        if self.world.animal == Animal::Snail {
+            let facing = self.world.facing();
+            let name = (
+                "snail",
+                Direction::ALL.iter().position(|way| *way == facing),
+            );
+            ui.images(name, &[place(snake[0])], || snail(facing));
+            return;
+        }
 
         let links: Vec<_> = (0..snake.len()).map(|index| self.links(index)).collect();
         for shape in 0..16 {
@@ -295,10 +350,15 @@ fn keys(ui: &mut Ui) -> Vec<Direction> {
 }
 
 /// Seconds between two steps.
-fn pause(level: usize) -> f64 {
+fn pause(animal: Animal, level: usize) -> f64 {
     let steps = u16::try_from(level - 1).unwrap_or(u16::MAX);
 
-    HASTE.mul_add(-f64::from(steps), PAUSE).max(MIN_PAUSE)
+    let pause = HASTE.mul_add(-f64::from(steps), PAUSE).max(MIN_PAUSE);
+
+    match animal {
+        Animal::Snake => pause,
+        Animal::Snail => SLOWNESS * pause,
+    }
 }
 
 /// A time as the desktop wants it.
@@ -318,6 +378,28 @@ fn cells(count: usize) -> f32 {
 /// The top left corner of a cell in the window.
 fn corner(field: Rect, cell: usize) -> Pos2 {
     field.min + vec2(cells(cell % WIDTH), cells(cell / WIDTH))
+}
+
+/// The snail on its way in this direction. It also creeps up and down walls.
+fn snail(direction: Direction) -> Pixels {
+    const LAST: usize = PIXELS - 1;
+    let right = SNAIL.pixels();
+
+    let pixel = |index| {
+        let (x, y) = (index % PIXELS, index / PIXELS);
+        let (x, y) = match direction {
+            Direction::Right => (x, y),
+            Direction::Left => (LAST - x, y),
+            Direction::Up => (LAST - y, x),
+            Direction::Down => (y, x),
+        };
+        right.indices[y * PIXELS + x]
+    };
+
+    Pixels {
+        width: PIXELS,
+        indices: (0..PIXELS * PIXELS).map(pixel).collect(),
+    }
 }
 
 /// A part of the snake that is connected to these neighbours, see [`Snake::links`].
@@ -391,11 +473,14 @@ fn paint_eyes(ui: &mut Ui, corner: Pos2, links: u8) {
 
 impl Application for Snake {
     fn title(&self) -> String {
-        "Snake".into()
+        self.name().into()
     }
 
     fn icon(&self) -> Image {
-        ICON
+        match self.world.animal {
+            Animal::Snake => ICON,
+            Animal::Snail => SNAIL_ICON,
+        }
     }
 
     fn layout(&self) -> Layout {
@@ -408,13 +493,13 @@ impl Application for Snake {
     }
 
     fn on_start(&mut self, system: &mut System) {
-        match system.read_file(FILE) {
+        match system.read_file(self.file()) {
             Ok(text) => {
                 let text = text.unwrap_or_default();
                 let best = text.trim().strip_prefix("best=");
                 self.best = best.and_then(|best| best.parse().ok()).unwrap_or(0);
             }
-            Err(problem) => system.open(MessageBox::inform("Snake", &[problem])),
+            Err(problem) => system.open(MessageBox::inform(self.name(), &[problem])),
         }
     }
 

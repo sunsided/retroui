@@ -459,6 +459,18 @@ fn snake_is_steered() {
     );
 }
 
+/// The snail needs ten times as long as the snake for each cell.
+#[test]
+fn snail_is_slow() {
+    let mut harness = tests::program(Snake::snail(1));
+    let start = harness.state().head();
+    tests::press(&mut harness, Modifiers::NONE, Key::ArrowRight);
+    harness.run_steps(60);
+    assert_eq!(harness.state().head(), (start.0 + 1, start.1));
+    harness.run_steps(60);
+    assert_eq!(harness.state().head(), (start.0 + 2, start.1));
+}
+
 /// Pipes are laid by pointer and keyboard, until the liquid has run out.
 #[test]
 fn pipes_are_laid() {

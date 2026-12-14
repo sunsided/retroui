@@ -1,6 +1,6 @@
 [package]
 name = "snake"
-description = "Snake for the retroui desktop: eat apples between walls."
+description = "Snake for the retroui desktop: eat apples between walls. Also with a snail."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
