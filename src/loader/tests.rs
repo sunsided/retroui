@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use eframe::egui::{Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable as _;
 
-use retroui_app::CallError;
+use retroui_app::{CallError, request::MAX_SOUND};
 
 use super::*;
 use crate::{app::App, storage, tests};
@@ -533,4 +533,20 @@ fn windows_are_limited() {
 
     assert_eq!(count(vec![Effect::Launch(window)]), MAX_WINDOWS);
     assert_eq!(count(vec![Effect::Dismiss(1)]), 0);
+}
+
+/// Sounds have a limit, and a rate that all devices can play.
+#[test]
+fn sounds_are_checked() {
+    let is_valid = |rate, count| {
+        let samples = vec![128; count];
+        check::is_valid(&Request::Play {
+            rate,
+            samples: &samples,
+        })
+    };
+
+    assert!(is_valid(8000, 0) && is_valid(48_000, MAX_SOUND));
+    assert!(!is_valid(0, 1) && !is_valid(7999, 1) && !is_valid(u32::MAX, 1));
+    assert!(!is_valid(8000, MAX_SOUND + 1));
 }

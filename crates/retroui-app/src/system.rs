@@ -357,6 +357,16 @@ impl<'a> System<'a> {
         self.request(Request::Copy(text));
     }
 
+    /// Plays a sound once, instead of the one that any program plays at the moment. Without samples, that
+    /// one only stops. Nobody learns whether there is something to hear it with.
+    ///
+    /// `samples` is a single channel with `rate` samples per second, where 128 is silence. Nothing
+    /// happens if `rate` is not one of [`SOUND_RATES`](crate::request::SOUND_RATES), or there are more than
+    /// [`MAX_SOUND`](crate::request::MAX_SOUND) samples.
+    pub fn play(&mut self, rate: u32, samples: &[u8]) {
+        self.request(Request::Play { rate, samples });
+    }
+
     /// Date and time where the user is.
     pub fn time(&mut self) -> LocalTime {
         match self.request(Request::Time) {

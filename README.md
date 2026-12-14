@@ -15,7 +15,8 @@ task check   # formatting, lints and docs
 ```
 
 All programs are WebAssembly modules, so you also need that target for the native version:
-`rustup target add wasm32-unknown-unknown`.
+`rustup target add wasm32-unknown-unknown`. On Linux, sound needs the headers of ALSA, which are in the
+package `libasound2-dev` or `alsa-lib-devel`.
 
 The commands behind these [tasks](https://taskfile.dev) are in `Taskfile.dist.yaml`.
 
@@ -25,7 +26,7 @@ functions, and `task mutants` looks for changes that no test notices.
 
 It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind, Solitaire,
 Dungeon, Tiles, Mouse, Walls, FreeCell, Snake, Pipes, Mahjong,
-Pinball and Basic Workshop.
+Pinball, Basic Workshop and uiiai, a cat that spins and sings.
 
 In Program Manager you can drag icons to any place in their group, where they stay also after a
 restart. "Arrange Icons" in the menu "Window" lines up the active group again.

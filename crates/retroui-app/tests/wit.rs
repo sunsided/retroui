@@ -505,6 +505,10 @@ fn services() -> Vec<Request<'static>> {
         },
         Request::RemoveFile("a.txt"),
         Request::Resource,
+        Request::Play {
+            rate: 11_025,
+            samples: &[128, 0, 255],
+        },
     ];
     requests.extend(Key::NAMED.map(Request::Held));
 

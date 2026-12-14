@@ -14,6 +14,7 @@
 //!     host --> controls --> theme
 //!     host --> menu --> theme
 //!     host --> storage
+//!     host --> sound
 //! ```
 
 mod app;
@@ -32,6 +33,7 @@ mod menu;
 mod program;
 mod programs;
 mod service;
+mod sound;
 mod sprite;
 mod storage;
 #[cfg(test)]

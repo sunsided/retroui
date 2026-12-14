@@ -17,9 +17,10 @@ use pipes::Pipes;
 use reversi::Reversi;
 use snake::Snake;
 use tiles::Tiles;
+use uiiai::Uiiai;
 use walls::Walls;
 
-use crate::{app::App, hosted::Hosted, tests};
+use crate::{app::App, hosted::Hosted, sound, tests};
 
 /// The centres of all cells the player can choose from.
 fn possible(harness: &Harness<Hosted<Reversi>>) -> Vec<Pos2> {
@@ -550,4 +551,47 @@ fn mahjong_tiles_are_taken() {
 
     tests::press(&mut harness, Modifiers::COMMAND, Key::Z);
     assert_eq!(harness.state().left(), 144);
+}
+
+/// The cat stands, spins with one song, and stands again. Without sound it spins all the same.
+#[test]
+fn cat_spins_and_sings() {
+    let mut harness = tests::program(Uiiai::new());
+    assert!(tests::exists(&harness, "Standing cat"));
+    assert_eq!(sound::played(), []);
+
+    harness.run_steps(80);
+    assert!(harness.state().is_spinning());
+    assert!(tests::exists(&harness, "Spinning cat"));
+    let played = sound::played();
+    assert!(matches!(played[..], [samples] if samples > 10_000));
+
+    // The menu stops the song at once.
+    tests::press(&mut harness, Modifiers::ALT, Key::C);
+    tests::press(&mut harness, Modifiers::NONE, Key::S);
+    assert_eq!(sound::played(), [0]);
+    for is_spinning in [false, true] {
+        while harness.state().is_spinning() != is_spinning {
+            harness.run_steps(1);
+        }
+    }
+    assert_eq!(sound::played(), []);
+}
+
+/// The module can be heard, and is quiet as soon as its window closes.
+#[test]
+fn closing_stops_the_song() {
+    let mut harness = tests::desktop(vec2(1280.0, 900.0));
+    let games = tests::find(&harness, "Games").center();
+    tests::click(&mut harness, games, 2);
+    let icon = tests::find(&harness, "uiiai").center();
+    tests::click(&mut harness, icon, 2);
+    while !tests::exists(&harness, "Spinning cat") {
+        harness.run_steps(1);
+    }
+    assert_eq!(sound::played().len(), 1);
+
+    tests::press(&mut harness, Modifiers::CTRL, Key::F4);
+    assert!(!tests::exists(&harness, "Spinning cat"));
+    assert_eq!(sound::played(), [0]);
 }

@@ -34,10 +34,12 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 dirs = "7"
+# Plays sounds. Only from memory, so it needs no decoders.
+rodio = { version = "0.22", default-features = false, features = ["playback"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "MessageEvent", "RequestCache", "RequestInit", "Response", "Storage", "Url", "Window", "Worker"] }
+web-sys = { version = "0.3", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode", "AudioScheduledSourceNode", "Blob", "BlobPropertyBag", "Document", "Element", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "MessageEvent", "RequestCache", "RequestInit", "Response", "Storage", "Url", "Window", "Worker"] }
 
 [dev-dependencies]
 # The programs are modules, see build.rs. Tests look into them.
@@ -61,6 +63,7 @@ snake = { path = "programs/snake" }
 solitaire = { path = "programs/solitaire" }
 task-list = { path = "programs/task-list" }
 tiles = { path = "programs/tiles" }
+uiiai = { path = "programs/uiiai" }
 walls = { path = "programs/walls" }
 retroui-basic = { path = "crates/retroui-basic" }
 serde = "1"

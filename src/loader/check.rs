@@ -1,7 +1,10 @@
 //! Keeps impossible values of loaded programs away from egui.
 
 use eframe::egui::{Pos2, Rect, Vec2, vec2};
-use retroui_app::{CallError, Image, Layout, MAX_MESSAGE, MAX_METHOD, request::Request};
+use retroui_app::{
+    CallError, Image, Layout, MAX_MESSAGE, MAX_METHOD,
+    request::{MAX_SOUND, Request, SOUND_RATES},
+};
 
 use program_manager::GROUP;
 
@@ -19,6 +22,8 @@ const CORNER_FUEL: u64 = 200;
 const FRAME_FUEL: u64 = 20_000;
 /// What it costs to define an image, which goes to the graphics card.
 const IMAGE_FUEL: u64 = 20_000;
+/// What it costs to play a sound, which replaces another one.
+const SOUND_FUEL: u64 = 20_000;
 /// What it costs to use a file, as the desktop waits for the disk. A message leaves enough for a few.
 const FILE_FUEL: u64 = 2_000_000;
 /// Longest text of an icon, with room for line breaks.
@@ -82,6 +87,7 @@ pub fn is_valid(request: &Request<'_>) -> bool {
             content,
             ..
         } => rect(*place) && (0.0..=FAR).contains(&content.x) && (0.0..=FAR).contains(&content.y),
+        Request::Play { rate, samples } => SOUND_RATES.contains(rate) && samples.len() <= MAX_SOUND,
         Request::Clip(None)
         | Request::MeasureText(_)
         | Request::DefineImage { .. }
@@ -122,6 +128,7 @@ pub fn fuel(request: &Request<'_>) -> u64 {
             (1, FRAME_FUEL)
         }
         Request::DefineImage { .. } => (1, IMAGE_FUEL),
+        Request::Play { .. } => (1, SOUND_FUEL),
         Request::ListFiles(_)
         | Request::ReadFile(_)
         | Request::WriteFile { .. }

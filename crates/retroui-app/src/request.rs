@@ -10,7 +10,7 @@
 //! or the surroundings of the program itself. Whatever involves other windows, other programs or the
 //! user is a [`Method`](crate::Method) of the desktop, see [`shell`](crate::shell).
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::RangeInclusive};
 
 use emath::{Align2, Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize, Serializer};
@@ -240,7 +240,21 @@ pub enum Request<'a> {
     /// The same as [`Request::TextArea`], except that the tabulator leads to other controls, and the
     /// editor does not take the keyboard from them.
     SharedTextArea(TextArea<'a>),
+    /// Play a sound instead of the current one. Ignored if the rate is not one of
+    /// [`SOUND_RATES`], or there are more than [`MAX_SOUND`] samples. Answer: [`Answer::Done`].
+    Play {
+        /// Samples per second.
+        rate: u32,
+        /// One channel, where 128 is silence. Without any, the current sound only stops.
+        #[serde(serialize_with = "as_bytes")]
+        samples: &'a [u8],
+    },
 }
+
+/// How many samples per second a sound can have, which all browsers can play.
+pub const SOUND_RATES: RangeInclusive<u32> = 8000..=48_000;
+/// The largest number of samples of a sound. These are 24 seconds at a rate of 11025.
+pub const MAX_SOUND: usize = 256 << 10;
 
 /// What a [`Request`] results in.
 #[derive(Clone, Debug, Serialize, Deserialize)]
