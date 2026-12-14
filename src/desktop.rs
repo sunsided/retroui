@@ -1227,7 +1227,7 @@ mod tests {
             let made = fixture.responses()[0].result(shell::MAKE).unwrap();
             assert_eq!(made.module.as_deref(), Some("New"));
         }
-        assert_eq!(fixture.count("Visual Basic Runtime"), 2);
+        assert_eq!(fixture.count("Basic Runtime"), 2);
         let saved = storage::read_application("New.wasm").unwrap();
         assert!(loader::has_resource(&saved));
 

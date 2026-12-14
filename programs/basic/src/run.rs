@@ -1,4 +1,4 @@
-//! The running program inside of Visual Basic, and its debugger.
+//! The running program inside of Basic Workshop, and its debugger.
 //!
 //! ```mermaid
 //! stateDiagram-v2
@@ -103,7 +103,7 @@ impl Run {
         is_stepping: bool,
     ) -> Result<Option<Self>, Problem> {
         let (mut image, debugger) = project.compile_for_debugger()?;
-        // Visual Basic may only use files that are named like itself.
+        // Basic Workshop may only use files that are named like itself.
         image.name = format!("winbas.{}", if name.is_empty() { "untitled" } else { name });
         let Some(mut session) = Session::new(image) else {
             return Ok(None);

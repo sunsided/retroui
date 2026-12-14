@@ -52,7 +52,7 @@ const ACCESSORIES: &[Entry] = &[
     bundled!("Paintbrush", "paintbrush", "pbrush"),
     bundled!("Calculator", "calculator", "calc"),
     bundled!("Clock", "clock", "winclock"),
-    bundled!("Visual Basic", "basic", "winbas"),
+    bundled!("Basic Workshop", "basic", "winbas"),
 ];
 
 /// The contents of the group "Games".

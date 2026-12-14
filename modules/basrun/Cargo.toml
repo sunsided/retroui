@@ -1,6 +1,6 @@
 [package]
 name = "basrun"
-description = "The part that all compiled Visual Basic programs have in common."
+description = "The part that all compiled Basic programs have in common."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

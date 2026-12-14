@@ -110,9 +110,9 @@ the files from `target/modules`. To give the native version to someone, copy
 They are trusted more than other modules: their limits only catch mistakes, and "End Task" never
 closes them without asking.
 
-### Visual Basic
+### Basic Workshop
 
-"Visual Basic" in the group "Accessories" makes programs without Rust, also in the browser. Choose a
+"Basic Workshop" in the group "Accessories" makes programs without Rust, also in the browser. Choose a
 control in the toolbox and draw it on the form, change its properties in the list, and double click it
 to write code for its main event; the menu "Code" has all others. F5 runs the program, and
 "Make Program..." turns it into a module. Natively that is saved in the folder `apps`, in the browser it
@@ -141,7 +141,7 @@ Programs draw on forms and picture boxes with `Line`, `Circle`, `PSet` and `Prin
 
 `Open`, `Print #`, `Write #`, `Input #`, `Line Input #` and `Kill` use files of text. Each program has its
 own: `scores.txt` of `chess.wasm` is `chess.scores.txt` in the data folder, and `winbas.chess.scores.txt`
-while Visual Basic runs the project `chess`. So a module that gets another name no longer finds them.
+while Basic Workshop runs the project `chess`. So a module that gets another name no longer finds them.
 
 The language is a subset of that of Visual Basic 1.0, see `crates/retroui-basic`.
 

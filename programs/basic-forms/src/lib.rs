@@ -1,8 +1,8 @@
-//! Runs compiled Visual Basic programs.
+//! Runs compiled Basic programs.
 //!
 //! [`Player`] is a program that shows the forms of an [`Image`] and runs the code behind them.
 //! Everything about the forms is inside of the [`Machine`](retroui_basic::Machine); [`form`] draws that and passes on what the
-//! user does. [`Session`] keeps both together, for Visual Basic as well.
+//! user does. [`Session`] keeps both together, for Basic Workshop as well.
 //!
 //! ```mermaid
 //! sequenceDiagram
@@ -185,7 +185,7 @@ impl Application for Player {
     fn title(&self) -> String {
         match &self.shared {
             Some(shared) => shared.borrow().session.title(self.form),
-            None => "Visual Basic Runtime".into(),
+            None => "Basic Runtime".into(),
         }
     }
 

@@ -1,4 +1,4 @@
-//! Visual Basic itself, from the file to the finished program.
+//! Basic Workshop itself, from the file to the finished program.
 
 use super::*;
 
@@ -21,20 +21,20 @@ Sub Command1_Click ()
 End Sub
 ";
 
-/// Starts Visual Basic and opens the file `demo.bas` with this text.
+/// Starts Basic Workshop and opens the file `demo.bas` with this text.
 fn open(text: &str) -> Harness<'static, App> {
     storage::write("demo.bas", text).unwrap();
     let mut harness = desktop(vec2(1280.0, 900.0));
-    let icon = find(&harness, "Visual Basic").center();
+    let icon = find(&harness, "Basic Workshop").center();
     click(&mut harness, icon, 2);
-    assert!(exists(&harness, "Visual Basic - (Untitled)"));
+    assert!(exists(&harness, "Basic Workshop - (Untitled)"));
 
     press(&mut harness, Modifiers::ALT, Key::F);
     press(&mut harness, Modifiers::NONE, Key::O);
     harness.event(Event::Text("demo".into()));
     harness.run_steps(3);
     press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS"));
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS"));
 
     harness
 }
@@ -45,19 +45,19 @@ fn click_on(harness: &mut Harness<'static, App>, label: &str) {
     click(harness, place, 1);
 }
 
-/// A program runs inside of Visual Basic. The file that is made of it does the same on its own.
+/// A program runs inside of Basic Workshop. The file that is made of it does the same on its own.
 #[test]
 fn run_and_make() {
     let mut harness = open(COUNTER);
     press(&mut harness, Modifiers::NONE, Key::F5);
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS [run]"));
     click_on(&mut harness, "More");
     click_on(&mut harness, "More");
     assert!(exists(&harness, "Counted2"));
     press(&mut harness, Modifiers::ALT, Key::R);
     press(&mut harness, Modifiers::NONE, Key::E);
     assert!(!exists(&harness, "Counted2"));
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS"));
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS"));
 
     press(&mut harness, Modifiers::ALT, Key::F);
     press(&mut harness, Modifiers::NONE, Key::K);
@@ -83,7 +83,7 @@ fn problems() {
         "Run-time error 11: Division by zero (Line 2)"
     ));
     press(&mut harness, Modifiers::NONE, Key::Enter);
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS [break]"));
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS [break]"));
     press(&mut harness, Modifiers::ALT, Key::R);
     press(&mut harness, Modifiers::NONE, Key::E);
     assert!(exists(&harness, "Form1.Code - Line 2"));
@@ -102,7 +102,7 @@ fn problems() {
 #[test]
 fn design() {
     let mut harness = desktop(vec2(1280.0, 900.0));
-    let icon = find(&harness, "Visual Basic").center();
+    let icon = find(&harness, "Basic Workshop").center();
     click(&mut harness, icon, 2);
 
     let form = find(&harness, "Form Design");
@@ -209,7 +209,7 @@ fn debugging() {
 
     press(&mut harness, Modifiers::NONE, Key::F5);
     click_on(&mut harness, "More");
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS [break]"));
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS [break]"));
     assert!(exists(&harness, "*>   Count = Count + 1"));
     assert!(exists(&harness, "Count * 2 = 0"));
     press(&mut harness, Modifiers::NONE, Key::F8);
@@ -229,11 +229,11 @@ fn debugging() {
     }
     assert_eq!(storage::read("winbas.demo.b.txt"), Ok(Some(" 7 ".into())));
     press(&mut harness, Modifiers::NONE, Key::F5);
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS [run]"));
     assert!(exists(&harness, "Counted41"));
 }
 
-/// Every visible form has a window in Visual Basic as well.
+/// Every visible form has a window in Basic Workshop as well.
 #[test]
 fn several_forms() {
     let text = "Begin Form Form1\nCaption = \"First\"\nBegin CommandButton Command1\nCaption = \"Go\"\nEnd\nEnd\n\
@@ -247,10 +247,10 @@ fn several_forms() {
     click_on(&mut harness, "Done");
     assert!(!exists(&harness, "Second"));
     assert!(exists(&harness, "Back"));
-    assert!(exists(&harness, "Visual Basic - DEMO.BAS [run]"));
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS [run]"));
 }
 
-/// The files of a program carry its name, inside of Visual Basic as well as on its own. They are
+/// The files of a program carry its name, inside of Basic Workshop as well as on its own. They are
 /// written even if the user ends it.
 #[test]
 fn files_of_programs() {

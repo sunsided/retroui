@@ -1,6 +1,6 @@
 [package]
 name = "basic-forms"
-description = "Runs compiled Visual Basic programs on the retroui desktop."
+description = "Runs compiled Basic programs on the retroui desktop."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

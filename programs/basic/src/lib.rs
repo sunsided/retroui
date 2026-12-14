@@ -1,4 +1,4 @@
-//! Visual Basic: designs forms, edits the code behind them, runs programs in windows of its own, and
+//! Basic Workshop: designs forms, edits the code behind them, runs programs in windows of its own, and
 //! makes program files.
 //!
 //! ```mermaid
@@ -39,7 +39,7 @@ use workshop::Workshop;
 /// The icon: a form and a pencil.
 pub const ICON: Image = Image::new(include_str!("../assets/icon.txt"));
 /// Name of the program.
-const NAME: &str = "Visual Basic";
+const NAME: &str = "Basic Workshop";
 
 /// The entries of the menu bar.
 #[derive(Clone, Copy)]
@@ -112,7 +112,7 @@ impl EditAction {
     }
 }
 
-/// The question that Visual Basic itself waits for. Those of the [`Document`] and of the running
+/// The question that Basic Workshop itself waits for. Those of the [`Document`] and of the running
 /// program are kept there.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Question {
@@ -177,7 +177,7 @@ impl Basic {
             },
             Menu {
                 title: "&Help",
-                entries: vec![Entry::new("&About Visual Basic...", Action::About)],
+                entries: vec![Entry::new("&About Basic Workshop...", Action::About)],
             },
         ]
     }
@@ -454,7 +454,7 @@ impl Basic {
         if let Err(problem) = self.editor.project.compile() {
             return self.show_problem(&problem, system);
         }
-        // Whoever has no Visual Basic at hand counts the lines of the file.
+        // Whoever has no Basic Workshop at hand counts the lines of the file.
         let image = Project::parse(&self.editor.encode()).and_then(|project| project.compile());
         let resource = match image {
             Ok(mut image) => {

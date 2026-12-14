@@ -1,4 +1,4 @@
-//! Compiled Visual Basic programs, from their source text to the window.
+//! Compiled Basic programs, from their source text to the window.
 
 use basic_forms::{decode, encode};
 use retroui_app::abi::attach;
@@ -233,10 +233,10 @@ fn damaged_programs() {
         assert_ne!(module, whole);
         let mut harness = desktop(vec2(1024.0, 768.0));
         drop_file(&mut harness, "demo.wasm", &module);
-        assert!(exists(&harness, "Visual Basic Runtime"));
+        assert!(exists(&harness, "Basic Runtime"));
         assert!(!exists(&harness, ERROR));
         press(&mut harness, Modifiers::CTRL, Key::F4);
-        assert!(!exists(&harness, "Visual Basic Runtime"));
+        assert!(!exists(&harness, "Basic Runtime"));
     }
 }
 

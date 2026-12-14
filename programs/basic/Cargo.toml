@@ -1,6 +1,6 @@
 [package]
 name = "basic"
-description = "Visual Basic for the retroui desktop."
+description = "Basic Workshop for the retroui desktop."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
