@@ -365,4 +365,18 @@ fn budget() {
     harness.run_steps(10);
     assert!(exists(&harness, "Entries: 22\nBalance:\n2,532.85"));
     assert!(exists(&harness, "Washing machine"));
+
+    // The finished program has files of its own, so it asks again.
+    press(&mut harness, Modifiers::ALT, Key::R);
+    press(&mut harness, Modifiers::NONE, Key::E);
+    assert!(!exists(&harness, "Washing machine"));
+    press(&mut harness, Modifiers::ALT, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::K);
+    press(&mut harness, Modifiers::COMMAND, Key::A);
+    harness.event(Event::Text("money".into()));
+    harness.run_steps(3);
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    harness.run_steps(10);
+    assert_eq!(storage::applications(), ["money.wasm"]);
+    assert!(exists(&harness, question));
 }

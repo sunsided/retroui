@@ -258,7 +258,7 @@ Sub ShowTable ()
     Number = 0
     If Place <= ViewCount Then Number = View(Place)
     For Column = 0 To COLUMNS - 1
-      ShowCell Cell(Row * COLUMNS + Column).Index, Column, Number, Number = Selected
+      ShowCell Row * COLUMNS + Column, Column, Number, Number = Selected
     Next
   Next
   ShowHeaders
@@ -327,7 +327,7 @@ End Sub
 ' A bar for what was spent in each category.
 Sub ShowCategories ()
   Dim Sums(1 To CATEGORIES) As Double, Largest As Double
-  Dim i As Integer, Number As Integer, Top As Single, Length As Single
+  Dim i As Integer, Number As Integer, Top1 As Single, Length As Single
   For i = 1 To ViewCount
     Number = View(i)
     If Entries(Number).Amount < 0 Then
@@ -340,11 +340,11 @@ Sub ShowCategories ()
   Next
 
   For i = 1 To CATEGORIES
-    Top = 6 + (i - 1) * 20
+    Top1 = 6 + (i - 1) * 20
     Length = Sums(i) / Largest * 250
-    PrintAt 8, Top, CategoryNames(i)
-    If Length >= 1 Then Chart.Line (84, Top)-(84 + Length, Top + 14), QBColor(i), BF
-    PrintAt 92 + Length, Top, Money$(Sums(i))
+    PrintAt 8, Top1, CategoryNames(i)
+    If Length >= 1 Then Chart.Line (84, Top1)-(84 + Length, Top1 + 14), QBColor(i), BF
+    PrintAt 92 + Length, Top1, Money$(Sums(i))
   Next
 End Sub
 
@@ -496,6 +496,8 @@ End Function
 Sub NewItem_Click ()
   If Not MayForget() Then Exit Sub
   PrepareLedger
+  ' The file still has the old entries.
+  IsChanged = True
   Selected = 0
   ShowLimit
   ShowLedger

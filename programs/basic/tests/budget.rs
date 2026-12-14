@@ -21,7 +21,12 @@ const NO: i16 = 7;
 
 /// The files of the program by their names, on a day in April 1992.
 #[derive(Default)]
-struct Disk(BTreeMap<String, String>);
+struct Disk {
+    /// The contents of the files.
+    files: BTreeMap<String, String>,
+    /// Whether nothing can be written.
+    is_full: bool,
+}
 
 impl Outside for Disk {
     fn print(&mut self, _: &str) {}
@@ -36,11 +41,14 @@ impl Outside for Disk {
     }
 
     fn read_file(&mut self, name: &str) -> Result<Option<String>, Fault> {
-        Ok(self.0.get(name).cloned())
+        Ok(self.files.get(name).cloned())
     }
 
     fn write_file(&mut self, name: &str, text: &str) -> Result<(), Fault> {
-        self.0.insert(name.into(), text.into());
+        if self.is_full {
+            return Err(Fault::DEVICE);
+        }
+        self.files.insert(name.into(), text.into());
 
         Ok(())
     }
@@ -281,9 +289,20 @@ fn saving() {
     budget.click("ExitItem");
     assert_eq!(budget.question(), "Save the changes?");
     budget.answer(CANCEL);
-    assert!(budget.disk.0.is_empty());
+    assert!(budget.disk.files.is_empty());
+
+    // Without room there is a message, and later it works.
+    budget.disk.is_full = true;
+    budget.click("SaveItem");
+    assert!(
+        budget
+            .question()
+            .starts_with("The budget cannot be saved: ")
+    );
+    budget.answer(1);
+    budget.disk.is_full = false;
     budget.press("SaveItem");
-    assert!(budget.disk.0["budget.txt"].starts_with("\"Household Budget 1\",3000\n"));
+    assert!(budget.disk.files["budget.txt"].starts_with("\"Household Budget 1\",3000\n"));
     budget.click("ExitItem");
     assert!(!matches!(budget.run(), Pause::Ask(_)));
 
@@ -294,8 +313,15 @@ fn saving() {
     again.write("FindText", "book");
     // Quotes would end the text in the file.
     assert_eq!(again.column(2), ["A 'good', long book"]);
+
+    // A new budget replaces the old one only when it is saved.
+    again.press("NewItem");
+    assert_eq!(again.summary().0, "Entries: 0");
     again.click("ExitItem");
+    assert_eq!(again.question(), "Save the changes?");
+    again.machine.answer(Reply::Button(NO));
     assert!(!matches!(again.run(), Pause::Ask(_)));
+    assert!(again.disk.files["budget.txt"].contains("long book"));
 }
 
 /// A file that is no budget gives a message, and stays as it is.
@@ -307,10 +333,13 @@ fn damaged_files() {
         "\"Household Budget 1\",2000\n\"1992-02-30\",1,\"x\",1\n",
     ] {
         let files = [("budget.txt".to_string(), text.to_string())];
-        let mut budget = Budget::new(Disk(files.into()));
+        let mut budget = Budget::new(Disk {
+            files: files.into(),
+            is_full: false,
+        });
         assert!(budget.question().starts_with("The budget cannot be read: "));
         budget.answer(1);
         assert_eq!(budget.summary().0, "Entries: 0");
-        assert_eq!(budget.disk.0["budget.txt"], text);
+        assert_eq!(budget.disk.files["budget.txt"], text);
     }
 }

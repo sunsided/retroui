@@ -651,7 +651,7 @@ mod tests {
             let image = editor.project.compile().unwrap_or_else(|problem| {
                 panic!("{name}: {problem} in {}", problem.unit);
             });
-            // "Make Program..." takes no larger ones.
+            // "Make Program..." needs less than the limit, and this leaves room for changes.
             let size = basic_forms::encode(&image).len();
             assert!(size < retroui_app::MAX_MESSAGE / 2, "{name}: {size}");
             assert!(editor.encode() == file, "{name}:\n{}", editor.encode());
