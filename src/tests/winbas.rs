@@ -277,3 +277,73 @@ fn files_of_programs() {
     harness.run_steps(3);
     assert_eq!(storage::read("Chess.a.txt"), Ok(Some("saved\n".into())));
 }
+
+/// Another project ends the running program like "End" does, so that its files are written.
+#[test]
+fn files_before_another_project() {
+    let text = "Begin Form Form1\nEnd\nSub Form_Load ()\nOpen \"a.txt\" For Output As 1\n\
+                Print #1, \"saved\"\nEnd Sub";
+    for entry in [Key::N, Key::L] {
+        let mut harness = open(text);
+        press(&mut harness, Modifiers::NONE, Key::F5);
+        assert_eq!(storage::read("winbas.demo.a.txt"), Ok(None));
+        press(&mut harness, Modifiers::ALT, Key::F);
+        press(&mut harness, Modifiers::NONE, entry);
+        assert!(exists(&harness, "Basic Workshop - (Untitled)"));
+        assert_eq!(
+            storage::read("winbas.demo.a.txt"),
+            Ok(Some("saved\n".into()))
+        );
+        storage::remove("winbas.demo.a.txt").unwrap();
+    }
+}
+
+/// The example runs, asks and tells, and is not opened before changes are saved or given up.
+#[test]
+fn example() {
+    let mut harness = open(COUNTER);
+    press(&mut harness, Modifiers::ALT, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::F);
+    let open_example = |harness: &mut Harness<'static, App>| {
+        press(harness, Modifiers::ALT, Key::F);
+        press(harness, Modifiers::NONE, Key::L);
+    };
+    open_example(&mut harness);
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    assert!(exists(&harness, "Basic Workshop - DEMO.BAS"));
+    open_example(&mut harness);
+    click_on(&mut harness, "No");
+    assert!(exists(&harness, "Basic Workshop - (Untitled)"));
+
+    // Program Manager has a menu with the same name, behind this one.
+    let open_options = |harness: &mut Harness<'static, App>| {
+        let menus = harness.query_all_by_label("Options");
+        let place = menus.last().expect("there is a menu").rect().center();
+        click(harness, place, 1);
+    };
+    press(&mut harness, Modifiers::NONE, Key::F5);
+    click_on(&mut harness, "7");
+    harness.event(Event::Text("*6".into()));
+    harness.run_steps(3);
+    click_on(&mut harness, "=");
+    assert!(exists(&harness, "42"));
+    assert!(exists(&harness, "7 * 6 = 42"));
+
+    harness.event(Event::Text("/0=".into()));
+    harness.run_steps(5);
+    assert!(exists(&harness, "Division by zero."));
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert!(!exists(&harness, "Division by zero."));
+
+    harness.event(Event::Text("200".into()));
+    harness.run_steps(3);
+    open_options(&mut harness);
+    click_on(&mut harness, "Add Percent...");
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert!(exists(&harness, "238"));
+
+    open_options(&mut harness);
+    click_on(&mut harness, "Clear History...");
+    click_on(&mut harness, "Yes");
+    assert!(!exists(&harness, "7 * 6 = 42"));
+}
