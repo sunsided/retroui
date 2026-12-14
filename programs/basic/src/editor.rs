@@ -9,8 +9,18 @@ use retroui_basic::{
     project::{MAX_ITEMS, Unit, is_name, is_unique},
 };
 
-/// A calculator that shows how to use buttons, menus and dialogs.
-const EXAMPLE: &str = include_str!("../assets/calculator.bas");
+/// The examples, with their entries in the menu. The calculator shows how to use buttons, menus and
+/// dialogs, and the budget how the parts of a larger program work together.
+pub const EXAMPLES: [(&str, &str); 2] = [
+    (
+        "Example: Ca&lculator",
+        include_str!("../assets/calculator.bas"),
+    ),
+    (
+        "Example: Household &Budget",
+        include_str!("../assets/budget.bas"),
+    ),
+];
 
 /// The form or module, and the object on it, that all windows are about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,8 +58,8 @@ pub struct Editor {
     saved: String,
     /// Set when there is another project, so that the windows have to start over.
     pub is_replaced: bool,
-    /// Whether the next new project is the example instead of an empty one.
-    pub wants_example: bool,
+    /// The file of the example that the next new project is, or `None` for an empty one.
+    pub example: Option<&'static str>,
 }
 
 impl Default for Editor {
@@ -66,7 +76,7 @@ impl Default for Editor {
             breakpoints: BTreeSet::new(),
             wish: None,
             is_replaced: true,
-            wants_example: false,
+            example: None,
         }
     }
 }
@@ -98,11 +108,11 @@ impl Content for Editor {
     }
 
     fn clear(&mut self) {
-        let wants_example = self.wants_example;
+        let example = self.example;
         *self = Self::default();
 
-        if wants_example {
-            self.decode(EXAMPLE).expect("the example is valid");
+        if let Some(file) = example {
+            self.decode(file).expect("the example is valid");
         }
     }
 
@@ -627,23 +637,28 @@ mod tests {
         assert!(Project::parse(&editor.encode()).unwrap().compile().is_ok());
     }
 
-    /// The example is a new project without changes that compiles, and it is written like any other.
+    /// The examples are new projects without changes that compile, and are written like any other.
     #[test]
-    fn example() {
-        let mut editor = Editor {
-            wants_example: true,
-            ..Editor::default()
-        };
-        editor.clear();
-        editor.mark_saved();
-        assert!(!editor.is_changed());
-        assert_eq!(editor.encode(), EXAMPLE);
-        if let Err(problem) = editor.project.compile() {
-            panic!("{problem}");
-        }
+    fn examples() {
+        for (name, file) in EXAMPLES {
+            let mut editor = Editor {
+                example: Some(file),
+                ..Editor::default()
+            };
+            editor.clear();
+            editor.mark_saved();
+            assert!(!editor.is_changed());
+            let image = editor.project.compile().unwrap_or_else(|problem| {
+                panic!("{name}: {problem} in {}", problem.unit);
+            });
+            // "Make Program..." needs less than the limit, and this leaves room for changes.
+            let size = basic_forms::encode(&image).len();
+            assert!(size < retroui_app::MAX_MESSAGE / 2, "{name}: {size}");
+            assert!(editor.encode() == file, "{name}:\n{}", editor.encode());
 
-        editor.clear();
-        assert_ne!(editor.encode(), EXAMPLE);
+            editor.clear();
+            assert_ne!(editor.encode(), file);
+        }
     }
 
     /// A frame takes its controls with it, and the numbers of others stay right.
