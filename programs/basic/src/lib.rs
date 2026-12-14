@@ -305,13 +305,13 @@ impl Basic {
         match action {
             Action::File(action) => {
                 if !matches!(action, document::Action::Save | document::Action::SaveAs) {
-                    self.run = None;
+                    self.end(system);
                 }
                 self.editor.wants_example = false;
                 self.document.run(action, &mut self.editor, system);
             }
             Action::Example => {
-                self.run = None;
+                self.end(system);
                 self.editor.wants_example = true;
                 self.document
                     .run(document::Action::New, &mut self.editor, system);

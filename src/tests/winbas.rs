@@ -278,6 +278,26 @@ fn files_of_programs() {
     assert_eq!(storage::read("Chess.a.txt"), Ok(Some("saved\n".into())));
 }
 
+/// Another project ends the running program like "End" does, so that its files are written.
+#[test]
+fn files_before_another_project() {
+    let text = "Begin Form Form1\nEnd\nSub Form_Load ()\nOpen \"a.txt\" For Output As 1\n\
+                Print #1, \"saved\"\nEnd Sub";
+    for entry in [Key::N, Key::L] {
+        let mut harness = open(text);
+        press(&mut harness, Modifiers::NONE, Key::F5);
+        assert_eq!(storage::read("winbas.demo.a.txt"), Ok(None));
+        press(&mut harness, Modifiers::ALT, Key::F);
+        press(&mut harness, Modifiers::NONE, entry);
+        assert!(exists(&harness, "Basic Workshop - (Untitled)"));
+        assert_eq!(
+            storage::read("winbas.demo.a.txt"),
+            Ok(Some("saved\n".into()))
+        );
+        storage::remove("winbas.demo.a.txt").unwrap();
+    }
+}
+
 /// The example runs, asks and tells, and is not opened before changes are saved or given up.
 #[test]
 fn example() {
