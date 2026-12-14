@@ -379,4 +379,14 @@ fn budget() {
     harness.run_steps(10);
     assert_eq!(storage::applications(), ["money.wasm"]);
     assert!(exists(&harness, question));
+
+    // It can save them as well.
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    press(&mut harness, Modifiers::ALT, Key::F);
+    press(&mut harness, Modifiers::NONE, Key::S);
+    harness.run_steps(10);
+    assert!(exists(&harness, "The budget was saved."));
+    let files = storage::list("txt").unwrap();
+    assert_eq!(files, ["money.budget.txt"]);
+    assert_eq!(storage::list("tmp").unwrap(), [""; 0]);
 }
