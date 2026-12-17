@@ -1925,6 +1925,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "marble"
+version = "0.1.0"
+dependencies = [
+ "retroui-app",
+]
+
+[[package]]
 name = "mastermind"
 version = "0.1.0"
 dependencies = [
@@ -2994,6 +3001,7 @@ dependencies = [
  "grouse",
  "jiff",
  "mahjong",
+ "marble",
  "mastermind",
  "minesweeper",
  "mouse",
@@ -4623,6 +4631,14 @@ name = "winmahj"
 version = "0.1.0"
 dependencies = [
  "mahjong",
+ "retroui-app",
+]
+
+[[package]]
+name = "winmarb"
+version = "0.1.0"
+dependencies = [
+ "marble",
  "retroui-app",
 ]
 

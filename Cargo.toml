@@ -50,6 +50,7 @@ clock = { path = "programs/clock" }
 dungeon = { path = "programs/dungeon" }
 freecell = { path = "programs/freecell" }
 grouse = { path = "programs/grouse" }
+marble = { path = "programs/marble" }
 mahjong = { path = "programs/mahjong" }
 mastermind = { path = "programs/mastermind" }
 minesweeper = { path = "programs/minesweeper" }
