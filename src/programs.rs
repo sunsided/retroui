@@ -79,6 +79,7 @@ const GAMES: &[Entry] = &[
     bundled!("Pinball", "pinball", "winball"),
     bundled!("uiiai", "uiiai", "winuiiai"),
     bundled!("Grouse", "grouse", "wingrous"),
+    bundled!("Marble", "marble", "winmarb"),
 ];
 
 /// The modules that nobody can start from a group.

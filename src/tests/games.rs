@@ -11,6 +11,7 @@ use egui_kittest::{Harness, kittest::Queryable as _};
 use freecell::{FreeCell, Places};
 use grouse::Grouse;
 use mahjong::Mahjong;
+use marble::Marble;
 use mastermind::Mastermind;
 use mouse::Mouse;
 use pinball::Pinball;
@@ -663,4 +664,45 @@ fn grouse_is_hunted() {
     let score = harness.state().score();
     let best = storage::read("wingrous.ini").unwrap();
     assert_eq!(best, Some(format!("best={score}\n")));
+}
+
+/// The marble waits for the first press, jumps on Space, falls into the first hole it meets, and
+/// rolls again on the next press.
+#[test]
+fn marble_rolls_until_it_falls() {
+    let mut harness = tests::program(Marble::new(1));
+    let road = tests::find(&harness, "Road");
+    harness.run_steps(60);
+    assert_eq!(harness.state().score(), 0);
+
+    tests::click(&mut harness, road.center(), 1);
+    harness.run_steps(30);
+    assert!(harness.state().score() > 0);
+    assert!(
+        harness.state().height().abs() < f32::EPSILON,
+        "the click only starts"
+    );
+
+    tests::press(&mut harness, Modifiers::NONE, Key::Space);
+    harness.run_steps(5);
+    assert!(harness.state().height() > 0.0);
+
+    // Without help, the marble does not steer or jump, so a hole stops it.
+    let mut steps = 0;
+    while !harness.state().is_over() {
+        harness.run_steps(30);
+        steps += 30;
+        assert!(steps < 60 * 120, "the marble never fell");
+    }
+    harness.run_steps(5);
+    let score = harness.state().score();
+    let best = storage::read("winmarb.ini").unwrap();
+    assert_eq!(best, Some(format!("best={score}\n")));
+
+    // No window stops the player: Space rolls a new road at once.
+    tests::press(&mut harness, Modifiers::NONE, Key::Space);
+    harness.run_steps(5);
+    assert!(!harness.state().is_over());
+    harness.run_steps(30);
+    assert!((1..score).contains(&harness.state().score()));
 }

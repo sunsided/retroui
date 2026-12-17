@@ -26,7 +26,7 @@ functions, and `task mutants` looks for changes that no test notices.
 
 It comes with Notepad, Paintbrush, Calculator, Clock, Minesweeper, Reversi, Mastermind, Solitaire,
 Dungeon, Tiles, Mouse, Walls, FreeCell, Snake, Snail, Pipes, Mahjong,
-Pinball, Grouse, Basic Workshop and uiiai, a cat that spins and sings.
+Pinball, Grouse, Marble, Basic Workshop and uiiai, a cat that spins and sings.
 
 In Program Manager you can drag icons to any place in their group, where they stay also after a
 restart. "Arrange Icons" in the menu "Window" lines up the active group again.
